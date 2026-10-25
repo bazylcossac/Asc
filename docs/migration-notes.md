@@ -12,14 +12,19 @@ Zmieniono nazwy pakietów, branding strony i rozszerzenia, nazwę ikony, korzeń
 
 Identyfikator zewnętrznego presetu `@preset/askme` pozostaje domyślny, ponieważ jego zmiana wymaga utworzenia/zmiany presetu w OpenRouter. Można go nadpisać przez `OPEN_ROUTER_PRESET`. Z nowym SDK używany jest równoważny zapis `model@preset/nazwa`. Usunięto zakodowaną domenę `wrap.website`; adresy pochodzą ze zmiennych środowiskowych.
 
-## Znane ograniczenia odziedziczone po źródłach
+## Poprawki po przeglądzie importu
 
-- Jedyna istniejąca migracja SQL tworzy tabelę `User` z dawnymi polami (`username`, `password`, `premium`), a aktualny schemat Prisma opisuje m.in. tabele `user`, `account`, `session`, `extensionSession` i `settings`. Same migracje nie odtworzą więc obecnej bazy. Należy przygotować poprawny baseline na podstawie rzeczywistej bazy przed kolejnym wdrożeniem; nie wykonano żadnych operacji zmieniających dane.
-- Zachowany kod rozszerzenia wysyła do `/openrouter/describe` `imageUrls` i oczekuje SSE, natomiast źródłowy backend przyjmuje `dataUrl` i zwraca JSON. To istniejąca rozbieżność API, do osobnego ujednolicenia przy dalszej pracy nad funkcjami. Import i aktualizacja SDK nie implementują nowego mechanizmu streamingu.
-- Logowanie OAuth, parowanie urządzeń, płatności i zapytania AI wymagają osobnej weryfikacji z działającymi usługami. Poprawny build/typecheck nie potwierdza tych integracji.
-- Podczas builda website Better Auth zgłaszał brak możliwości walidacji schematu/połączenia z obecną bazą. Build zakończył się poprawnie. Konfiguracja bazy i jej zgodność z Better Auth wymagają sprawdzenia przed uruchomieniem pełnego flow logowania.
-- Zachowany adres Redis z lokalnej konfiguracji źródłowej zwracał `ENOTFOUND` przy uruchomieniu. Ustaw działający `REDIS_URL` w `apps/proxy/.env`; serwer HTTP uruchamia się także przy niedostępnym Redis.
-- Dodatkowe istniejące notatki produktowe zachowano w `apps/website/bugs.md` i `apps/website/todo.md`.
+- Wspólny kontrakt `@asc/contracts` obejmuje zapytania AI: rozszerzenie przesyła `imageUrls` przez service workera i odbiera JSON. Proxy obsługuje wszystkie obrazy oraz starszy parametr `dataUrl`.
+- Ręczne parowanie w Credentials korzysta z tokenu setup. Błędy serwera i zapisu są wyświetlane użytkownikowi, istniejący identyfikator urządzenia i ustawienia są zachowywane. Ponowne parowanie aktualizuje sesję tego samego urządzenia.
+- Endpoint maintenance zachowuje wartość `false` z bazy i odświeża cache po 15 minutach.
+- Migracja `20261025180000_align_asc_schema` uzupełnia schemat, kopiuje stare profile i pozostawia tabelę `User` jako archiwum. Historia pierwszej migracji nie została zmieniona. Zasady wdrożenia i baseline istniejącej bazy opisuje [instrukcja migracji](database-migrations.md).
+
+## Integracje wymagające działających usług
+
+- Logowanie OAuth, parowanie z rzeczywistą bazą, płatności i zapytania AI wymagają działającej konfiguracji usług. Testy lokalne używają atrap modelu i API Chrome oraz izolowanego PostgreSQL w pamięci.
+- Website zgłaszał brak możliwości walidacji schematu/połączenia z lokalnie skonfigurowaną bazą. Poprawki schematu nie wykonują automatycznie migracji tej bazy. Build może zakończyć się poprawnie mimo niedostępnego połączenia.
+- Zachowany adres Redis z lokalnej konfiguracji źródłowej zwracał `ENOTFOUND`. Ustaw działający `REDIS_URL` w `apps/proxy/.env`; serwer HTTP uruchamia się także przy niedostępnym Redis.
+- Dodatkowe notatki produktowe zachowano w `apps/website/bugs.md` i `apps/website/todo.md`.
 
 ## Walidacja importu
 

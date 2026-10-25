@@ -31,16 +31,13 @@ const Conversation = () => {
                 }`}
               >
                 <div className="relative z-10 p-3">
-                  {message.isStreaming && !message.content ? (
+                  {message.isPending ? (
                     <div className="flex items-center gap-2">
                       <Spinner size="sm" className="text-white" />
                     </div>
                   ) : (
                     <p className="text-sm text-white whitespace-pre-wrap break-words">
                       {message.content}
-                      {message.isStreaming && message.content && (
-                        <span className="inline-block w-1.5 h-4 ml-1 bg-white animate-pulse" />
-                      )}
                     </p>
                   )}
                 </div>

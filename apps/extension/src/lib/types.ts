@@ -26,7 +26,7 @@ export type Message = {
   content: string;
   timestamp: number;
   image?: string;
-  isStreaming?: boolean;
+  isPending?: boolean;
 };
 
 export type AttachmentType = "file" | "link";

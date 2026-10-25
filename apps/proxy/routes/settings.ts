@@ -1,26 +1,28 @@
 import { Hono } from "hono";
 import { prisma } from "../lib/prisma";
 
-const settingsRouter = new Hono();
-
 const CACHE = 15 * 60 * 1000;
-const lastCheck = 0;
-const cachedMaintenanceMode = false;
 
-settingsRouter.get("/maintenance", async (c) => {
-  const now = Date.now();
+export function createSettingsRouter(
+  readMaintenanceMode: () => Promise<boolean | null>,
+  now: () => number = Date.now,
+) {
+  let cache: { value: boolean; checkedAt: number } | undefined;
 
-  if (cachedMaintenanceMode !== null && now - lastCheck < CACHE) {
-    return c.json({ maintenanceMode: cachedMaintenanceMode });
-  }
+  return new Hono().get("/maintenance", async (c) => {
+    if (cache && now() - cache.checkedAt < CACHE) {
+      return c.json({ maintenanceMode: cache.value });
+    }
 
-  const maintenance = await prisma.settings.findFirst({
-    select: {
-      maintenance_mode: true,
-    },
+    const maintenanceMode = (await readMaintenanceMode()) ?? true;
+    cache = { value: maintenanceMode, checkedAt: now() };
+    return c.json({ maintenanceMode });
   });
-  return c.json({ maintenanceMode: maintenance?.maintenance_mode || true });
-});
+}
 
-export default settingsRouter;
-  
+export default createSettingsRouter(async () => {
+  const maintenance = await prisma.settings.findFirst({
+    select: { maintenance_mode: true },
+  });
+  return maintenance?.maintenance_mode ?? null;
+});

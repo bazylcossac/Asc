@@ -15,6 +15,7 @@
     "db:studio": "prisma studio"
   },
   "devDependencies": {
+    "@electric-sql/pglite": "0.4.3",
     "@types/bun": "1.4.4",
     "@types/node": "26.6.5",
     "@types/pg": "8.23.1",
@@ -28,6 +29,7 @@
     "globals": "17.13.0"
   },
   "dependencies": {
+    "@asc/contracts": "workspace:*",
     "@openrouter/sdk": "1.5.7",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",

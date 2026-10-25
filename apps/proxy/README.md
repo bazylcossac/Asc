@@ -10,6 +10,8 @@ bun run --filter @asc/proxy start
 
 Domyślny port to `3002`, konfigurowany przez `PORT`. `GET /health` sprawdza serwer HTTP. Konfiguracja lokalna znajduje się w `.env`; wzór w `.env.example`.
 
-Schemat oraz stare migracje są w `prisma/`. Klient w `generated/prisma` powstaje po `bun install` lub `bun run db:generate`. Przed uruchomieniem migracji przeczytaj [notatki migracji](../../docs/migration-notes.md): zachowana historia SQL nie odpowiada obecnemu schematowi.
+Schemat i migracje są w `prisma/`. Klient w `generated/prisma` powstaje po `bun install` lub `bun run db:generate`. Migracja uzupełniająca tworzy obecny schemat i zachowuje dawne dane. Przed wdrożeniem na istniejącą bazę przeczytaj [instrukcję migracji](../../docs/database-migrations.md).
+
+`POST /openrouter/describe` przyjmuje `{ query, imageUrls, websiteUrl? }` i zwraca JSON `{ message: { content } }`. Starszy parametr `dataUrl` nadal działa jako pojedynczy obraz. Adres strony jest dodawany do pytania jako odnośnik; backend nie pobiera automatycznie zawartości strony.
 
 Pełna instrukcja: [README monorepo](../../README.md).

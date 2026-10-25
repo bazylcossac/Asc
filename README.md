@@ -61,6 +61,7 @@ Po pierwszym buildzie/watchu otwórz `chrome://extensions`, włącz tryb dewelop
 ## Weryfikacja i build
 
 ```sh
+bun run test          # Testy kontraktu AI, parowania i migracji na izolowanej bazie
 bun run check         # TypeScript dla aplikacji i ESLint
 bun run db:validate   # Poprawność schematu Prisma, bez migracji bazy
 bun run build         # Prisma client, backend, rozszerzenie, website
@@ -86,7 +87,7 @@ bun run db:generate
 bun run db:studio
 ```
 
-Istnieją też `db:migrate` i `db:deploy`, ale **stara historia migracji nie odpowiada aktualnemu schematowi**. Przed użyciem tych poleceń na nowej lub istniejącej bazie trzeba uzgodnić historię migracji. Import do monorepo nie wykonuje migracji ani resetu bazy. Szczegóły: [notatki migracji](docs/migration-notes.md).
+Nową bazę lub bazę ze starą tabelą `User` przygotowuje `bun run db:deploy`. Dodatkowa migracja tworzy obecny schemat, kopiuje profile i zachowuje starą tabelę jako archiwum. Bazę z już istniejącymi tabelami obecnej aplikacji trzeba najpierw porównać ze schematem i uzgodnić baseline. Instrukcja: [migracje bazy](docs/database-migrations.md). Import i build nie zmieniają bazy danych.
 
 ## Wersje zależności
 

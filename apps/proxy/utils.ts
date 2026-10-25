@@ -10,7 +10,8 @@ export async function encodeImageToBase64(imagePath: string): Promise<string> {
 export const getPayload = async (
   model: string,
   text: string,
-  dataUrl: string,
+  imageUrls: string[],
+  websiteUrl?: string,
 ): Promise<ChatRequest & { stream: false }> => ({
   model: `${model}${process.env.OPEN_ROUTER_PRESET || "@preset/askme"}`,
   messages: [
@@ -19,14 +20,12 @@ export const getPayload = async (
       content: [
         {
           type: "text",
-          text,
+          text: websiteUrl ? `${text}\n\nWebsite reference: ${websiteUrl}` : text,
         },
-        {
-          type: "image_url",
-          imageUrl: {
-            url: dataUrl,
-          },
-        },
+        ...imageUrls.map((url) => ({
+          type: "image_url" as const,
+          imageUrl: { url },
+        })),
       ],
     },
   ],

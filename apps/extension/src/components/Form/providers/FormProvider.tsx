@@ -8,6 +8,7 @@ import {
 import { useAppContext } from "../../Providers/AppProvider";
 import { api } from "@/lib/messaging";
 import { useAttachments } from "../../Providers/AttachmentsProvider";
+import type { DescribeRequest, DescribeResponse } from "@asc/contracts";
 
 type FormContextType = {
   question: string;
@@ -33,32 +34,33 @@ export const FormProvider = ({ children }: PropsWithChildren) => {
 
   const [question, setQuestion] = useState("");
   const [messages, setMessages] = useState<Message[]>([]);
-  const [, setIsStreaming] = useState(false);
+  const [isPending, setIsPending] = useState(false);
 
   const handleAskQuestion = async () => {
-    if (!question.trim() || !selectedArea) return;
+    const query = question.trim();
+    if (!query || !selectedArea || !capturedImage || isPending) return;
 
     const userMessage: Message = {
       id: `user-${Date.now()}`,
       role: "user",
-      content: question,
+      content: query,
       timestamp: Date.now(),
     };
 
     setMessages((prev) => [...prev, userMessage]);
 
-    // Create assistant message with streaming flag
+    // Show a pending assistant message while the JSON request completes.
     const assistantId = `assistant-${Date.now()}`;
     const assistantMessage: Message = {
       id: assistantId,
       role: "assistant",
       content: "",
       timestamp: Date.now(),
-      isStreaming: true,
+      isPending: true,
     };
 
     setMessages((prev) => [...prev, assistantMessage]);
-    setIsStreaming(true);
+    setIsPending(true);
     setQuestion("");
 
     // Collect all images from attachments
@@ -88,43 +90,20 @@ export const FormProvider = ({ children }: PropsWithChildren) => {
       `[FormProvider] Sending ${imageUrls.length} images${websiteUrl ? ` and website: ${websiteUrl}` : ""}`,
     );
 
-    await api.postStream(
-      "/openrouter/describe",
-      { query: question, imageUrls, websiteUrl },
-      (chunk) => {
-        setMessages((prev) =>
-          prev.map((msg) =>
-            msg.id === assistantId
-              ? { ...msg, content: msg.content + chunk }
-              : msg,
-          ),
-        );
-      },
-      () => {
-        setMessages((prev) =>
-          prev.map((msg) =>
-            msg.id === assistantId ? { ...msg, isStreaming: false } : msg,
-          ),
-        );
-        setIsStreaming(false);
-      },
-      (error) => {
-        // On error
-        console.error("[FormProvider] Stream error:", error);
-        setMessages((prev) =>
-          prev.map((msg) =>
-            msg.id === assistantId
-              ? {
-                  ...msg,
-                  content: "Error: Failed to get response",
-                  isStreaming: false,
-                }
-              : msg,
-          ),
-        );
-        setIsStreaming(false);
-      },
-    );
+    try {
+      const request: DescribeRequest = { query, imageUrls, websiteUrl };
+      const response = await api.post<DescribeResponse>("/openrouter/describe", request);
+      setMessages((prev) => prev.map((msg) => msg.id === assistantId
+        ? { ...msg, content: response.message.content, isPending: false }
+        : msg));
+    } catch (error) {
+      console.error("[FormProvider] Request failed:", error);
+      setMessages((prev) => prev.map((msg) => msg.id === assistantId
+        ? { ...msg, content: "Error: Failed to get response. Please try again.", isPending: false }
+        : msg));
+    } finally {
+      setIsPending(false);
+    }
   };
 
   const handleClose = () => {

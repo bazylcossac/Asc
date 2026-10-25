@@ -13,3 +13,25 @@ export const EXTENSION_MESSAGES = {
 } as const;
 
 export const CAPTURE_TAB = "CAPTURE_TAB";
+
+/** JSON contract used by the extension and proxy for image questions. */
+export interface DescribeRequest {
+  query: string;
+  imageUrls: string[];
+  websiteUrl?: string;
+}
+
+export interface DescribeResponse {
+  message: { content: string };
+}
+
+export interface SetupConnectionResponse {
+  accessToken: string;
+  refreshToken: string;
+  expireIn: number;
+  sessionId: string;
+}
+
+export type ExtensionSetupResult =
+  | { ok: true; deviceId: string; sessionId: string }
+  | { ok: false; error: string };

@@ -34,7 +34,7 @@
  * const user = await api.get<User>('/user/profile');
  */
 
-import { BASE_URL } from "./constants";
+
 
 // Message types for service worker communication
 export const SW_MESSAGES = {
@@ -102,7 +102,7 @@ export async function sendApiRequest<T = unknown>(
     console.log("[messaging] Sending API request to SW:", method, endpoint);
 
     // Send message to service worker
-    chrome.runtime.sendMessage(message, (response: MessageFromSW) => {
+    chrome.runtime.sendMessage(message, (response: MessageFromSW | undefined) => {
       // Check for Chrome runtime errors
       if (chrome.runtime.lastError) {
         console.error(
@@ -114,6 +114,11 @@ export async function sendApiRequest<T = unknown>(
       }
 
       console.log("[messaging] Received response from SW:", response);
+
+      if (!response) {
+        reject(new Error("No response from service worker"));
+        return;
+      }
 
       // Handle response
       if (response.type === SW_MESSAGES.API_RESPONSE) {
@@ -161,75 +166,6 @@ export const api = {
     body?: unknown,
     headers?: Record<string, string>,
   ) => sendApiRequest<T>(endpoint, { method: "POST", body, headers }),
-
-  /**
-   * Send POST request with streaming response (SSE)
-   */
-  postStream: async (
-    endpoint: string,
-    body: unknown,
-    onChunk: (chunk: string) => void,
-    onComplete?: () => void,
-    onError?: (error: Error) => void,
-  ) => {
-    try {
-      const url = `${BASE_URL}${endpoint}`;
-      console.log("[messaging] Starting stream to:", url);
-
-      const response = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify(body),
-      });
-
-      if (!response.ok) {
-        throw new Error(`Stream failed with status ${response.status}`);
-      }
-
-      const reader = response.body?.getReader();
-      const decoder = new TextDecoder();
-
-      if (!reader) {
-        throw new Error("No reader available");
-      }
-
-      while (true) {
-        const { done, value } = await reader.read();
-
-        if (done) {
-          console.log("[messaging] Stream complete");
-          onComplete?.();
-          break;
-        }
-
-        const chunk = decoder.decode(value, { stream: true });
-        const lines = chunk.split("\n");
-
-        for (const line of lines) {
-          if (line.startsWith("data: ")) {
-            const data = line.slice(6);
-            if (data === "[DONE]") {
-              continue;
-            }
-            try {
-              const parsed = JSON.parse(data);
-              const content = parsed.choices?.[0]?.delta?.content;
-              if (content) {
-                onChunk(content);
-              }
-            } catch {
-              console.warn("[messaging] Failed to parse SSE data:", data);
-            }
-          }
-        }
-      }
-    } catch (error) {
-      console.error("[messaging] Stream error:", error);
-      onError?.(error instanceof Error ? error : new Error("Stream failed"));
-    }
-  },
 
   /**
    * Send PUT request

@@ -3,6 +3,7 @@ import { prisma } from "../lib/prisma";
 import { randomBytes, randomUUID } from "crypto";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
+import type { SetupConnectionResponse } from "@asc/contracts";
 import {
   SETUP_TTL_SEC,
   SETUP_JWT_SECRET,
@@ -95,9 +96,9 @@ userRouter.post("/setupConnection", async (c) => {
   let payload: jwt.JwtPayload | string;
 
   try {
-    payload = jwt.verify(setupToken, SETUP_JWT_SECRET);
+    payload = jwt.verify(setupToken, SETUP_JWT_SECRET, { algorithms: ["HS256"] });
   } catch {
-    return c.json({ error: "Could not verify token" }, 500);
+    return c.json({ error: "Invalid or expired setup token" }, 401);
   }
 
   if (typeof payload === "string" || typeof payload.sub !== "string") {
@@ -108,15 +109,17 @@ userRouter.post("/setupConnection", async (c) => {
   const deviceIdStr =
     typeof deviceId === "string" ? deviceId : deviceId?.deviceId;
 
-  if (!deviceIdStr) {
+  if (typeof deviceIdStr !== "string" || !deviceIdStr.trim()) {
     return c.json({ error: "deviceId is required" }, 400);
   }
 
   const refreshPlain = randomBytes(32).toString("base64url");
   const refreshToken = await bcrypt.hash(refreshPlain, 10);
 
-  const session = await prisma.extensionSession.create({
-    data: {
+  const session = await prisma.extensionSession.upsert({
+    where: { userId_deviceId: { userId, deviceId: deviceIdStr } },
+    update: { refreshToken, connected: true },
+    create: {
       userId,
       refreshToken: refreshToken,
       deviceId: deviceIdStr,
@@ -127,7 +130,7 @@ userRouter.post("/setupConnection", async (c) => {
   const exp = Math.floor(Date.now() / 1000) + SETUP_TTL_SEC;
 
   const accessToken = jwt.sign(
-    { sub: userId, aud: "ext", sid: "session_demo" },
+    { sub: userId, aud: "ext", sid: session.id },
     EXT_ACCESS_SECRET,
     {
       algorithm: "HS256",
@@ -141,7 +144,7 @@ userRouter.post("/setupConnection", async (c) => {
       expireIn: exp,
       refreshToken: refreshPlain,
       sessionId: session.id,
-    },
+    } satisfies SetupConnectionResponse,
     200,
   );
 });

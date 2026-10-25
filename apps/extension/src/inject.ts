@@ -3,6 +3,8 @@ import { createElement } from "react";
 import styles from "./index.css?inline";
 import App from "./App";
 import { EXTENSION_MESSAGES } from "./globals/globals";
+import { normalizeDeviceId } from "./lib/device";
+import { connectWithSetupToken } from "./lib/connection";
 
 (() => {
   const ascWindow = window as Window & { __ASC_OVERLAY__?: boolean };
@@ -22,90 +24,47 @@ import { EXTENSION_MESSAGES } from "./globals/globals";
   style.textContent = styles;
   shadow.appendChild(style);
 
-  // wiadomosci nasluchujace z webapp
-
-  window.addEventListener("message", async (e) => {
-    if (e.source !== window) return;
-    const data = e.data;
+  window.addEventListener("message", async (event) => {
+    if (event.source !== window || !event.data || typeof event.data !== "object") return;
+    const data = event.data;
 
     if (data.type === EXTENSION_MESSAGES.USER.USER_SETTINGS_UPDATE) {
-      console.log("RECIVED USER SETTINGS MESSAGE", data.payload);
       chrome.runtime.sendMessage(
-        {
-          type: EXTENSION_MESSAGES.USER.USER_SETTINGS_UPDATE,
-          payload: data.payload,
-        },
+        { type: data.type, payload: data.payload },
         (response) => {
+          if (chrome.runtime.lastError || !response?.ok) return;
           window.postMessage({
             type: EXTENSION_MESSAGES.USER.USER_SETTINGS_RESPONSE,
             payload: response.settings,
-          });
+          }, window.location.origin);
         },
       );
     }
 
-    if (data?.type === EXTENSION_MESSAGES.PING_EXTENSION) {
+    if (data.type === EXTENSION_MESSAGES.PING_EXTENSION) {
       const { deviceId } = await chrome.storage.local.get("deviceId");
-
-      console.log(
-        "Sending EXTENSION_READY message with deviceId:",
-        /// @ts-expect-error TO FIX
-        deviceId!.deviceId!,
-      );
-
-      window.postMessage(
-        {
-          type: EXTENSION_MESSAGES.EXTENSION_READY,
-          /// @ts-expect-error TO FIX
-          deviceId: deviceId!.deviceId!,
-        },
-        "*",
-      );
+      window.postMessage({
+        type: EXTENSION_MESSAGES.EXTENSION_READY,
+        deviceId: normalizeDeviceId(deviceId),
+      }, window.location.origin);
     }
 
-    if (
-      data?.type === EXTENSION_MESSAGES.EXTENSION_SETUP &&
-      typeof data.setupToken === "string"
-    ) {
-      console.log("Received setup token:", data.setupToken);
-      chrome.runtime.sendMessage(
-        {
-          type: EXTENSION_MESSAGES.EXTENSION_SETUP,
-          setupToken: data.setupToken,
-        },
-        (response) => {
-          window.postMessage(
-            {
-              type: EXTENSION_MESSAGES.EXTENSION_PAIRED,
-              payload: response,
-            },
-            "*",
-          );
-        },
-      );
-    }
-  });
-
-  // wiadomosci zwrotne do webapp  przerobic to na respoonse z chrome ruetime message
-
-  chrome.runtime.onMessage.addListener((message) => {
-    if (message.type === EXTENSION_MESSAGES.EXTENSION_PAIRED) {
-      console.log("RECIVED PAIRDED MESSAGE");
-      window.postMessage(
-        {
-          type: EXTENSION_MESSAGES.EXTENSION_PAIRED,
-          sessionId: message.sessionId,
-        },
-        "*",
-      );
-    }
-
-    if (message.type === EXTENSION_MESSAGES.EXTENSION_ERROR) {
-      console.log("RECIVED EXTENSION ERROR MESSAGE", message.message);
-      window.postMessage(
-        { type: EXTENSION_MESSAGES.EXTENSION_ERROR, message: message.message },
-        "*",
-      );
+    if (data.type === EXTENSION_MESSAGES.EXTENSION_SETUP && typeof data.setupToken === "string") {
+      try {
+        const result = await connectWithSetupToken(data.setupToken);
+        if (result.ok) {
+          window.postMessage({
+            type: EXTENSION_MESSAGES.EXTENSION_PAIRED,
+            deviceId: result.deviceId,
+            sessionId: result.sessionId,
+          }, window.location.origin);
+        }
+      } catch (error) {
+        window.postMessage({
+          type: EXTENSION_MESSAGES.EXTENSION_ERROR,
+          message: error instanceof Error ? error.message : "Could not connect to Asc.",
+        }, window.location.origin);
+      }
     }
   });
 

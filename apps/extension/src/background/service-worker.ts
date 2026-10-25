@@ -1,5 +1,6 @@
 import { CAPTURE_TAB, EXTENSION_MESSAGES } from "../globals/globals";
 import { BASE_URL } from "../lib/constants";
+import { setupConnection } from "./setup-connection";
 import {
   isApiRequest,
   SW_MESSAGES,
@@ -91,7 +92,10 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   if (message.type === EXTENSION_MESSAGES.USER.USER_SETTINGS_UPDATE) {
     (async () => {
       try {
-        const settings = await chrome.storage.local.get("settings");
+        const stored = await chrome.storage.local.get("settings");
+        const settings = typeof stored.settings === "object" && stored.settings !== null
+          ? stored.settings
+          : {};
         await chrome.storage.local.set({
           settings: { ...settings, ...message.payload },
         });
@@ -111,95 +115,18 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   }
 
   if (message.type === EXTENSION_MESSAGES.EXTENSION_SETUP) {
-    (async () => {
-      const setupToken = message.setupToken;
-      if (!setupToken) {
-        console.error("No setup token provided");
-        return;
-      }
-
-      const stored = await chrome.storage.local.get("deviceId");
-      let deviceId = stored.deviceId;
-      if (!deviceId) {
-        deviceId = crypto.randomUUID();
-      }
-
-      const response = await fetch(`${BASE_URL}/user/setupConnection`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ setupToken, deviceId }),
+    void setupConnection(typeof message.setupToken === "string" ? message.setupToken : "", {
+      baseUrl: BASE_URL,
+      getStored: () => chrome.storage.local.get(["deviceId", "settings"]),
+      saveStored: (items) => chrome.storage.local.set(items),
+      request: fetch,
+      createDeviceId: () => crypto.randomUUID(),
+    }).then(sendResponse).catch((error: unknown) => {
+      sendResponse({
+        ok: false,
+        error: error instanceof Error ? error.message : "Could not connect to Asc.",
       });
-
-      console.log("setup response ok:", response.ok);
-
-      if (!response.ok) {
-        console.error("Setup request failed");
-        const tabs = await chrome.tabs.query({
-          active: true,
-          currentWindow: true,
-        });
-        for (const tab of tabs) {
-          if (tab.id) {
-            chrome.tabs.sendMessage(tab.id, {
-              type: EXTENSION_MESSAGES.EXTENSION_ERROR,
-              message: "Failed to connect to server during setup connection",
-            });
-          }
-        }
-        return;
-      }
-
-      const result = await response.json();
-
-      try {
-        await chrome.storage.local.set({
-          tokens: {
-            accessToken: result.accessToken,
-            refreshToken: result.refreshToken,
-            expireIn: result.expireIn,
-            sessionId: result.sessionId,
-          },
-          settings: {
-            popup: "",
-            extension: "",
-          },
-          deviceId: deviceId,
-        });
-      } catch (error) {
-        console.error("Chrome storage save failed:", error);
-        const tabs = await chrome.tabs.query({
-          active: true,
-          currentWindow: true,
-        });
-        for (const tab of tabs) {
-          if (tab.id) {
-            chrome.tabs.sendMessage(tab.id, {
-              type: EXTENSION_MESSAGES.EXTENSION_ERROR,
-              message: "Storage save failed",
-            });
-          }
-        }
-        return;
-      }
-
-      const tabs = await chrome.tabs.query({
-        active: true,
-        currentWindow: true,
-      });
-      for (const tab of tabs) {
-        if (tab.id) {
-          chrome.tabs.sendMessage(tab.id, {
-            type: EXTENSION_MESSAGES.EXTENSION_PAIRED,
-            sessionId: result.sessionId,
-          });
-        }
-      }
-
-      sendResponse({ ok: true });
-    })();
-
+    });
     return true;
   }
 });
