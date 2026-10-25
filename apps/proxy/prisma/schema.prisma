@@ -1,0 +1,87 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+model user {
+  id                String             @id
+  name              String
+  email             String
+  emailVerified     Boolean
+  image             String
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @default(now())
+  pro               Boolean            @default(false)
+  premium           Boolean            @default(false)
+  tokens            Int                @default(10)
+  premiumTokens     Int                @default(0)
+  accounts          account[]
+  sessions          session[]
+  extensionSessions extensionSession[]
+  devices           device[]
+}
+
+model account {
+  id                   String    @id
+  accountId            String
+  providerId           String
+  user                 user      @relation(fields: [userId], references: [id])
+  userId               String
+  accessToken          String
+  refreshToken         String?
+  idToken              String?
+  expiresAt            DateTime?
+  password             String?
+  scope                String
+  createdAt            DateTime
+  updatedAt            DateTime
+  accessTokenExpiresAt DateTime?
+}
+
+model session {
+  id        String   @id
+  expiresAt DateTime
+  ipAddress String
+  userAgent String
+  user      user     @relation(fields: [userId], references: [id])
+  userId    String
+  token     String
+  createdAt DateTime
+  updatedAt DateTime
+}
+
+model extensionSession {
+  id           String  @id @default(uuid())
+  userId       String
+  user         user    @relation(fields: [userId], references: [id])
+  refreshToken String
+  deviceId     String
+  connected    Boolean @default(false)
+
+  @@unique([userId, deviceId])
+}
+
+model verification {
+  id         String   @id
+  identifier String
+  value      String
+  expiresAt  DateTime
+  createdAt  DateTime
+  updatedAt  DateTime
+}
+
+model settings {
+  id               Int     @id
+  maintenance_mode Boolean @default(false)
+}
+
+model device {
+  deviceId        Int    @id
+  user            user   @relation(fields: [userId], references: [id])
+  userId          String
+  operatingSystem String
+}

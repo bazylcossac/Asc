@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "Asc",
+  "version": "1.0",
+  "description": "Helps you work with AI on websites. Just select and ask. Default shortcuts: Settings: ALT + ENTER Select: ALT + V",
+  "permissions": ["storage", "scripting", "activeTab"],
+  "host_permissions": ["<all_urls>"],
+  "icons": {
+    "128": "asc-app-icon.png"
+  },
+  "background": {
+    "service_worker": "background/service-worker.js"
+  },
+  "action": {
+    "default_icon": {
+      "16": "asc-app-icon.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content/inject.js"],
+      "run_at": "document_end"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["content/*.js", "assets/*"],
+      "matches": ["<all_urls>"]
+    }
+  ]
+}

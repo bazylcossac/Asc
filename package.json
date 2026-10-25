@@ -1,0 +1,29 @@
+{
+  "name": "asc",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "bun@1.3.11",
+  "engines": { "node": ">=22.12.0", "bun": ">=1.3.11" },
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "dev": "bun run --parallel --filter './apps/*' dev",
+    "dev:website": "bun run --filter @asc/website dev",
+    "dev:extension": "bun run --filter @asc/extension dev",
+    "dev:proxy": "bun run --filter @asc/proxy dev",
+    "build": "bun run db:generate && bun run --filter @asc/proxy build && bun run --filter @asc/extension build && bun run --filter @asc/website build",
+    "build:website": "bun run --filter @asc/website build",
+    "build:extension": "bun run --filter @asc/extension build",
+    "build:proxy": "bun run db:generate && bun run --filter @asc/proxy build",
+    "typecheck": "bun run db:generate && bun run --filter './apps/*' typecheck",
+    "lint": "bun run --filter './apps/*' lint",
+    "check": "bun run typecheck && bun run lint",
+    "db:generate": "bun run --filter @asc/proxy db:generate",
+    "db:validate": "bun run --filter @asc/proxy db:validate",
+    "db:migrate": "bun run --filter @asc/proxy db:migrate",
+    "db:deploy": "bun run --filter @asc/proxy db:deploy",
+    "db:studio": "bun run --filter @asc/proxy db:studio",
+    "postinstall": "bun run db:generate"
+  },
+  "trustedDependencies": ["@prisma/engines", "@tailwindcss/oxide", "esbuild", "prisma", "sharp", "unrs-resolver"]
+}

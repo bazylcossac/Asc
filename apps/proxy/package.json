@@ -1,0 +1,42 @@
+{
+  "name": "@asc/proxy",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "dev": "bun --watch proxy.ts",
+    "start": "bun proxy.ts",
+    "build": "bun build proxy.ts --target=bun --packages=external --outdir=dist",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint .",
+    "db:generate": "prisma generate",
+    "db:validate": "prisma validate",
+    "db:migrate": "prisma migrate dev",
+    "db:deploy": "prisma migrate deploy",
+    "db:studio": "prisma studio"
+  },
+  "devDependencies": {
+    "@types/bun": "1.4.4",
+    "@types/node": "26.6.5",
+    "@types/pg": "8.23.1",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "prisma": "7.10.1",
+    "@types/jsonwebtoken": "9.0.10",
+    "eslint": "9.39.5",
+    "@eslint/js": "9.39.5",
+    "typescript-eslint": "8.72.0",
+    "globals": "17.13.0"
+  },
+  "dependencies": {
+    "@openrouter/sdk": "1.5.7",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "bcryptjs": "3.0.3",
+    "dotenv": "18.0.9",
+    "hono": "4.13.14",
+    "jsonwebtoken": "9.0.3",
+    "pg": "8.23.1",
+    "redis": "6.3.0"
+  },
+  "version": "0.1.0"
+}
