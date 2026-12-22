@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Asc Desktop</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="chat.js" type="module"></script>
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar" aria-label="Conversations">
+        <div class="brand"><span class="brand-mark" aria-hidden="true">A</span> Asc</div>
+        <button id="new" class="button secondary wide" type="button"><span aria-hidden="true">＋</span> New conversation</button>
+        <div class="history">
+          <label for="search">Conversations</label>
+          <input id="search" type="search" placeholder="Search conversations">
+          <nav id="threads" aria-label="Saved conversations"></nav>
+          <p id="no-threads" class="muted small">Conversations appear here after you send a message.</p>
+        </div>
+        <button id="settings" class="button secondary wide settings-button" type="button">Settings</button>
+      </aside>
+      <main class="workspace">
+        <header class="toolbar">
+          <div class="title-group">
+            <h1 id="title">New conversation</h1>
+            <span class="provider"><span class="status-dot" aria-hidden="true"></span> Codex</span>
+          </div>
+          <button id="capture" class="button secondary" type="button">Capture region <kbd id="binding">Ctrl+Shift+9</kbd></button>
+        </header>
+        <section id="messages" class="messages" aria-label="Messages">
+          <div id="empty" class="empty">
+            <span class="brand-mark large-mark" aria-hidden="true">A</span>
+            <h2>Ask Codex</h2>
+            <p>Capture a region or paste a screenshot, then ask a question.</p>
+            <button id="empty-capture" class="button secondary" type="button">Capture region</button>
+          </div>
+          <div id="transcript" class="transcript" aria-live="polite"></div>
+        </section>
+        <div class="compose-area">
+          <p id="error" class="notice error" role="alert" hidden></p>
+          <p id="connection" class="notice" hidden></p>
+          <form id="composer" class="composer">
+            <div id="attachment" class="attachment" hidden>
+              <img id="attachment-image" alt="Attached screenshot">
+              <button id="remove" class="button secondary icon-button" aria-label="Remove image" type="button">×</button>
+            </div>
+            <textarea id="prompt" rows="2" placeholder="Message Codex…" aria-label="Message Codex" maxlength="16000"></textarea>
+            <div class="composer-controls">
+              <button id="attach" class="button secondary" type="button">Attach image</button>
+              <input id="file" type="file" accept="image/png,image/jpeg" hidden>
+              <button id="cancel" class="button secondary" type="button" hidden>Stop</button>
+              <button id="send" class="button primary" type="submit">Send <span aria-hidden="true">↑</span></button>
+            </div>
+          </form>
+        </div>
+      </main>
+    </div>
+    <dialog id="settings-dialog" aria-labelledby="settings-title">
+      <form method="dialog" class="settings-form">
+        <div class="dialog-header">
+          <h2 id="settings-title">Settings</h2>
+          <button class="button secondary icon-button" aria-label="Close settings">×</button>
+        </div>
+        <div class="field">
+          <label for="shortcut">Capture shortcut</label>
+          <input id="shortcut" aria-describedby="shortcut-help" placeholder="CommandOrControl+Shift+9">
+          <p id="shortcut-help" class="muted small">Focus the field and press the new key combination.</p>
+          <p id="shortcut-status" class="muted small" role="status"></p>
+          <button id="save-shortcut" class="button primary" type="button">Save shortcut</button>
+        </div>
+        <label class="toggle"><input id="autostart" type="checkbox"> Start Asc when I sign in</label>
+        <p id="settings-result" class="muted small" role="status"></p>
+      </form>
+    </dialog>
+  </body>
+</html>

@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Select a region</title>
+    <link rel="stylesheet" href="style.css">
+    <script src="selection.js" type="module"></script>
+  </head>
+  <body class="capture-surface">
+    <img id="capture-screen" alt="" draggable="false">
+    <div id="capture-mask"></div>
+    <div id="region" hidden></div>
+    <div class="capture-hint">
+      <span id="capture-hint" role="status">Drag to select a region</span>
+      <button id="discard" class="button secondary" type="button">Cancel <kbd>Esc</kbd></button>
+    </div>
+  </body>
+</html>

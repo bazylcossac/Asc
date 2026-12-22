@@ -7,6 +7,7 @@ Monorepo aplikacji Asc: rozszerzenie przeglądarkowe, strona internetowa i backe
 ```text
 apps/
   extension/   # React + Vite, rozszerzenie Chrome Manifest V3
+  desktop/     # Rust + Tauri, zaznaczanie ekranu i rozmowy z Codexem
   website/     # Next.js App Router, strona i panel użytkownika
   proxy/       # Bun + Hono, API, OpenRouter i Prisma/PostgreSQL
 packages/
@@ -14,6 +15,8 @@ packages/
 ```
 
 Pakiety workspace mają nazwy `@asc/extension`, `@asc/website`, `@asc/proxy` i `@asc/contracts`.
+
+[Asc Desktop i paczki z GitHuba](apps/desktop/README.md) opisuje kompilację aplikacji na Windows, macOS i Linux oraz instalację rozszerzenia z ZIP.
 
 ## Wymagania
 
