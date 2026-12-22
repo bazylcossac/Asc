@@ -1,0 +1,236 @@
+const { core } = window.__TAURI__;
+const find = (selector) => document.querySelector(selector);
+const names = { codex: "Codex", claude: "Claude Code" };
+const accountNames = { codex: "ChatGPT", claude: "Claude" };
+const commands = {
+  codex: { login: "codex login", install: "npm install -g @openai/codex" },
+  claude: { login: "claude auth login", install: "npm install -g @anthropic-ai/claude-code" },
+};
+const labels = {
+  missing: "Not installed", signedOut: "Signed out", otherAuth: "Other login",
+  unavailable: "Unavailable", checking: "Checking…", connected: "Signed in",
+};
+const status = new Map();
+const checking = new Set();
+const signingIn = new Set();
+const notices = new Map();
+const shownEmails = new Set();
+let checkedAt = 0;
+
+export const providers = Object.keys(names);
+export const providerName = (key) => names[key];
+export const info = (key) => status.get(key) || { state: "checking", models: [] };
+export const canSend = (key) => info(key).state === "connected";
+export const isChecking = () => checking.size > 0;
+
+export function icon(name, className = "icon") {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("class", className);
+  svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use");
+  use.setAttribute("href", "#i-" + name);
+  svg.append(use);
+  return svg;
+}
+export const logo = (key) => icon(key, "icon logo " + key);
+
+export function node(tag, className = "", ...children) {
+  const item = document.createElement(tag);
+  if (className) item.className = className;
+  item.append(...children);
+  return item;
+}
+
+export function modelOf(key, id) {
+  const { models = [] } = info(key);
+  return id ? models.find((model) => model.id === id || model.resolved === id) : models.find((model) => model.isDefault);
+}
+export const modelName = (key, id) => modelOf(key, id)?.name || id || names[key];
+
+export function effortName(effort) {
+  return effort === "xhigh" ? "Extra high" : effort[0].toUpperCase() + effort.slice(1);
+}
+
+export function planName(key) {
+  const { state, plan } = info(key);
+  if (state !== "connected" || !plan) return labels[state];
+  return plan.replace(/[_-]/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+export function formatTokens(count) {
+  if (count < 1000) return String(count);
+  if (count < 999_500) return (count / 1000).toFixed(count < 9950 ? 1 : 0).replace(".0", "") + "k";
+  return (count / 1e6).toFixed(1).replace(".0", "") + "M";
+}
+export function formatCost(cost) {
+  if (cost > 0 && cost < 0.01) return "<$0.01";
+  return "≈ $" + cost.toFixed(2);
+}
+
+const resetTime = (limit) => typeof limit.resetsAt === "number" ? limit.resetsAt * 1000 : Date.parse(limit.resetsAt);
+// A window that has already reset since the last check is full again.
+const percentLeft = (limit) => resetTime(limit) <= Date.now() ? 100 : Math.round(Math.max(0, 100 - limit.usedPercent));
+const tone = (left) => left <= 10 ? "low" : left <= 25 ? "warn" : "";
+
+function resetsIn(limit) {
+  const minutes = Math.ceil((resetTime(limit) - Date.now()) / 60_000);
+  if (!(minutes > 0)) return "";
+  if (minutes < 60) return `Resets in ${minutes}m`;
+  if (minutes < 1440) return `Resets in ${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+  return `Resets in ${Math.floor(minutes / 1440)}d ${Math.floor(minutes % 1440 / 60)}h`;
+}
+
+/** The label, hairline and value row shared by limits and the context window. */
+export function meter(label, percent, value, state = "", title = "") {
+  const fill = node("span");
+  fill.style.width = `${Math.min(100, percent)}%`;
+  const row = node("div", "meter " + state, node("span", "meter-label", label), node("span", "track", fill), node("span", "meter-value", value));
+  row.title = title;
+  return row;
+}
+
+export function limitRows(key) {
+  return (info(key).limits || []).map((limit) => {
+    const left = percentLeft(limit);
+    return meter(limit.label, left, left + "% left", tone(left), resetsIn(limit));
+  });
+}
+
+/** Set when the plan has nothing left, with the time it comes back if known. */
+export function outOfUsage(key) {
+  const { limits, exhausted } = info(key);
+  const spent = (limits || []).filter((limit) => percentLeft(limit) === 0);
+  if (!spent.length && !(exhausted && !limits?.length)) return null;
+  // Every spent window has to reset before the plan works again.
+  const last = Math.max(...spent.map(resetTime));
+  return { reset: Number.isFinite(last) ? new Date(last).toLocaleString(undefined, {
+    hour: "2-digit", minute: "2-digit", ...(last - Date.now() > 43_200_000 ? { weekday: "short", day: "numeric", month: "short" } : {}),
+  }) : "" };
+}
+
+function limitDetail(limit) {
+  const left = percentLeft(limit);
+  const row = meter(limit.label, left, left + "% left", "wide " + tone(left));
+  const remaining = resetTime(limit) - Date.now();
+  if (limit.windowMinutes && remaining > 0) {
+    const mark = node("i");
+    mark.style.left = `${Math.min(100, remaining / limit.windowMinutes / 600)}%`;
+    row.querySelector(".track").append(mark);
+    row.title = "The line shows where even spending would be.";
+  }
+  row.append(node("span", "meter-reset", resetsIn(limit)));
+  return row;
+}
+
+let historyUsage = () => ({ replies: 0, tokens: 0, cost: 0, unpriced: false });
+export function setHistoryUsage(read) {
+  historyUsage = read;
+}
+
+function accountCard(key) {
+  const { state, version, email, limits } = info(key);
+  const pending = signingIn.has(key);
+  const card = node("section", "card account-card");
+  card.dataset.provider = key;
+  card.dataset.state = state;
+  const title = node("div", "account-title", node("strong", "", names[key]));
+  if (version) title.append(node("code", "", "v" + version));
+  if (state === "connected") title.append(node("span", "badge", planName(key)));
+  const line = node("div", "status", {
+    checking: "Checking the local CLI…",
+    signedOut: `Sign in with your ${accountNames[key]} account.`,
+    otherAuth: `The CLI uses another login, such as an API key. Sign in with ${accountNames[key]} to use your plan.`,
+    missing: `Install the official ${names[key]} CLI, then check again.`,
+    unavailable: `Could not check ${names[key]}. Update the CLI and check again.`,
+    connected: `Signed in with ${accountNames[key]}`,
+  }[state]);
+  if (state === "connected" && email) {
+    const shown = shownEmails.has(key);
+    const reveal = node("button", "email" + (shown ? "" : " hidden-email"), shown ? email : "Show account");
+    reveal.type = "button";
+    reveal.onclick = () => {
+      shown ? shownEmails.delete(key) : shownEmails.add(key);
+      renderAccounts();
+    };
+    line.append(" · ", reveal);
+  }
+  const head = node("div", "account-head", logo(key), node("div", "", title, line));
+  if (["signedOut", "otherAuth", "unavailable"].includes(state)) {
+    const login = node("button", "button primary", pending ? "Waiting…" : "Sign in");
+    login.type = "button";
+    login.dataset.login = key;
+    login.disabled = pending;
+    login.onclick = () => signIn(key);
+    head.append(login);
+  }
+  card.append(head);
+  const note = pending ? "Finish signing in in your browser." : notices.get(key);
+  if (note) card.append(node("p", "muted small", note));
+  if (["missing", "signedOut", "otherAuth", "unavailable"].includes(state)) {
+    card.append(node("p", "command muted small", "Or run ", node("code", "", commands[key][state === "missing" ? "install" : "login"])));
+  }
+  if (state === "connected") {
+    card.append(limits?.length
+      ? node("div", "limits", ...limits.map(limitDetail))
+      : node("p", "muted small", `${names[key]} did not report limits. Update the CLI and check again.`));
+    const { replies, tokens, cost, unpriced } = historyUsage(key);
+    const facts = !replies ? ["No replies yet"] : [
+      `${replies} ${replies === 1 ? "reply" : "replies"}`,
+      ...(tokens ? [`${formatTokens(tokens)} tokens`] : []),
+      ...(cost ? [formatCost(cost) + (unpriced ? "+" : "")] : []),
+    ];
+    card.append(node("div", "totals", node("span", "", "In Asc on this device"), ...facts.map((fact) => node("span", "", fact))));
+  }
+  return card;
+}
+
+export function renderAccounts() {
+  find("#accounts").replaceChildren(...providers.map(accountCard));
+  find("#refresh").disabled = isChecking();
+  find("#checked-at").textContent = isChecking() ? "Checking…" : checkedAt
+    ? "Checked at " + new Date(checkedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "";
+}
+
+function render() {
+  renderAccounts();
+  document.dispatchEvent(new Event("providers-changed"));
+}
+
+async function check(key) {
+  if (checking.has(key)) return;
+  checking.add(key);
+  render();
+  try {
+    status.set(key, await core.invoke("provider_status", { provider: key }));
+  } catch {
+    status.set(key, { state: "unavailable", models: [] });
+  }
+  if (canSend(key)) notices.delete(key);
+  checking.delete(key);
+  checkedAt = Date.now();
+  render();
+}
+
+export function refreshProviders(keys = providers) {
+  for (const key of keys) void check(key);
+}
+
+async function signIn(key) {
+  signingIn.add(key);
+  notices.delete(key);
+  render();
+  try {
+    await core.invoke("sign_in", { provider: key });
+  } catch (error) {
+    notices.set(key, String(error));
+  } finally {
+    signingIn.delete(key);
+    await check(key);
+  }
+}
+
+find("#refresh").addEventListener("click", () => refreshProviders());
+// Limits change outside Asc too. Returning to the window picks that up.
+window.addEventListener("focus", () => {
+  if (checkedAt && Date.now() - checkedAt > 300_000) refreshProviders();
+});

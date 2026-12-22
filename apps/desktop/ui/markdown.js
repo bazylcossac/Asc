@@ -1,0 +1,141 @@
+import { lexer } from "./vendor/marked.esm.js";
+
+const { core } = window.__TAURI__;
+
+// Replies are untrusted, so tokens become DOM nodes and raw HTML stays text.
+function element(tag, children = [], className = "") {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.append(...children);
+  return node;
+}
+
+const entity = document.createElement("textarea");
+function decode(text) {
+  return text.replace(/&#?\w+;/g, (match) => {
+    entity.innerHTML = match;
+    return entity.value;
+  });
+}
+
+const SECRET = /\[\[secret:([a-z0-9-]+)-[0-9a-f]{6}\]\]/;
+
+/** Copies text with its private values filled in. Returns true if Asc no longer has one. */
+async function copyText(text) {
+  if (!SECRET.test(text)) {
+    await navigator.clipboard.writeText(text);
+    return false;
+  }
+  // WebKit allows a clipboard write only within the click, so it gets a promise.
+  const filled = core.invoke("fill_secrets", { text });
+  const blob = filled.then((value) => new Blob([value], { type: "text/plain" }));
+  await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]);
+  return SECRET.test(await filled);
+}
+
+/** Splits text around private values and shows those as buttons that copy the value. */
+function withSecrets(text) {
+  return text.split(/(\[\[secret:[a-z0-9-]+-[0-9a-f]{6}\]\])/).filter(Boolean).map((part) => {
+    const name = SECRET.exec(part)?.[1];
+    if (!name) return part;
+    const chip = element("button", [name], "secret-value");
+    chip.type = "button";
+    chip.title = "Private value. Click to copy it.";
+    chip.onclick = async () => {
+      const missing = await copyText(part);
+      chip.title = missing ? "Asc no longer has this value. It is kept only until you quit." : "Copied";
+      chip.classList.add(missing ? "missing" : "copied");
+      if (!missing) setTimeout(() => chip.classList.remove("copied"), 1400);
+    };
+    return chip;
+  });
+}
+
+/** Only `copyText` fills in private values. A copied reply keeps their placeholders. */
+export function copyButton(read, label, copy = (text) => navigator.clipboard.writeText(text)) {
+  const button = element("button", [], "icon-button copy");
+  button.type = "button";
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  const show = (name) => {
+    button.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
+  };
+  show("copy");
+  button.onclick = async () => {
+    const missing = await copy(read());
+    if (missing) button.title = "Asc no longer has a private value used here. Copied with its placeholder.";
+    show(missing ? "close" : "check");
+    setTimeout(() => show("copy"), 1400);
+  };
+  return button;
+}
+
+function inline(tokens = []) {
+  return tokens.flatMap((token) => {
+    switch (token.type) {
+      case "strong": return element("strong", inline(token.tokens));
+      case "em": return element("em", inline(token.tokens));
+      case "del": return element("del", inline(token.tokens));
+      case "codespan": return element("code", withSecrets(token.text));
+      case "br": return element("br");
+      case "checkbox": return token.checked ? "☑ " : "☐ ";
+      // Images would load remote content, so they stay links.
+      case "image":
+      case "link": {
+        const link = element("a", token.type === "link" ? inline(token.tokens) : [token.text || token.href]);
+        link.href = "#";
+        link.title = token.href;
+        link.onclick = (event) => {
+          event.preventDefault();
+          core.invoke("open_link", { url: token.href }).catch(() => {});
+        };
+        return link;
+      }
+      case "text": return token.tokens ? inline(token.tokens) : withSecrets(decode(token.text));
+      default: return withSecrets(token.text ?? token.raw);
+    }
+  });
+}
+
+function code(token) {
+  const copy = copyButton(() => token.text, "Copy code", copyText);
+  const head = element("div", [element("span", [token.lang || "text"]), copy], "code-head");
+  return element("div", [head, element("pre", [element("code", withSecrets(token.text))])], "code-block");
+}
+
+function table(token) {
+  const row = (cells, tag) => element("tr", cells.map((cell) => {
+    const item = element(tag, inline(cell.tokens));
+    if (cell.align) item.style.textAlign = cell.align;
+    return item;
+  }));
+  return element("div", [element("table", [
+    element("thead", [row(token.header, "th")]),
+    element("tbody", token.rows.map((cells) => row(cells, "td"))),
+  ])], "table-wrap");
+}
+
+function blocks(tokens = []) {
+  return tokens.flatMap((token) => {
+    switch (token.type) {
+      case "space":
+      case "def": return [];
+      case "heading": return element("h" + Math.min(6, token.depth + 2), inline(token.tokens));
+      case "paragraph": return element("p", inline(token.tokens));
+      case "blockquote": return element("blockquote", blocks(token.tokens));
+      case "hr": return element("hr");
+      case "code": return code(token);
+      case "table": return table(token);
+      case "list": {
+        const list = element(token.ordered ? "ol" : "ul", token.items.map((item) => element("li", blocks(item.tokens))));
+        if (token.ordered && token.start > 1) list.start = token.start;
+        return list;
+      }
+      case "text":
+      case "checkbox": return inline([token]);
+      default: return element("p", [token.raw]);
+    }
+  });
+}
+
+export const markdown = (text) => blocks(lexer(text, { breaks: true, gfm: true }));

@@ -2,8 +2,7 @@ import { Input } from "../../ui/input";
 import { useFormContext } from "../providers/FormProvider";
 
 const QuestionInput = () => {
-  const { question, setQuestion, handleAskQuestion, handleClose } =
-    useFormContext();
+  const { question, setQuestion, handleAskQuestion } = useFormContext();
   return (
     <Input
       type="text"
@@ -11,13 +10,10 @@ const QuestionInput = () => {
       onChange={(e) => setQuestion(e.target.value)}
       onKeyDown={(e) => {
         e.stopPropagation();
+        if (!e.nativeEvent.isTrusted) return;
         if (e.key === "Enter") {
           e.preventDefault();
           handleAskQuestion();
-        }
-        if (e.key === "Escape") {
-          e.preventDefault();
-          handleClose();
         }
       }}
       onKeyPress={(e) => e.stopPropagation()}

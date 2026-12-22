@@ -1,18 +1,29 @@
-import { useAttachments } from "@/components/Providers/AttachmentsProvider";
 import { cn } from "../../../lib/utils";
 import { useAppContext } from "../../Providers/AppProvider";
 import { useFormContext } from "../providers/FormProvider";
 
 const AscButton = () => {
   const { isCapturing } = useAppContext();
-  const { question, handleAskQuestion } = useFormContext();
-  const { attachments } = useAttachments();
-  console.log(attachments);
+  const { question, handleAskQuestion, stop } = useFormContext();
+
+  if (stop)
+    return (
+      <button
+        onClick={(event) => {
+          if (event.nativeEvent.isTrusted) stop();
+        }}
+        className="flex h-10 w-10 cursor-pointer items-center justify-center rounded-md text-white transition hover:bg-neutral-700/50"
+        title="Stop"
+        aria-label="Stop"
+      >
+        <span className="h-3.5 w-3.5 rounded-sm bg-current" />
+      </button>
+    );
 
   return (
     <button
-      onClick={() => {
-        console.log("[AscButton] Button clicked");
+      onClick={(event) => {
+        if (!event.nativeEvent.isTrusted) return;
         handleAskQuestion();
       }}
       className={cn(

@@ -7,7 +7,8 @@ import {
   type PropsWithChildren,
 } from "react";
 import type { CapturedImage, SelectedArea } from "@/lib/types";
-import { CAPTURE_TAB } from "@/globals/globals";
+import { RPC, isRecord } from "@asc/contracts";
+import { extensionRequest } from "@/lib/rpc-client";
 
 type AppContextType = {
   isPopupVisible: boolean;
@@ -22,6 +23,9 @@ type AppContextType = {
   setCapturedImage: (image: CapturedImage | null) => void;
   handleAreaSelected: (area: SelectedArea) => void;
   captureSelectedArea: (area: SelectedArea) => Promise<void>;
+  /** Changes when the user closes Asc, so the next selection starts a new conversation. */
+  conversationKey: number;
+  close: () => void;
 };
 
 const AppContext = createContext<AppContextType | null>(null);
@@ -38,74 +42,77 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
     null,
   );
 
-  console.log(capturedImage);
+  const [conversationKey, setConversationKey] = useState(0);
 
   const captureFullPageScreenshot = useCallback(async () => {
-    return new Promise<void>((resolve, reject) => {
-      chrome.runtime.sendMessage({ type: CAPTURE_TAB }, (response) => {
-        if (!response.success) {
-          console.error("Failed to capture full page screenshot");
-          reject(new Error("Failed to capture screenshot"));
-          return;
-        }
-        console.log("📸 Full page screenshot captured");
-        setFullPageScreenshot(response.dataUrl);
-        resolve();
-      });
-    });
+    const response = await extensionRequest(RPC.CAPTURE);
+    setFullPageScreenshot(response.dataUrl);
   }, []);
 
+  const close = useCallback(() => {
+    setIsPopupVisible(false);
+    setIsOverlayVisible(false);
+    setSelectedArea(null);
+    setCapturedImage(null);
+    setFullPageScreenshot(null);
+    setConversationKey((key) => key + 1);
+  }, []);
 
-  // Keyboard shortcuts
+  // Shortcuts come from chrome.commands, so the page never sees or competes for them.
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.altKey && e.key === "Enter") {
-        e.preventDefault();
+    const handleCommand = (
+      message: unknown,
+      sender: chrome.runtime.MessageSender,
+    ) => {
+      if (
+        sender.id !== chrome.runtime.id ||
+        !isRecord(message) ||
+        message.protocolVersion !== 1 ||
+        message.type !== "asc.command"
+      )
+        return;
+      if (message.command === "open-settings")
         setIsPopupVisible((prev) => !prev);
-      }
-      if (e.altKey && e.key === "v") {
-        e.preventDefault();
-        // Capture screenshot BEFORE showing overlay
-        if (!isOverlayVisible) {
-          captureFullPageScreenshot().then(() => {
-            setIsOverlayVisible(true);
-          });
-        } else {
-          setIsOverlayVisible(false);
-          setSelectedArea(null);
-          setCapturedImage(null);
-          setFullPageScreenshot(null);
-        }
-      }
-      if (e.key === "Escape") {
-        e.preventDefault();
-        setIsPopupVisible(false);
-        setIsOverlayVisible(false);
-        setSelectedArea(null);
-        setCapturedImage(null);
-        setFullPageScreenshot(null);
+      if (message.command === "select-area") {
+        if (isOverlayVisible) return close();
+        // Capture the page before the overlay covers it.
+        captureFullPageScreenshot()
+          .then(() => setIsOverlayVisible(true))
+          .catch(() => setFullPageScreenshot(null));
       }
     };
+    chrome.runtime.onMessage.addListener(handleCommand);
+    return () => chrome.runtime.onMessage.removeListener(handleCommand);
+  }, [isOverlayVisible, captureFullPageScreenshot, close]);
 
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isOverlayVisible, captureFullPageScreenshot]);
+  // Escape belongs to the page unless Asc is open.
+  const isOpen = isPopupVisible || isOverlayVisible;
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (!event.isTrusted || event.isComposing || event.key !== "Escape")
+        return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      close();
+    };
+    window.addEventListener("keydown", handleEscape, true);
+    return () => window.removeEventListener("keydown", handleEscape, true);
+  }, [isOpen, close]);
 
   // Handle body overflow when area is selected
   useEffect(() => {
+    const bodyOverflow = document.body.style.overflow;
+    const rootOverflow = document.documentElement.style.overflow;
     if (selectedArea) {
       document.body.style.overflow = "hidden";
       document.documentElement.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-      document.documentElement.style.overflow = "";
     }
     return () => {
-      document.body.style.overflow = "";
-      document.documentElement.style.overflow = "";
+      document.body.style.overflow = bodyOverflow;
+      document.documentElement.style.overflow = rootOverflow;
     };
   }, [selectedArea]);
-
 
   const handleAreaSelected = (area: SelectedArea) => {
     setSelectedArea(area);
@@ -194,6 +201,8 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
         setCapturedImage,
         handleAreaSelected,
         captureSelectedArea,
+        conversationKey,
+        close,
       }}
     >
       {children}

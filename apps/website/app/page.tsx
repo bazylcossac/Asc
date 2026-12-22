@@ -1,21 +1,62 @@
-import { CTA } from "@/components/LandingPage/CTA";
-import { Features } from "@/components/LandingPage/Features";
-import { Footer } from "@/components/LandingPage/Footer";
-import Header from "@/components/LandingPage/Header";
-import { Hero } from "@/components/LandingPage/Hero";
-import { HowItWorks } from "@/components/LandingPage/HowItWorks";
+import { existsSync } from "node:fs";
+import path from "node:path";
+import LandingPage from "@/components/LandingPage/LandingPage";
+import meadow from "../../desktop/ui/icons/meadow.png";
 
-const Home = async () => {
-  return (
-    <div className="min-h-screen bg-black w-screen">
-      <Header />
-      <Hero />
-      <Features />
-      <HowItWorks />
-      <CTA />
-      <Footer />
-    </div>
-  );
+export const metadata = {
+  title: "Asc — Ask your screen",
+  description:
+    "Capture part of your screen and ask AI about it with Asc for Windows, macOS and Linux.",
+  icons: { icon: meadow.src },
 };
 
-export default Home;
+function installer(filename: string, url?: string) {
+  if (url) return url;
+  return existsSync(path.join(process.cwd(), "public", "downloads", filename))
+    ? `/downloads/${filename}`
+    : null;
+}
+
+export default function Home() {
+  return (
+    <LandingPage
+      downloads={{
+        Windows: [
+          {
+            label: "Windows 10+ · x64",
+            href: installer(
+              "Asc-windows-x64.exe",
+              process.env.ASC_WINDOWS_X64_URL,
+            ),
+          },
+        ],
+        macOS: [
+          {
+            label: "Apple silicon",
+            href: installer(
+              "Asc-macos-arm64.dmg",
+              process.env.ASC_MACOS_ARM64_URL,
+            ),
+          },
+          {
+            label: "Intel",
+            href: installer("Asc-macos-x64.dmg", process.env.ASC_MACOS_X64_URL),
+          },
+        ],
+        Linux: [
+          {
+            label: "AppImage",
+            href: installer(
+              "Asc-linux-x64.AppImage",
+              process.env.ASC_LINUX_APPIMAGE_URL,
+            ),
+          },
+          {
+            label: "Debian / Ubuntu",
+            href: installer("Asc-linux-x64.deb", process.env.ASC_LINUX_DEB_URL),
+          },
+        ],
+      }}
+    />
+  );
+}

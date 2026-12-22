@@ -2,8 +2,21 @@
   "manifest_version": 3,
   "name": "Asc",
   "version": "1.0",
-  "description": "Helps you work with AI on websites. Just select and ask. Default shortcuts: Settings: ALT + ENTER Select: ALT + V",
-  "permissions": ["storage", "scripting", "activeTab"],
+  "description": "Helps you work with AI on websites. Just select and ask.",
+  "minimum_chrome_version": "120",
+  "permissions": ["storage", "identity", "activeTab"],
+  "optional_permissions": ["nativeMessaging"],
+  "commands": {
+    "select-area": {
+      "suggested_key": { "default": "Alt+V" },
+      "description": "Select an area and ask"
+    },
+    "open-settings": {
+      "suggested_key": { "default": "Alt+Shift+V" },
+      "description": "Open or close Asc settings on the page"
+    }
+  },
+  "options_ui": { "page": "connect.html", "open_in_tab": true },
   "host_permissions": ["<all_urls>"],
   "icons": {
     "16": "asc-app-icon-16.png",
@@ -25,12 +38,6 @@
       "matches": ["<all_urls>"],
       "js": ["content/inject.js"],
       "run_at": "document_end"
-    }
-  ],
-  "web_accessible_resources": [
-    {
-      "resources": ["content/*.js", "assets/*"],
-      "matches": ["<all_urls>"]
     }
   ]
 }

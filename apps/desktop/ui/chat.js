@@ -1,4 +1,9 @@
-import { canSend, providerName, refreshConnections, updateConnection } from "./connections.js";
+import { canMove, slide } from "./appearance.js";
+import { copyButton, markdown } from "./markdown.js";
+import { renderTriggers, setupPicker, sumUsage } from "./picker.js";
+import { canSend, formatCost, formatTokens, icon, info, logo, modelName, node, outOfUsage, planName, providerName, providers, refreshProviders, renderAccounts, setHistoryUsage } from "./providers.js";
+import { answeredList, showQuestion } from "./questions.js";
+import { closeSettings, openSettings, settingsOpen, settingsRevision, showSettings } from "./settings.js";
 
 const { core, event } = window.__TAURI__;
 const ask = (name, args) => core.invoke(name, args);
@@ -12,17 +17,16 @@ let pending = crypto.randomUUID();
 let active = pending;
 let imagesOnly = false;
 let defaultProvider = localStorage.getItem("provider") === "claude" ? "claude" : "codex";
+const savedChoice = (key) => JSON.parse(localStorage.getItem("choice:" + key) || "{}");
 let conversations = [];
 let streaming;
+let asking;
+let answered = [];
+let opened = false;
 let snapshotSequence = 0;
-let iconRevision = 0;
-let iconSaving = false;
-const defaultIcon = "meadow";
-let selectedIcon = defaultIcon;
 const apple = navigator.platform.startsWith("Mac");
 
 const shell = find(".shell");
-const provider = find("#provider");
 const currentThread = () => conversations.find(({ id }) => id === active);
 const currentProvider = () => currentThread()?.provider || draft().provider;
 const nativeWindow = window.__TAURI__.window.getCurrentWindow();
@@ -51,16 +55,47 @@ if (!apple) {
 }
 
 function setSidebar(visible) {
-  shell.classList.toggle("collapsed", !visible);
-  find("#toggle-sidebar").setAttribute("aria-expanded", String(visible));
+  const parts = ["#title", "#thread-actions", "#empty", "#preview", "#transcript", ".compose-area", "section[data-panel]:not([hidden])"].map(find);
+  slide(parts, () => shell.classList.toggle("collapsed", !visible));
 }
-find("#toggle-sidebar").onclick = () => setSidebar(shell.classList.contains("collapsed"));
-setSidebar(window.innerWidth > 700);
+find("#hide-sidebar").onclick = () => setSidebar(false);
+find("#show-sidebar").onclick = () => setSidebar(true);
+// In a zoomed view the sidebar covers the content, so it closes after use.
+const narrow = matchMedia("(max-width: 560px)");
+let makesRoom = narrow.matches;
+setSidebar(!narrow.matches);
+narrow.addEventListener("change", () => {
+  if (narrow.matches) makesRoom = !shell.classList.contains("collapsed");
+  if (makesRoom) setSidebar(!narrow.matches);
+});
+document.addEventListener("pointerdown", (event) => {
+  if (narrow.matches && event.target.closest(".workspace, .settings-view")) setSidebar(false);
+});
 
 function draft(id = active) {
-  if (!drafts.has(id)) drafts.set(id, { text: "", image: null, provider: defaultProvider });
+  if (!drafts.has(id)) {
+    const { provider, model, effort } = conversations.find((thread) => thread.id === id) || { provider: defaultProvider, ...savedChoice(defaultProvider) };
+    drafts.set(id, { text: "", image: null, provider, model: model || null, effort: effort || null });
+  }
   return drafts.get(id);
 }
+const lockedProvider = () => currentThread()?.provider || (streaming?.id === active ? draft().provider : null);
+
+setupPicker({
+  choice: () => ({ ...draft(), provider: currentProvider() }),
+  locked: lockedProvider,
+  messages: () => currentThread()?.messages || [],
+  choose({ provider, model, effort }) {
+    Object.assign(draft(), { provider, model, effort });
+    defaultProvider = provider;
+    localStorage.setItem("provider", provider);
+    localStorage.setItem("choice:" + provider, JSON.stringify({ model, effort }));
+    showError();
+    updateSend();
+    prompt.focus();
+  },
+});
+setHistoryUsage((key) => sumUsage(conversations.filter((thread) => thread.provider === key).flatMap((thread) => thread.messages)));
 
 function showError(error = "") {
   const notice = find("#error");
@@ -106,7 +141,7 @@ function updatePreview() {
 find("#target-thread").onchange = (event) => {
   const thread = conversations.find(item => String(item.id) === event.target.value);
   if (!thread) return;
-  drafts.set(thread.id, { ...draft(), provider: thread.provider });
+  drafts.set(thread.id, { ...draft(), provider: thread.provider, model: thread.model || null, effort: thread.effort || null });
   drafts.delete(active);
   choose(thread.id);
 };
@@ -126,28 +161,54 @@ function resizePrompt() {
 
 function updateSend() {
   const key = currentProvider();
-  provider.value = key;
-  provider.disabled = !!currentThread() || streaming?.id === active;
-  find(".picker").title = provider.disabled ? "Start a new thread to change providers" : "Choose provider";
-  find(".picker span").textContent = providerName(key);
-  find(".picker use").setAttribute("href", "#i-" + key);
-  updateConnection(key);
+  renderTriggers();
+  updateNotice(key);
   find("#send").disabled = !!streaming || !canSend(key) || (!draft().text.trim() && !draft().image);
   find("#send").hidden = !!streaming;
   find("#cancel").hidden = !streaming;
-  find("#cancel").textContent = streaming?.id === active ? "Stop" : "View reply";
+  find("#cancel").textContent = streaming?.id === active ? "Stop" : asking ? "View question" : "View reply";
+  const here = asking?.conversationId === active;
+  find("#composer").hidden = here;
+  showQuestion(here ? asking : null, {
+    answer: (id, answers) => ask("answer_question", { id, answers }),
+    stop: () => ask("cancel_message").catch(showError),
+  });
 }
 
-provider.addEventListener("change", () => {
-  if (provider.disabled) return;
-  draft().provider = defaultProvider = provider.value;
-  localStorage.setItem("provider", defaultProvider);
-  showError();
+/** One line above the composer when this provider cannot answer right now. */
+function updateNotice(key) {
+  const notice = find("#connection");
+  const { state } = info(key);
+  const spent = canSend(key) && outOfUsage(key);
+  notice.hidden = state === "checking" || (canSend(key) && !spent);
+  if (notice.hidden) return;
+  const other = !lockedProvider() && providers.find((item) => item !== key && canSend(item) && !outOfUsage(item));
+  notice.querySelector("span").textContent = spent
+    ? `${providerName(key)} is out of usage` + (spent.reset ? ` · resets ${spent.reset}` : "")
+    : `${providerName(key)} · ${planName(key)}`;
+  const button = notice.querySelector("button");
+  button.textContent = other ? `Use ${providerName(other)}` : spent ? "View limits" : "Manage account";
+  button.onclick = () => {
+    if (!other) return openSettings("limits");
+    defaultProvider = other;
+    Object.assign(draft(), { provider: other, model: null, effort: null, ...savedChoice(other) });
+    localStorage.setItem("provider", other);
+    updateSend();
+    prompt.focus();
+  };
+}
+document.addEventListener("providers-changed", () => {
   updateSend();
+  // Model names arrive with the provider status.
+  for (const label of document.querySelectorAll("[data-model]")) {
+    label.textContent = modelName(currentProvider(), label.dataset.model);
+  }
 });
-document.addEventListener("connections-changed", updateSend);
 
 function choose(id, match = -1) {
+  closeSettings();
+  if (narrow.matches) setSidebar(false);
+  find(".found")?.classList.remove("found");
   active = id;
   if (active !== streaming?.id) showError();
   renderThreads();
@@ -181,18 +242,16 @@ function renderThreads() {
       if (imagesOnly && !withImage) continue;
       const match = query ? thread.messages.findIndex(message => message.text.toLocaleLowerCase().includes(query)) : -1;
       if (match < 0 && !thread.title.toLocaleLowerCase().includes(query)) continue;
-      const button = document.createElement("button");
+      const button = node("button", "thread");
       button.type = "button";
-      button.className = "thread";
       button.title = thread.title + " · " + providerName(thread.provider);
       if (thread.id === active) button.setAttribute("aria-current", "true");
-      const icon = find(withImage ? "#images-only svg" : "#new svg").cloneNode(true);
-      if (!withImage) icon.querySelector("use").setAttribute("href", "#i-thread");
       const title = document.createElement("span");
       title.textContent = thread.title;
-      const time = document.createElement("small");
-      time.textContent = streaming?.id === thread.id ? "Running" : timeLabel(thread.updatedAt);
-      button.append(icon, title, time);
+      const running = streaming?.id === thread.id;
+      const time = node("small", running ? (asking ? "running asks" : "running") : "", running ? (asking ? "Question" : "Working") : timeLabel(thread.updatedAt));
+      if (withImage) time.prepend(icon("picture"));
+      button.append(logo(thread.provider), title, time);
       if (match >= 0) {
         const snippet = document.createElement("small");
         const text = thread.messages[match].text;
@@ -249,37 +308,78 @@ find("#rename-form").onsubmit = (event) => {
   void editThread({ title });
 };
 
+function waiting() {
+  const dots = node("div", "waiting", node("i"), node("i"), node("i"));
+  dots.setAttribute("aria-label", `Waiting for ${providerName(currentProvider())}`);
+  return dots;
+}
+
+function duration(milliseconds) {
+  const seconds = milliseconds / 1000;
+  return seconds < 60 ? `${seconds.toFixed(seconds < 10 ? 1 : 0)}s` : `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
+}
+
+function replyDetails(message) {
+  const { model, usage } = message;
+  const details = node("footer", "message-details", copyButton(() => message.text, "Copy reply"));
+  if (model) {
+    const label = node("span", "", modelName(currentProvider(), model));
+    label.dataset.model = model;
+    details.append(label);
+  }
+  if (usage) {
+    if (usage.durationMs) details.append(node("span", "", duration(usage.durationMs)));
+    const tokens = node("span", "", `${formatTokens(usage.inputTokens + usage.outputTokens)} tokens`);
+    tokens.title = `${usage.inputTokens.toLocaleString()} in (${usage.cachedTokens.toLocaleString()} cached) · ${usage.outputTokens.toLocaleString()} out`;
+    details.append(tokens);
+    if (usage.costUsd != null) {
+      const cost = node("span", "", formatCost(usage.costUsd));
+      cost.title = "Estimated at API list prices";
+      details.append(cost);
+    }
+  }
+  return details;
+}
+
 function bubble(message) {
-  const item = document.createElement("article");
-  item.className = `message ${message.role === "user" ? "user" : "assistant"}`;
-  const label = document.createElement("div");
-  label.className = "message-label";
-  label.textContent = message.role === "user" ? "You" : providerName(currentProvider());
-  item.append(label);
+  const user = message.role === "user";
+  const item = node("article", `message ${user ? "user" : "assistant"}`);
+  item.setAttribute("aria-label", user ? "You" : providerName(currentProvider()));
   if (message.imageId) {
-    const image = document.createElement("img");
+    const image = node("img");
     image.alt = "Screenshot in conversation";
     image.loading = "lazy";
+    // The thread opens at the end before its images have a height.
+    image.onload = () => {
+      const below = messages.scrollHeight - messages.scrollTop - messages.clientHeight;
+      if (below <= image.offsetHeight + 70 && !find(".found")) toBottom();
+    };
     item.append(image);
     ask("read_image", { id: message.imageId }).then((source) => { if (image.isConnected) image.src = source; })
       .catch(() => { if (image.isConnected) image.replaceWith(document.createTextNode("Image unavailable")); });
   }
-  const text = document.createElement("div");
-  text.className = "message-text";
-  text.textContent = message.text;
-  item.append(text);
-  if (message.failed) {
-    const failed = document.createElement("p");
-    failed.className = "muted small";
-    failed.textContent = "Response did not complete.";
-    item.append(failed);
+  if (user) {
+    if (message.text) item.append(node("div", "message-text", message.text));
+  } else {
+    if (message.answers?.length) item.append(answeredList(message.answers));
+    const idle = message.live && asking;
+    item.append(node("div", "message-text markdown", ...(message.text ? markdown(message.text) : idle ? [] : [waiting()])));
+    if (!message.live) item.append(replyDetails(message));
   }
+  if (message.failed) item.append(node("p", "failed small", "No reply. Send the question again to retry."));
   return item;
 }
 
 function toBottom() {
   messages.scrollTop = messages.scrollHeight;
 }
+
+const nearBottom = () => messages.scrollHeight - messages.scrollTop - messages.clientHeight < 70;
+let drawn = { id: null, items: [] };
+// A thread read to its end stays there when the window, the zoom or the composer changes size.
+let atEnd = true;
+messages.addEventListener("scroll", () => { atEnd = nearBottom(); });
+new ResizeObserver(() => { if (atEnd && transcript.children.length) toBottom(); }).observe(messages);
 
 function renderMessages() {
   const conversation = currentThread();
@@ -289,37 +389,55 @@ function renderMessages() {
   const live = active === streaming?.id;
   find("#title").textContent = conversation?.title || "New thread";
   updatePreview();
-  transcript.replaceChildren(...(conversation?.messages || []).map(bubble));
-  if (live) {
-    const item = bubble({ role: "assistant", text: streaming?.text || `Waiting for ${providerName(currentProvider())}…` });
-    item.id = "stream";
-    transcript.append(item);
+  const same = drawn.id === active;
+  const follow = !same || nearBottom();
+  const saved = conversation?.messages || [];
+  const reply = { role: "assistant", text: streaming?.text, answers: answered, live: true };
+  const had = same ? drawn.items.filter((item) => !item.live).length : Infinity;
+  const items = (live ? [...saved, reply] : saved).map((message, index) => {
+    // The text of a live reply arrives through drawStream.
+    const key = message.live ? JSON.stringify([answered, asking]) : index + JSON.stringify(message);
+    const old = same && drawn.items.find((item) => item.key === key);
+    if (old) return old;
+    const item = { key, live: message.live, node: bubble(message) };
+    if (message.live) {
+      item.node.id = "stream";
+      streaming.shown = streaming.text.length;
+    }
+    const added = message.live ? same && !drawn.items.some((other) => other.live) : index >= had;
+    // A finished reply takes the place of the live one, so only its details are new.
+    if (added) (message.live || message.role === "user" ? item.node : item.node.querySelector(".message-details"))?.classList.add("enter");
+    return item;
+  });
+  // Unchanged messages stay in place and keep their pictures, selection and scroll position.
+  for (const [index, { node: item }] of items.entries()) {
+    if (transcript.children[index] !== item) transcript.insertBefore(item, transcript.children[index] || null);
   }
-  toBottom();
+  while (transcript.children.length > items.length) transcript.lastChild.remove();
+  if (!same && canMove()) transcript.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: "ease" });
+  drawn = { id: active, items };
+  if (follow) toBottom();
 }
 
 async function refresh() {
   const sequence = ++snapshotSequence;
-  const revision = iconRevision;
+  const revision = settingsRevision();
   const state = await ask("snapshot");
   if (sequence !== snapshotSequence) return;
   conversations = state.data.conversations;
+  asking = state.question;
+  answered = state.answered || [];
+  // Asc opens a closed window when a reply needs the user.
+  if (!opened && asking) active = asking.conversationId;
+  opened = true;
   if (conversations.some(thread => thread.id === pending)) pending = crypto.randomUUID();
   if (state.runningThread && streaming?.id !== state.runningThread) {
     streaming = { id: state.runningThread, text: "" };
   } else if (!state.runningThread && !streaming?.sending) {
     streaming = undefined;
   }
-  const shortcut = state.data.settings.shortcut;
-  find("#binding").textContent = shortcut.replace("CommandOrControl", apple ? "Cmd" : "Ctrl");
-  find("#binding").hidden = !!state.shortcutError;
-  if (!find("#settings-dialog").open) find("#shortcut").value = shortcut;
-  find("#autostart").checked = state.autostart;
-  if (!iconSaving && revision === iconRevision) {
-    showAppIcon(state.data.settings.appIcon);
-    iconPicker.disabled = false;
-  }
-  find("#shortcut-status").textContent = state.shortcutError || "";
+  if (revision === settingsRevision()) showSettings(state);
+  renderAccounts();
   updateSend();
   renderThreads();
   renderMessages();
@@ -348,6 +466,7 @@ async function takeCapture() {
   const image = await ask("take_capture");
   if (image) {
     for (const modal of document.querySelectorAll("dialog[open]")) modal.close();
+    closeSettings();
     draft().image = image;
     updateComposer();
     prompt.focus();
@@ -366,24 +485,26 @@ async function send(event) {
   const text = current.text;
   const image = current.image;
   const key = currentProvider();
-  drafts.set(id, { text: "", image: null, provider: key });
+  const { model, effort } = current;
+  drafts.set(id, { text: "", image: null, provider: key, model, effort });
   showError();
   streaming = { id, text: "", sending: true };
   updateComposer();
   renderMessages();
+  toBottom();
 
   try {
-    await ask("send_message", { conversationId: id, text, image, provider: key });
+    await ask("send_message", { conversationId: id, request: { provider: key, text, image, model, effort } });
   } catch (error) {
     await refresh().catch(() => {});
     const saved = conversations.find((entry) => entry.id === id)?.messages.at(-1);
     if (!saved?.failed && !draft(id).text && !draft(id).image) {
-      drafts.set(id, { text, image, provider: key });
+      Object.assign(draft(id), { text, image });
     }
     if (active === id) showError(error);
-    if (String(error).includes("Sign in")) refreshConnections();
   } finally {
     streaming = undefined;
+    refreshProviders([key]);
     if (active === id) updateComposer();
     await refresh().catch(showError);
   }
@@ -396,17 +517,22 @@ find("#new").addEventListener("click", () => {
   choose(pending);
 });
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && settingsOpen() && event.target.id !== "shortcut") return closeSettings();
   if (document.querySelector("dialog[open]") || !(apple ? event.metaKey : event.ctrlKey) || event.altKey || event.shiftKey) return;
   switch (event.key.toLowerCase()) {
-    case "k": setSidebar(true); search.focus(); search.select(); break;
+    case "k": closeSettings(); setSidebar(true); search.focus(); search.select(); break;
     case "n": find("#new").click(); break;
-    case ",": find("#settings").click(); break;
+    case ",": settingsOpen() ? closeSettings() : openSettings(); break;
     default: return;
   }
   event.preventDefault();
 });
 search.addEventListener("keydown", (event) => {
-  if (event.key === "Enter") find(".thread")?.click();
+  if (event.key === "Enter") {
+    // Focus moves to the message field, which would receive this key as a new line.
+    event.preventDefault();
+    find(".thread")?.click();
+  }
   if (event.key === "Escape") {
     search.value = "";
     renderThreads();
@@ -441,7 +567,7 @@ prompt.addEventListener("keydown", (event) => {
   }
 });
 document.addEventListener("paste", (event) => {
-  if (document.querySelector("dialog[open]") || event.target === search) return;
+  if (document.querySelector("dialog[open]") || settingsOpen() || event.target === search) return;
   const file = [...(event.clipboardData?.items || [])].find((item) => item.type.startsWith("image/"))?.getAsFile();
   if (file) {
     event.preventDefault();
@@ -453,116 +579,40 @@ for (const button of ["#capture", "#empty-capture"]) {
   find(button).addEventListener("click", () => ask("begin_capture").catch(showError));
 }
 
-const dialog = find("#settings-dialog");
-const result = find("#settings-result");
-const iconPicker = find("#icon-picker");
-const iconOptions = find("#icon-options");
-const brandMarks = document.querySelectorAll(".brand-mark");
-const appIcons = new Map([
-  ["meadow", "Meadow"],
-  ["fireflies", "Fireflies"],
-  ["sunset", "Sunset"],
-  ["aurora", "Aurora"],
-  ["canyon", "Canyon"],
-  ["glacier", "Glacier"],
-  ["sakura", "Sakura"],
-  ["coast", "Coast"],
-]);
-
-function showAppIcon(icon) {
-  selectedIcon = appIcons.has(icon) ? icon : defaultIcon;
-  for (const button of iconOptions.children) {
-    button.setAttribute("aria-pressed", String(button.value === selectedIcon));
-  }
-  find(".scene img").src = `scenes/${selectedIcon}.webp`;
-  for (const mark of brandMarks) {
-    mark.src = `icons/${selectedIcon}.png`;
-  }
-}
-
-for (const [icon, name] of appIcons) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "button secondary icon-option";
-  button.value = icon;
-  const preview = document.createElement("img");
-  preview.src = `icons/${icon}.png`;
-  preview.alt = "";
-  preview.width = preview.height = 44;
-  button.append(preview, name);
-  button.addEventListener("click", async () => {
-    if (iconSaving || icon === selectedIcon) return;
-    iconSaving = true;
-    iconRevision++;
-    iconPicker.setAttribute("aria-busy", "true");
-    result.textContent = "";
-    try {
-      showAppIcon(await ask("set_app_icon", { icon }));
-      result.textContent = `${name} icon saved.`;
-    } catch (error) {
-      result.textContent = `Could not change the app icon: ${error}`;
-    } finally {
-      iconRevision++;
-      iconSaving = false;
-      iconPicker.removeAttribute("aria-busy");
-    }
+let drawing = 0;
+let drawnAt = 0;
+/** Providers send text in bursts. Each frame shows a part of what waits, so it flows. */
+function drawStream() {
+  drawing ||= requestAnimationFrame((now) => {
+    drawing = 0;
+    const target = find("#stream .message-text");
+    if (!target || !streaming?.text) return;
+    if (now - drawnAt < 30) return drawStream();
+    drawnAt = now;
+    const waits = streaming.text.length - (streaming.shown || 0);
+    streaming.shown = streaming.text.length - (waits > 4 ? Math.floor(waits * .7) : 0);
+    const follow = nearBottom();
+    // Finished blocks stay, so their text can be selected while the reply grows.
+    const next = [...node("div", "", ...markdown(streaming.text.slice(0, streaming.shown))).childNodes];
+    let kept = 0;
+    while (kept < next.length && target.childNodes[kept]?.isEqualNode(next[kept])) kept++;
+    while (target.childNodes.length > kept) target.lastChild.remove();
+    target.append(...next.slice(kept));
+    if (follow) toBottom();
+    if (streaming.shown < streaming.text.length) drawStream();
   });
-  iconOptions.append(button);
 }
-showAppIcon(selectedIcon);
-
-find("#settings").addEventListener("click", () => {
-  result.textContent = "";
-  dialog.showModal();
-});
-find("#shortcut").addEventListener("keydown", (event) => {
-  if (event.key === "Tab" || event.key === "Escape") return;
-  event.preventDefault();
-  const parts = [];
-  if (event.ctrlKey) parts.push("Ctrl");
-  if (event.metaKey) parts.push("Super");
-  if (event.altKey) parts.push("Alt");
-  if (event.shiftKey) parts.push("Shift");
-  if (!parts.length || ["Control", "Meta", "Alt", "Shift"].includes(event.key)) return;
-  let key = event.code.replace(/^Key|^Digit/g, "");
-  if (!/^(?:[A-Z0-9]|F\d{1,2}|Arrow(?:Up|Down|Left|Right)|Space|Enter)$/.test(key)) return;
-  if (parts[0] === (apple ? "Super" : "Ctrl")) parts[0] = "CommandOrControl";
-  find("#shortcut").value = [...parts, key].join("+");
-  result.textContent = "";
-});
-find("#save-shortcut").addEventListener("click", async () => {
-  try {
-    await ask("set_shortcut", { shortcut: find("#shortcut").value });
-    await refresh();
-    result.textContent = "Shortcut saved.";
-  } catch (error) {
-    result.textContent = String(error);
-  }
-});
-find("#autostart").addEventListener("change", async (event) => {
-  const enabled = event.target.checked;
-  try {
-    event.target.checked = await ask("set_autostart", { enabled });
-    result.textContent = enabled ? "Autostart enabled." : "Autostart disabled.";
-  } catch (error) {
-    event.target.checked = !enabled;
-    result.textContent = String(error);
-  }
-});
 
 await event.listen("asc:delta", ({ payload }) => {
   if (streaming?.id !== payload.conversationId) return;
   streaming.text += payload.text;
   if (active === payload.conversationId) {
-    const target = find("#stream .message-text");
-    const follow = messages.scrollHeight - messages.scrollTop - messages.clientHeight < 70;
-    if (target) target.textContent = streaming.text;
-    if (follow) toBottom();
+    drawStream();
   }
 });
 await event.listen("asc:conversations-changed", () => refresh().catch(showError));
 await event.listen("asc:capture-ready", () => takeCapture().catch(showError));
 await event.listen("asc:capture-error", () => takeError().catch(showError));
-refreshConnections();
+refreshProviders();
 await Promise.all([refresh(), takeCapture(), takeError()]).catch(showError);
 prompt.focus();

@@ -10,12 +10,16 @@ import AddAtachmentButton from "./components/Form/Attachments/components/AddAtac
 import AttachmentsProvider from "./components/Providers/AttachmentsProvider";
 import AttachmentsArea from "./components/Form/Attachments/components/AtttachmentsArea";
 import { AppProvider, useAppContext } from "./components/Providers/AppProvider";
-import { FormProvider } from "./components/Form/providers/FormProvider";
+import {
+  FormProvider,
+  useFormContext,
+} from "./components/Form/providers/FormProvider";
 import AttachCurrentWebsite from "./components/Form/components/AttachCurrentWebsite";
 import QueryProvider from "./globals/QueryProvider";
 
 function AppContent() {
   const { isPopupVisible, isOverlayVisible, selectedArea } = useAppContext();
+  const { connectionState, openSignIn, preferences } = useFormContext();
 
   return (
     <>
@@ -34,20 +38,54 @@ function AppContent() {
           <Conversation />
 
           <FormWrapper>
-            <div className="flex flex-col gap-2 w-full">
-              <AttachmentsArea />
-              <div className="flex items-center gap-0 w-full">
-                <AddAtachmentButton />
-                <ProvidersSelect />
-                <QuestionInput />
-                <AttachCurrentWebsite />
-                <AscButton />
+            {preferences.provider === "asc" &&
+            connectionState !== "signed_in" ? (
+              <div className="space-y-3 p-3 text-white">
+                <p role="status">
+                  {connectionState === "checking"
+                    ? "Checking sign-in…"
+                    : connectionState === "signed_out"
+                      ? "Sign in to Asc to ask a question."
+                      : "Could not verify your sign-in. Open your account to retry."}
+                </p>
+                {connectionState !== "checking" && (
+                  <button
+                    className="rounded-lg bg-blue-600 px-4 py-2"
+                    onClick={(event) => {
+                      if (event.nativeEvent.isTrusted)
+                        void openSignIn().catch(() => undefined);
+                    }}
+                  >
+                    Sign in on Asc
+                  </button>
+                )}
+                {preferences.desktop && <ProvidersSelect />}
               </div>
-            </div>
+            ) : (
+              <div className="flex flex-col gap-2 w-full">
+                <AttachmentsArea />
+                <div className="flex items-center gap-0 w-full">
+                  <AddAtachmentButton />
+                  <ProvidersSelect />
+                  <QuestionInput />
+                  <AttachCurrentWebsite />
+                  <AscButton />
+                </div>
+              </div>
+            )}
           </FormWrapper>
         </>
       )}
     </>
+  );
+}
+
+function Conversations() {
+  const { conversationKey } = useAppContext();
+  return (
+    <FormProvider key={conversationKey}>
+      <AppContent />
+    </FormProvider>
   );
 }
 
@@ -56,9 +94,7 @@ function App() {
     <QueryProvider>
       <AppProvider>
         <AttachmentsProvider>
-          <FormProvider>
-            <AppContent />
-          </FormProvider>
+          <Conversations />
         </AttachmentsProvider>
       </AppProvider>
     </QueryProvider>

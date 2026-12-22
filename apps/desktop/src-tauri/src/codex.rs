@@ -1,33 +1,77 @@
 use crate::{
-    chat::{path_dirs, Connection, Delta, CHAT_INSTRUCTIONS},
+    chat::{path_dirs, Connection, Delta, Reply, Turn, CHAT_INSTRUCTIONS},
+    questions::{self, Choice, Question},
     store::Store,
+    usage::{strings, text, Limit, Model, Status, Usage},
 };
+use semver::Version;
 use serde_json::{json, Value};
 use std::{
+    collections::HashSet,
     env,
     path::{Path, PathBuf},
     process::Stdio,
+    sync::Mutex,
 };
 use tauri::{AppHandle, Emitter, Manager};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
 };
-use uuid::Uuid;
 
 const INSTALL_HINT: &str =
     "Codex CLI was not found. Install the official Codex CLI, run codex login, then reopen Asc.";
 
+/// The programs found and the one Asc uses, until the next status check.
+static CHOSEN: Mutex<Option<(Vec<PathBuf>, PathBuf)>> = Mutex::new(None);
+
+/// Several installs are common. An outdated one lists models that no longer work,
+/// so the newest wins over PATH order.
 pub fn find_program() -> Option<PathBuf> {
+    let found = installed();
+    if found.len() < 2 {
+        return found.into_iter().next();
+    }
+    let mut chosen = CHOSEN.lock().ok()?;
+    if let Some((seen, program)) = chosen.as_ref() {
+        if *seen == found {
+            return Some(program.clone());
+        }
+    }
+    let newest = found
+        .iter()
+        .rev()
+        .max_by_key(|path| version(path))
+        .cloned()?;
+    *chosen = Some((found, newest.clone()));
+    Some(newest)
+}
+
+fn version(program: &Path) -> Option<Version> {
+    let mut command = std::process::Command::new(program);
+    #[cfg(target_os = "windows")]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
+    let output = command
+        .arg("--version")
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    parse_version(&String::from_utf8_lossy(&output.stdout))
+}
+
+/// "codex-cli 0.160.0"
+fn parse_version(output: &str) -> Option<Version> {
+    Version::parse(output.split_whitespace().last()?).ok()
+}
+
+fn installed() -> Vec<PathBuf> {
     let dirs = path_dirs();
     let binary = if cfg!(windows) { "codex.exe" } else { "codex" };
-    if let Some(path) = dirs
+    #[allow(unused_mut)]
+    let mut found: Vec<_> = dirs
         .iter()
         .map(|directory| directory.join(binary))
-        .find(|path| path.is_file())
-    {
-        return Some(path);
-    }
+        .collect();
     #[cfg(target_os = "windows")]
     {
         let (package, target) = if cfg!(target_arch = "aarch64") {
@@ -36,17 +80,25 @@ pub fn find_program() -> Option<PathBuf> {
             ("codex-win32-x64", "x86_64-pc-windows-msvc")
         };
         let vendor = format!("@openai/{package}/vendor/{target}/bin/codex.exe");
-        let mut packaged = dirs.iter().flat_map(|directory| {
+        found.extend(dirs.iter().flat_map(|directory| {
             let modules = directory.join("node_modules");
             [
                 modules.join("@openai/codex/node_modules").join(&vendor),
                 modules.join(&vendor),
             ]
-        });
-        packaged.find(|path| path.is_file())
+        }));
     }
-    #[cfg(not(target_os = "windows"))]
-    None
+    let mut seen = HashSet::new();
+    found.retain(|path| path.is_file() && seen.insert(path.clone()));
+    found
+}
+
+/// Codex passes some API errors through as JSON.
+fn readable(error: &str) -> String {
+    serde_json::from_str::<Value>(error)
+        .ok()
+        .and_then(|error| error["error"]["message"].as_str().map(str::to_owned))
+        .unwrap_or_else(|| error.to_owned())
 }
 
 struct Client {
@@ -160,34 +212,202 @@ fn connection(account: &Value) -> Connection {
     }
 }
 
-pub async fn status(workspace: &Path) -> Result<Connection, String> {
+/// Reads the account, models and limits without sending a prompt.
+pub async fn details(workspace: &Path) -> Result<Status, String> {
+    // An upgrade may have changed a version in place.
+    if let Ok(mut chosen) = CHOSEN.lock() {
+        chosen.take();
+    }
     let mut client = Client::start(workspace)?;
-    read_account(&mut client).await
+    let (version, account) = read_account(&mut client).await?;
+    let mut status = Status::from(connection(&account));
+    status.version = version;
+    if !matches!(status.connection, Connection::Connected { .. }) {
+        return Ok(status);
+    }
+    status.email = account["email"].as_str().map(str::to_owned);
+    // Older CLIs may lack these requests. The account alone is enough to chat.
+    if let Ok(list) = client.request(3, "model/list", json!({})).await {
+        status.models = models(&list["data"]);
+    }
+    if let Ok(usage) = client
+        .request(4, "account/rateLimits/read", json!({}))
+        .await
+    {
+        status.limits = Some(limits(&usage));
+        status.exhausted = usage["ordinaryUsageAllowed"] == false
+            || !usage["rateLimits"]["rateLimitReachedType"].is_null();
+    }
+    Ok(status)
 }
 
-async fn read_account(client: &mut Client) -> Result<Connection, String> {
-    client.request(1, "initialize", json!({
-        "clientInfo": {"name": "asc_desktop", "title": "Asc Desktop", "version": env!("CARGO_PKG_VERSION")}
+fn models(list: &Value) -> Vec<Model> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|model| model["hidden"] != true && model["model"].is_string())
+        .map(|model| Model {
+            id: text(&model["model"]),
+            resolved: text(&model["model"]),
+            name: text(&model["displayName"]),
+            description: text(&model["description"]),
+            efforts: strings(&model["supportedReasoningEfforts"], |effort| {
+                &effort["reasoningEffort"]
+            }),
+            default_effort: model["defaultReasoningEffort"].as_str().map(str::to_owned),
+            is_default: model["isDefault"] == true,
+            older: false,
+        })
+        .collect()
+}
+
+fn limits(usage: &Value) -> Vec<Limit> {
+    let single = &usage["rateLimits"];
+    let mut buckets: Vec<_> = usage["rateLimitsByLimitId"]
+        .as_object()
+        .map(|buckets| buckets.values().collect())
+        .unwrap_or_default();
+    if buckets.is_empty() {
+        buckets.push(single);
+    }
+    // The general allowance comes first, then limits of particular models.
+    buckets.sort_by_key(|bucket| bucket["limitId"] != single["limitId"]);
+    let mut found = Vec::new();
+    for bucket in buckets {
+        for window in [&bucket["primary"], &bucket["secondary"]] {
+            let Some(used_percent) = window["usedPercent"].as_f64() else {
+                continue;
+            };
+            let window_minutes = window["windowDurationMins"].as_u64();
+            let period = match window_minutes {
+                Some(10_080) => "Weekly".to_owned(),
+                Some(minutes) if minutes > 1440 && minutes % 1440 == 0 => {
+                    format!("{} days", minutes / 1440)
+                }
+                Some(minutes) if minutes % 60 == 0 => format!("{} hours", minutes / 60),
+                Some(minutes) => format!("{minutes} minutes"),
+                None => "Limit".to_owned(),
+            };
+            found.push(Limit {
+                label: match bucket["limitName"].as_str() {
+                    Some(name) => format!("{period} · {name}"),
+                    None => period,
+                },
+                used_percent,
+                window_minutes,
+                resets_at: window["resetsAt"].clone(),
+            });
+        }
+    }
+    found
+}
+
+/// API list prices in USD per million input, cached input and output tokens.
+/// From LiteLLM's model_prices_and_context_window.json, 22 December 2026.
+fn price(model: &str) -> Option<(f64, f64, f64)> {
+    Some(match model {
+        "gpt-6.3-astra" | "gpt-6.2-astra" => (8., 0.4, 40.),
+        "gpt-6.2-sol" | "gpt-6.1-sol" => (2., 0.1, 10.),
+        "gpt-6.1-terra" => (1., 0.05, 5.),
+        "gpt-6-astra" => (10., 1., 50.),
+        "gpt-6-sol" => (2., 0.2, 10.),
+        "gpt-6-luna" => (0.1, 0.01, 0.5),
+        "gpt-5.6-luna" => (0.2, 0.02, 1.2),
+        _ => return None,
+    })
+}
+
+/// Codex reports tokens only. Unknown models get no estimate.
+fn cost(model: &str, tokens: &Value) -> Option<f64> {
+    let (input, cached, output) = price(model)?;
+    let count = |name: &str| tokens[name].as_f64().unwrap_or_default();
+    let (total, read, write) = (
+        count("inputTokens"),
+        count("cachedInputTokens"),
+        count("cacheWriteInputTokens"),
+    );
+    let (input_rate, output_rate) = if total > 272_000. {
+        (2., 1.5)
+    } else {
+        (1., 1.)
+    };
+    let prompt = (total - read - write).max(0.) * input + read * cached + write * input * 1.25;
+    Some((prompt * input_rate + count("outputTokens") * output * output_rate) / 1_000_000.)
+}
+
+/// Adds one model call to the turn.
+fn add_usage(usage: &mut Usage, model: Option<&str>, report: &Value) {
+    let last = &report["last"];
+    let count = |name: &str| last[name].as_u64().unwrap_or_default();
+    let first = usage.output_tokens == 0 && usage.input_tokens == 0;
+    usage.input_tokens += count("inputTokens");
+    usage.cached_tokens += count("cachedInputTokens");
+    usage.output_tokens += count("outputTokens");
+    let call = model.and_then(|model| cost(model, last));
+    usage.cost_usd = if first {
+        call
+    } else {
+        usage.cost_usd.zip(call).map(|(sum, call)| sum + call)
+    };
+    usage.context_tokens = last["totalTokens"].as_u64();
+    usage.context_window = report["modelContextWindow"].as_u64();
+}
+
+async fn read_account(client: &mut Client) -> Result<(Option<String>, Value), String> {
+    let server = client.request(1, "initialize", json!({
+        "clientInfo": {"name": "asc_desktop", "title": "Asc Desktop", "version": env!("CARGO_PKG_VERSION")},
+        // Asc's own tools are part of this API.
+        "capabilities": {"experimentalApi": true}
     })).await?;
     client.write(json!({"method": "initialized"})).await?;
     let account = client
         .request(2, "account/read", json!({"refreshToken": false}))
         .await?;
-    Ok(connection(&account["account"]))
+    // "asc_desktop/0.160.0 (Windows …)"
+    let version = server["userAgent"]
+        .as_str()
+        .and_then(|agent| agent.split_once('/'))
+        .and_then(|(_, rest)| rest.split_whitespace().next())
+        .map(str::to_owned);
+    Ok((version, account["account"].clone()))
 }
 
-pub async fn run_turn(
-    app: &AppHandle,
-    conversation: Uuid,
-    prompt: &str,
-    image_path: Option<&Path>,
-    workspace: &Path,
-) -> Result<String, String> {
+fn tools() -> Value {
+    let mut tools = questions::tools();
+    for tool in tools.as_array_mut().into_iter().flatten() {
+        tool["type"] = "function".into();
+    }
+    tools
+}
+
+/// Newer Codex versions also have a tool that asks without waiting for the answer.
+fn unanswered(item: &Value) -> Vec<Question> {
+    let questions = item["questions"].as_array().into_iter().flatten();
+    questions
+        .map(|question| Question {
+            header: "Question".into(),
+            question: text(&question["title"]),
+            options: strings(&question["options"], |option| option)
+                .into_iter()
+                .map(|label| Choice {
+                    label,
+                    description: String::new(),
+                })
+                .collect(),
+            ..Default::default()
+        })
+        .collect()
+}
+
+pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> {
+    let Turn {
+        conversation_id: conversation,
+        workspace,
+        ..
+    } = turn;
     let mut client = Client::start(workspace)?;
-    if !matches!(
-        read_account(&mut client).await?,
-        Connection::Connected { .. }
-    ) {
+    let (_, account) = read_account(&mut client).await?;
+    if !matches!(connection(&account), Connection::Connected { .. }) {
         return Err("Sign in to the official Codex CLI with your ChatGPT account (codex login). Asc’s Codex connection uses that login.".into());
     }
     let store = app.state::<Store>();
@@ -220,7 +440,8 @@ pub async fn run_turn(
                     "cwd": workspace,
                     "approvalPolicy": "never",
                     "sandbox": "read-only",
-                    "developerInstructions": CHAT_INSTRUCTIONS
+                    "developerInstructions": CHAT_INSTRUCTIONS,
+                    "dynamicTools": tools()
                 }),
             )
             .await?
@@ -238,30 +459,40 @@ pub async fn run_turn(
         item.codex_thread = Some(thread_id.clone());
         Ok(())
     })?;
-    let mut input = vec![json!({"type": "text", "text": prompt})];
-    if let Some(path) = image_path {
+    let mut input = vec![json!({"type": "text", "text": turn.prompt})];
+    if let Some(path) = turn.image_path {
         input.push(json!({"type": "localImage", "path": path}));
     }
-    client
-        .write(json!({
-            "id": 4,
+    let start = |id: u64, input: Value| {
+        json!({
+            "id": id,
             "method": "turn/start",
             "params": {
                 "threadId": thread_id,
                 "approvalPolicy": "never",
                 "sandboxPolicy": { "type": "readOnly", "networkAccess": false },
+                "model": turn.model,
+                "effort": turn.effort,
                 "input": input
             }
-        }))
-        .await?;
+        })
+    };
+    let mut request = 4;
+    client.write(start(request, input.into())).await?;
+    let model = turn.model.or(thread["model"].as_str()).map(str::to_owned);
+    let mut usage = Usage::default();
+    let mut total = Value::Null;
+    let mut turn_id = Value::Null;
     let mut streamed = String::new();
     let mut final_text = None;
+    let mut open = Vec::new();
     loop {
         let message = client.next().await?;
-        if message["id"].as_u64() == Some(4) && message.get("method").is_none() {
+        if message["id"].as_u64() == Some(request) && message.get("method").is_none() {
             if let Some(error) = message["error"]["message"].as_str() {
                 return Err(error.into());
             }
+            turn_id = message["result"]["turn"]["id"].clone();
         }
         let params = &message["params"];
         match message["method"].as_str() {
@@ -278,6 +509,27 @@ pub async fn run_turn(
                     );
                 }
             }
+            // Resuming repeats the previous turn's report, and a report can arrive twice.
+            Some("thread/tokenUsage/updated")
+                if params["turnId"] == turn_id && params["tokenUsage"]["total"] != total =>
+            {
+                total = params["tokenUsage"]["total"].clone();
+                add_usage(&mut usage, model.as_deref(), &params["tokenUsage"]);
+            }
+            Some("item/tool/call") => {
+                let tool = params["tool"].as_str().unwrap_or_default();
+                let result = questions::call(app, tool, &params["arguments"]).await;
+                let success = result.is_ok();
+                let text = result.unwrap_or_else(|error| error);
+                client
+                    .write(json!({"id": message["id"], "result": {
+                        "contentItems": [{"type": "inputText", "text": text}], "success": success
+                    }}))
+                    .await?;
+            }
+            Some("item/completed") if params["item"]["questions"].is_array() => {
+                open.extend(unanswered(&params["item"]));
+            }
             Some("item/completed") if params["item"]["type"] == "agentMessage" => {
                 if params["item"]["phase"] != "commentary" {
                     final_text = params["item"]["text"].as_str().map(str::to_owned);
@@ -285,17 +537,36 @@ pub async fn run_turn(
             }
             Some("turn/completed") => {
                 if params["turn"]["status"] == "completed" {
+                    let asked = std::mem::take(&mut open);
+                    if !asked.is_empty() {
+                        if let Some(answers) = questions::ask(app, asked.clone()).await? {
+                            let text = questions::transcript(&asked, &answers);
+                            request += 1;
+                            let input = json!([{"type": "text", "text": text}]);
+                            client.write(start(request, input)).await?;
+                            continue;
+                        }
+                        final_text = final_text.or_else(|| {
+                            let titles = asked.iter().map(|asked| asked.question.as_str());
+                            Some(titles.collect::<Vec<_>>().join("\n\n"))
+                        });
+                    }
                     let response = final_text.unwrap_or(streamed);
                     return if response.trim().is_empty() {
                         Err("Codex returned an empty response.".into())
                     } else {
-                        Ok(response)
+                        Ok(Reply {
+                            text: response,
+                            claude_session: None,
+                            model,
+                            usage,
+                        })
                     };
                 }
                 let error = params["turn"]["error"]["message"]
                     .as_str()
                     .unwrap_or("Codex did not complete this response.");
-                return Err(error.into());
+                return Err(readable(error));
             }
             _ => client.reject_request(&message).await?,
         }
@@ -315,5 +586,70 @@ mod tests {
         );
         assert_eq!(connection(&json!({"type":"apiKey"})), Connection::OtherAuth);
         assert_eq!(connection(&Value::Null), Connection::SignedOut);
+    }
+
+    #[test]
+    fn reads_questions_that_do_not_wait() {
+        let asked = unanswered(&json!({"questions": [
+            {"title": "Tea or coffee?", "options": ["Tea", "Coffee"]}, {"title": "Why?", "options": null}
+        ]}));
+        assert_eq!(asked[0].options[1].label, "Coffee");
+        assert_eq!(
+            (asked[1].question.as_str(), asked[1].options.len()),
+            ("Why?", 0)
+        );
+        assert!(unanswered(&json!({"questions": null})).is_empty());
+        assert_eq!(tools()[1]["type"], "function");
+    }
+
+    #[test]
+    fn reads_versions_and_nested_errors() {
+        assert!(
+            parse_version("codex-cli 0.160.0\r\n") > parse_version("codex-cli 0.138.0")
+                && parse_version("codex-cli 0.138.0") > parse_version("")
+        );
+        assert_eq!(
+            readable(r#"{"type":"error","error":{"message":"Not supported."}}"#),
+            "Not supported."
+        );
+        assert_eq!(readable("Limit reached"), "Limit reached");
+    }
+
+    #[test]
+    fn lists_general_limits_before_model_limits() {
+        let general = json!({"limitId":"codex","limitName":null,
+            "primary":{"usedPercent":100,"windowDurationMins":300,"resetsAt":1797981116},
+            "secondary":{"usedPercent":50,"windowDurationMins":10080,"resetsAt":null}});
+        let found = limits(&json!({
+            "rateLimits": general,
+            "rateLimitsByLimitId": {
+                "a_model": {"limitId":"a_model","limitName":"Spark","primary":{"usedPercent":1,"windowDurationMins":1440},"secondary":null},
+                "codex": general
+            }
+        }));
+        let labels: Vec<_> = found.iter().map(|limit| limit.label.as_str()).collect();
+        assert_eq!(labels, ["5 hours", "Weekly", "24 hours · Spark"]);
+        assert_eq!(found[0].resets_at, 1797981116);
+        assert_eq!(limits(&json!({"rateLimits": general})).len(), 2);
+    }
+
+    #[test]
+    fn prices_each_call_and_skips_unknown_models() {
+        let report = json!({
+            "last": {"totalTokens":1100,"inputTokens":1000,"cachedInputTokens":400,"cacheWriteInputTokens":0,"outputTokens":100},
+            "modelContextWindow": 272000
+        });
+        let mut usage = Usage::default();
+        add_usage(&mut usage, Some("gpt-6.1-terra"), &report);
+        // 600 × $1 + 400 × $0.05 + 100 × $5 per million.
+        assert!((usage.cost_usd.unwrap() - 0.00112).abs() < 1e-9);
+        add_usage(&mut usage, Some("gpt-6.1-terra"), &report);
+        assert!((usage.cost_usd.unwrap() - 0.00224).abs() < 1e-9);
+        assert_eq!((usage.input_tokens, usage.output_tokens), (2000, 200));
+        assert_eq!(usage.context_tokens, Some(1100));
+
+        let mut usage = Usage::default();
+        add_usage(&mut usage, Some("unreleased"), &report);
+        assert_eq!((usage.cost_usd, usage.input_tokens), (None, 1000));
     }
 }

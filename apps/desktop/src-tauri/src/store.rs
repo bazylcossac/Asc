@@ -1,4 +1,4 @@
-use crate::app_icon::AppIcon;
+use crate::{app_icon::AppIcon, questions::Answered, usage::Usage};
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::PathBuf, sync::Mutex};
 use uuid::Uuid;
@@ -30,16 +30,22 @@ impl Default for Settings {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
     pub role: String,
     pub text: String,
     pub image_id: Option<Uuid>,
     pub failed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub usage: Option<Usage>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub answers: Vec<Answered>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Conversation {
     pub id: Uuid,
@@ -48,6 +54,11 @@ pub struct Conversation {
     pub pinned: bool,
     #[serde(default)]
     pub provider: Provider,
+    /// The choice for the next message. `None` follows the provider's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub effort: Option<String>,
     #[serde(default)]
     pub updated_at: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -216,10 +227,18 @@ mod tests {
                     title: "Diagram".into(),
                     pinned: true,
                     provider: Provider::Claude,
+                    model: Some("opus".into()),
                     updated_at: Some(123),
                     claude_session: Some(session),
-                    codex_thread: None,
-                    messages: vec![],
+                    messages: vec![Message {
+                        usage: Some(Usage {
+                            output_tokens: 7,
+                            cost_usd: Some(0.02),
+                            ..Default::default()
+                        }),
+                        ..Default::default()
+                    }],
+                    ..Default::default()
                 });
                 Ok(())
             })
@@ -232,6 +251,9 @@ mod tests {
         assert_eq!(thread.provider, Provider::Claude);
         assert_eq!(thread.claude_session, Some(session));
         assert_eq!(thread.updated_at, Some(123));
+        assert_eq!(thread.model.as_deref(), Some("opus"));
+        let usage = thread.messages[0].usage.as_ref().unwrap();
+        assert_eq!((usage.output_tokens, usage.cost_usd), (7, Some(0.02)));
         assert_eq!(thread.codex_thread, None);
     }
 
@@ -247,17 +269,14 @@ mod tests {
                 data.conversations.push(Conversation {
                     id,
                     title: "Rendering error".into(),
-                    pinned: false,
-                    provider: Provider::Codex,
-                    updated_at: None,
-                    claude_session: None,
                     codex_thread: Some("example-session".into()),
                     messages: vec![Message {
                         role: "user".into(),
                         text: "What does this say?".into(),
                         image_id: Some(Uuid::new_v4()),
-                        failed: false,
+                        ..Default::default()
                     }],
+                    ..Default::default()
                 });
                 Ok(())
             })

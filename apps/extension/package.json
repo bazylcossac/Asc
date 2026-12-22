@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "bun run --parallel watch:background watch:content watch:popup",
     "build": "bun run typecheck && bun run build:bundle",
+    "build:release": "bun run typecheck && vite build --config vite.config.background.ts --mode release && vite build --config vite.config.content.ts --mode release && vite build --mode release",
     "lint": "eslint .",
     "preview": "vite preview",
     "typecheck": "tsc -b",
@@ -38,6 +39,7 @@
     "@asc/contracts": "workspace:*"
   },
   "devDependencies": {
+    "@types/bun": "1.4.4",
     "@eslint/js": "9.39.5",
     "@types/chrome": "0.3.6",
     "@types/node": "26.6.5",

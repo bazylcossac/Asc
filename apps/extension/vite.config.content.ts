@@ -3,8 +3,9 @@ import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import babel from "@rolldown/plugin-babel";
 import path from "path";
 import tailwindcss from "@tailwindcss/vite";
+import { extensionBuildSettings } from "./build-settings.ts";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     babel({ presets: [reactCompilerPreset()] }),
@@ -17,6 +18,7 @@ export default defineConfig({
   },
   publicDir: false,
   define: {
+    ...extensionBuildSettings(mode).define,
     "process.env.NODE_ENV": JSON.stringify("production"),
   },
   build: {
@@ -35,4 +37,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

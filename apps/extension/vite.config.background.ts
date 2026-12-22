@@ -1,6 +1,7 @@
 import { defineConfig } from "vite";
+import { extensionBuildSettings } from "./build-settings.ts";
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   publicDir: false,
   build: {
     outDir: "dist/background",
@@ -18,6 +19,7 @@ export default defineConfig({
     },
   },
   define: {
+    ...extensionBuildSettings(mode).define,
     "process.env.NODE_ENV": JSON.stringify("production"),
   },
-});
+}));

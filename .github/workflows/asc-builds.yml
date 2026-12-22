@@ -56,6 +56,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - name: Check that the tag matches the app version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          grep -qxF "version = \"$version\"" apps/desktop/src-tauri/Cargo.toml
+          grep -qF "\"version\": \"$version\"" apps/desktop/src-tauri/tauri.conf.json
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
         run: |
@@ -83,6 +90,8 @@ jobs:
     env:
       EXTENSION_WEB_ORIGIN: ${{ vars.ASC_WEB_ORIGIN }}
       EXTENSION_PROXY_ORIGIN: ${{ vars.ASC_PROXY_ORIGIN }}
+      # Public key. Asc Desktop accepts the extension ID that it produces.
+      VITE_ASC_EXTENSION_KEY: MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxng4EFetWccqN6hJryW3UOIScrBXyEF0y1aF6O3N3cFIRmztUj8i1MBseOtuQPTHWPcnT8XHxOXuF05qUnT4MGLELLs4VLDORPHv1/TfUruQGlZpUaC1JrllPZOcdh34lx7a/Xj3xlr4+R4kGovXD6B+OlBSnCevKNvN8as+4qz4b2aEI1D4QVQ6C5GdEqzBhfop80Ha+lfXx/oWoZ7WQH0VANoVyBE2PDZNYJeaYtT7D11JSutZBWGMolYmuCPfSqPv21CVpSlEjz604FGGfkRiFQTXZAZn6q07+YoMORmMPCOAum0yQn9EpENJ8jRGwbhTcB62ENkaiNC8ve280QIDAQAB
     steps:
       - uses: actions/checkout@v6
       - uses: oven-sh/setup-bun@v2

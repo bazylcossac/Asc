@@ -1,0 +1,238 @@
+import { canSend, effortName, formatCost, formatTokens, icon, info, limitRows, logo, meter, modelName, modelOf, node, planName, providerName, providers } from "./providers.js";
+
+const find = (selector) => document.querySelector(selector);
+const popup = find("#model-popup");
+const list = find("#model-list");
+const search = find("#model-search");
+const rail = find("#model-rail");
+const favorites = new Set(JSON.parse(localStorage.getItem("favorites") || "[]"));
+let tab = "codex";
+let showOlder = false;
+let host;
+
+/** `host` gives the current choice, the locked provider of a saved thread and a setter. */
+export function setupPicker(options) {
+  host = options;
+}
+
+function place(panel, trigger) {
+  const box = trigger.getBoundingClientRect();
+  panel.style.bottom = `${window.innerHeight - box.top + 8}px`;
+  panel.style.left = "0px";
+  const left = panel.dataset.align === "end" ? box.right - panel.offsetWidth : box.left;
+  panel.style.left = `${Math.max(8, Math.min(left, window.innerWidth - panel.offsetWidth - 8))}px`;
+  panel.style.maxHeight = `${box.top - 16}px`;
+  // The panel grows out of its trigger.
+  panel.style.transformOrigin = `${box.left + box.width / 2 - panel.offsetLeft}px 100%`;
+}
+
+for (const trigger of document.querySelectorAll("[popovertarget]")) {
+  const panel = document.getElementById(trigger.getAttribute("popovertarget"));
+  panel.addEventListener("beforetoggle", (event) => {
+    if (event.newState !== "open") return;
+    if (panel === popup) {
+      tab = host.choice().provider;
+      showOlder = false;
+      search.value = "";
+      renderModels();
+    }
+    if (panel.id === "effort-popup") renderEfforts();
+    if (panel.id === "context-popup") renderContext();
+    // The toggle event can come after the first frame.
+    requestAnimationFrame(() => { if (panel.matches(":popover-open")) place(panel, trigger); });
+  });
+  panel.addEventListener("toggle", (event) => {
+    trigger.setAttribute("aria-expanded", String(event.newState === "open"));
+    if (event.newState !== "open") return;
+    if (panel === popup) search.focus();
+    else panel.querySelector("[aria-checked=true]")?.focus();
+  });
+}
+window.addEventListener("resize", () => {
+  for (const panel of document.querySelectorAll("[popover]:popover-open")) panel.hidePopover();
+});
+
+const keyOf = (provider, model) => provider + ":" + model.id;
+const available = (key) => !host.locked() || host.locked() === key;
+
+function choose(provider, model) {
+  popup.hidePopover();
+  const { effort } = host.choice();
+  host.choose({ provider, model: model.id, effort: model.efforts.includes(effort) ? effort : null });
+}
+
+function modelRow(provider, model) {
+  const current = host.choice();
+  const selected = current.provider === provider && modelOf(provider, current.model) === model;
+  const row = node("div", "option");
+  const pick = node("button", "option-main", logo(provider), node("span", "option-name", model.name), node("span", "option-note", model.description));
+  pick.type = "button";
+  pick.title = model.description;
+  pick.disabled = !available(provider) || !canSend(provider);
+  if (!available(provider)) pick.title = "Start a new thread to change providers";
+  pick.setAttribute("aria-pressed", String(selected));
+  if (selected) pick.append(icon("check"));
+  pick.onclick = () => choose(provider, model);
+  const key = keyOf(provider, model);
+  const starred = favorites.has(key);
+  const star = node("button", "icon-button star", icon("star"));
+  star.type = "button";
+  star.title = starred ? "Remove from favorites" : "Add to favorites";
+  star.setAttribute("aria-label", `${star.title}: ${model.name}`);
+  star.setAttribute("aria-pressed", String(starred));
+  star.onclick = () => {
+    starred ? favorites.delete(key) : favorites.add(key);
+    localStorage.setItem("favorites", JSON.stringify([...favorites]));
+    renderModels();
+  };
+  row.append(pick, star);
+  return row;
+}
+
+export function renderModels() {
+  const query = search.value.trim().toLowerCase();
+  rail.replaceChildren(...["favorites", ...providers].map((key) => {
+    const button = node("button", "rail-button", key === "favorites" ? icon("star") : logo(key));
+    button.type = "button";
+    button.setAttribute("aria-pressed", String(!query && tab === key));
+    const name = key === "favorites" ? "Favorites" : providerName(key);
+    button.title = key === "favorites" || available(key) ? name : `${name}: start a new thread to change providers`;
+    button.setAttribute("aria-label", button.title);
+    button.onclick = () => {
+      tab = key;
+      search.value = "";
+      renderModels();
+      search.focus();
+    };
+    return button;
+  }));
+
+  const all = providers.flatMap((key) => (info(key).models || []).map((model) => [key, model]));
+  const matches = all.filter(([key, model]) => query
+    ? `${model.name} ${model.resolved} ${providerName(key)}`.toLowerCase().includes(query)
+    : tab === "favorites" ? favorites.has(keyOf(key, model)) : tab === key);
+  const recent = query || tab === "favorites" ? matches : matches.filter(([, model]) => showOlder || !model.older);
+  list.replaceChildren(...recent.map(([key, model]) => modelRow(key, model)));
+  if (recent.length < matches.length || (showOlder && !query && matches.some(([, model]) => model.older))) {
+    const more = node("button", "option-more", showOlder ? "Show less" : "Show older models");
+    more.type = "button";
+    more.onclick = () => {
+      showOlder = !showOlder;
+      renderModels();
+    };
+    list.append(more);
+  }
+  if (!matches.length) {
+    const disconnected = !query && tab !== "favorites" && !canSend(tab);
+    const empty = node("div", "option-empty muted small", query ? "No matching models."
+      : tab === "favorites" ? "Star a model to keep it here."
+      : disconnected ? `${providerName(tab)} · ${planName(tab)}` : "The provider did not list any models. The default is used.");
+    if (disconnected) {
+      const open = node("button", "button secondary", "Open limits");
+      open.type = "button";
+      open.onclick = () => {
+        popup.hidePopover();
+        document.dispatchEvent(new CustomEvent("open-settings", { detail: "limits" }));
+      };
+      empty.append(open);
+    }
+    list.append(empty);
+  }
+}
+search.addEventListener("input", renderModels);
+popup.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && event.target === search) {
+    event.preventDefault();
+    list.querySelector(".option-main:not(:disabled)")?.click();
+  }
+  if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+  event.preventDefault();
+  const rows = [search, ...list.querySelectorAll(".option-main:not(:disabled), .option-more")];
+  const next = rows.indexOf(document.activeElement) + (event.key === "ArrowDown" ? 1 : -1);
+  rows[Math.max(0, Math.min(rows.length - 1, next))].focus();
+});
+
+function renderEfforts() {
+  const { provider, model, effort } = host.choice();
+  const current = modelOf(provider, model);
+  find("#effort-popup").replaceChildren(node("div", "popup-title", "Reasoning effort"), ...[null, ...(current?.efforts || [])].map((level) => {
+    const fallback = current?.defaultEffort;
+    const row = node("button", "option-main", node("span", "option-name", level ? effortName(level) : "Default"));
+    if (!level && fallback) row.append(node("span", "option-note", effortName(fallback)));
+    row.type = "button";
+    row.setAttribute("role", "menuitemradio");
+    row.setAttribute("aria-checked", String((effort || null) === level));
+    if ((effort || null) === level) row.append(icon("check"));
+    row.onclick = () => {
+      find("#effort-popup").hidePopover();
+      host.choose({ provider, model, effort: level });
+    };
+    return row;
+  }));
+}
+find("#effort-popup").addEventListener("keydown", (event) => {
+  if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+  event.preventDefault();
+  const rows = [...find("#effort-popup").querySelectorAll("button")];
+  rows.at((rows.indexOf(document.activeElement) + (event.key === "ArrowDown" ? 1 : -1)) % rows.length).focus();
+});
+
+/** Adds up what the saved replies report. */
+export function sumUsage(messages) {
+  const sum = { replies: 0, tokens: 0, input: 0, output: 0, cost: 0, unpriced: false, last: null };
+  for (const { role, usage } of messages) {
+    if (role !== "assistant") continue;
+    sum.replies++;
+    if (!usage) continue;
+    sum.input += usage.inputTokens;
+    sum.output += usage.outputTokens;
+    sum.tokens = sum.input + sum.output;
+    sum.cost += usage.costUsd || 0;
+    sum.unpriced ||= usage.costUsd == null;
+    sum.last = usage;
+  }
+  return sum;
+}
+
+const contextPercent = (usage) => usage?.contextWindow ? Math.min(100, usage.contextTokens / usage.contextWindow * 100) : null;
+
+function renderContext() {
+  const { provider } = host.choice();
+  const sum = sumUsage(host.messages());
+  const percent = contextPercent(sum.last);
+  const parts = [node("div", "popup-title", "This thread")];
+  if (sum.last) {
+    if (percent !== null) {
+      parts.push(meter("Context", percent, `${formatTokens(sum.last.contextTokens)} / ${formatTokens(sum.last.contextWindow)}`,
+        percent >= 90 ? "low" : percent >= 75 ? "warn" : "", `${Math.round(percent)}% used`));
+    }
+    parts.push(
+      node("div", "fact", node("span", "", "Tokens"), node("span", "", `${formatTokens(sum.input)} in · ${formatTokens(sum.output)} out`)),
+      node("div", "fact", node("span", "", "Estimated cost"), node("span", "", sum.cost ? `${formatCost(sum.cost)}${sum.unpriced ? "+" : ""}` : "Not available")),
+      node("p", "muted small", "Estimated at API list prices. On a subscription, usage counts toward your plan limits."),
+    );
+  } else {
+    parts.push(node("p", "muted small", "Context, tokens and cost appear after the first reply."));
+  }
+  const limits = limitRows(provider);
+  if (limits.length) parts.push(node("hr"), node("div", "popup-title", `${providerName(provider)} · ${planName(provider)}`), ...limits);
+  find("#context-popup").replaceChildren(...parts);
+}
+
+export function renderTriggers() {
+  const { provider, model, effort } = host.choice();
+  const current = modelOf(provider, model);
+  find("#model-trigger").replaceChildren(logo(provider), node("span", "", modelName(provider, model)), icon("down"));
+  const efforts = find("#effort-trigger");
+  efforts.hidden = !current?.efforts.length;
+  const level = effort || current?.defaultEffort;
+  efforts.replaceChildren(node("span", "", level ? effortName(level) : "Effort"), icon("down"));
+  const percent = contextPercent(sumUsage(host.messages()).last);
+  const ring = find("#context-trigger");
+  ring.style.setProperty("--used", percent === null ? 0 : Math.max(2, percent));
+  ring.dataset.tone = percent >= 90 ? "low" : percent >= 75 ? "warn" : "";
+  const label = percent === null ? "Context and cost" : `Context: ${Math.round(percent)}% used`;
+  ring.title = label;
+  ring.setAttribute("aria-label", label);
+  if (popup.matches(":popover-open")) renderModels();
+}

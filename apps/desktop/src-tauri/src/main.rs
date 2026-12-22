@@ -1,11 +1,15 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod app_icon;
+mod bridge;
 mod capture;
 mod chat;
 mod claude;
 mod codex;
+mod questions;
 mod store;
+mod updates;
+mod usage;
 
 use app_icon::{AppIcon, TRAY_ID};
 use serde::Serialize;
@@ -41,6 +45,7 @@ fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Asc")
         .icon(settings.app_icon.image()?)?
+        .background_color(tauri::window::Color(6, 6, 7, 255))
         .inner_size(1080., 740.)
         .min_inner_size(570., 460.)
         .center();
@@ -57,18 +62,26 @@ fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
+    version: &'static str,
     data: Data,
     autostart: bool,
     running_thread: Option<uuid::Uuid>,
+    question: Option<questions::Pending>,
+    answered: Vec<questions::Answered>,
     shortcut_error: Option<String>,
 }
 
 #[tauri::command]
 fn snapshot(app: AppHandle) -> Result<Snapshot, String> {
+    let run = app.state::<chat::RunState>();
+    let (question, answered) = run.questions();
     Ok(Snapshot {
+        version: env!("CARGO_PKG_VERSION"),
         data: app.state::<Store>().read()?,
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
-        running_thread: app.state::<chat::RunState>().thread(),
+        running_thread: run.thread(),
+        question,
+        answered,
         shortcut_error: app
             .state::<ShortcutStatus>()
             .0
@@ -220,6 +233,7 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
         })
         .build(app)?;
 
+    bridge::start(app.handle());
     let handle = app.handle().clone();
     if std::env::args().any(|arg| arg == "--capture") {
         capture::start(handle);
@@ -230,6 +244,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
 }
 
 fn main() {
+    if bridge::started_by_browser() {
+        bridge::relay();
+    }
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if args.iter().any(|arg| arg == "--capture") {
@@ -243,7 +260,8 @@ fn main() {
             Some(vec!["--background"]),
         ))
         .manage(capture::Selection::default())
-        .manage(chat::RunState::default());
+        .manage(chat::RunState::default())
+        .manage(questions::Secrets::default());
     let builder = if wayland() {
         builder
     } else {
@@ -281,6 +299,10 @@ fn main() {
             chat::edit_thread,
             chat::provider_status,
             chat::sign_in,
+            questions::answer_question,
+            questions::fill_secrets,
+            updates::check_update,
+            updates::open_link,
         ])
         .build(tauri::generate_context!())
         .expect("could not start Asc Desktop");
