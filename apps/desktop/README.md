@@ -15,7 +15,7 @@ Asc otwiera rozmowy utworzone w aplikacji. Zapisuje rozmowy i wysłane załączn
 
 ## Budowanie lokalne
 
-Zainstaluj Rust, Bun i [zależności wymagane przez Tauri](https://v2.tauri.app/start/prerequisites/). Linux potrzebuje też bibliotek wskazanych w [workflow](../../.github/workflows/asc-builds.yml).
+Zainstaluj Rust, Bun i [zależności wymagane przez Tauri](https://v2.tauri.app/start/prerequisites/). Paczki linuksowe budujemy na Ubuntu 24.04 ze względu na wymagane nagłówki PipeWire. Listę bibliotek zawiera [workflow](../../.github/workflows/asc-builds.yml).
 
 Uruchamiaj polecenia w `apps/desktop`.
 
