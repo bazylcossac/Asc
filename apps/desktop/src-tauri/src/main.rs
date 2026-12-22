@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod app_icon;
 mod capture;
 mod codex;
 mod store;
 
+use app_icon::{AppIcon, TRAY_ID};
 use serde::Serialize;
 use std::{error::Error, sync::Mutex};
 use store::{Data, Settings, Store};
@@ -23,19 +25,25 @@ fn wayland() -> bool {
             || std::env::var_os("WAYLAND_DISPLAY").is_some())
 }
 
-fn open_chat(app: &AppHandle) -> tauri::Result<WebviewWindow> {
+fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
     if let Some(window) = app.get_webview_window("main") {
         window.unminimize()?;
         window.show()?;
         window.set_focus()?;
         return Ok(window);
     }
-    WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let settings = app
+        .state::<Store>()
+        .settings()
+        .map_err(std::io::Error::other)?;
+    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Asc")
+        .icon(settings.app_icon.image()?)?
         .inner_size(940., 680.)
         .min_inner_size(570., 460.)
         .center()
-        .build()
+        .build()?;
+    Ok(window)
 }
 
 #[derive(Serialize)]
@@ -74,6 +82,39 @@ fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
     }
     .map_err(|error| error.to_string())?;
     manager.is_enabled().map_err(|error| error.to_string())
+}
+
+#[tauri::command]
+fn set_app_icon(app: AppHandle, icon: AppIcon) -> Result<AppIcon, String> {
+    let store = app.state::<Store>();
+    let previous = store.settings()?.app_icon;
+    if icon == previous {
+        return Ok(icon);
+    }
+
+    let tray = app.tray_by_id(TRAY_ID).ok_or("Asc tray is unavailable.")?;
+    let window = app
+        .get_webview_window("main")
+        .ok_or("Asc window is unavailable.")?;
+    let next_image = icon.image().map_err(|error| error.to_string())?;
+    let previous_image = previous.image().map_err(|error| error.to_string())?;
+
+    tray.set_icon(Some(next_image.clone()))
+        .map_err(|error| error.to_string())?;
+    let result = window
+        .set_icon(next_image)
+        .map_err(|error| error.to_string())
+        .and_then(|()| {
+            store.update(|data| {
+                data.settings.app_icon = icon;
+                Ok(icon)
+            })
+        });
+    if result.is_err() {
+        let _ = tray.set_icon(Some(previous_image.clone()));
+        let _ = window.set_icon(previous_image);
+    }
+    result
 }
 
 #[tauri::command]
@@ -127,17 +168,13 @@ fn set_shortcut(app: AppHandle, shortcut: String) -> Result<Settings, String> {
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
     let store = Store::load(app.path().app_local_data_dir()?).map_err(std::io::Error::other)?;
-    let shortcut = store
-        .read()
-        .map_err(std::io::Error::other)?
-        .settings
-        .shortcut;
+    let settings = store.settings().map_err(std::io::Error::other)?;
     app.manage(store);
     let shortcut_error = if wayland() {
         Some("Wayland: add asc-desktop --capture in your system’s keyboard shortcuts. Capture is also available in the menu.".into())
     } else {
         app.global_shortcut()
-            .register(shortcut.as_str())
+            .register(settings.shortcut.as_str())
             .err()
             .map(|error| error.to_string())
     };
@@ -150,10 +187,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
     let select = MenuItem::with_id(app, "capture", "Capture a region", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Asc", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&open, &select, &quit])?;
-    TrayIconBuilder::new()
-        .icon(tauri::image::Image::from_bytes(include_bytes!(
-            "../icons/32x32.png"
-        ))?)
+    TrayIconBuilder::with_id(TRAY_ID)
+        .icon(settings.app_icon.image()?)
         .menu(&menu)
         .tooltip("Asc")
         .show_menu_on_left_click(false)
@@ -226,6 +261,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             snapshot,
             set_autostart,
+            set_app_icon,
             set_shortcut,
             capture::begin_capture,
             capture::capture_preview,

@@ -6,6 +6,9 @@
   "permissions": ["storage", "scripting", "activeTab"],
   "host_permissions": ["<all_urls>"],
   "icons": {
+    "16": "asc-app-icon-16.png",
+    "32": "asc-app-icon-32.png",
+    "48": "asc-app-icon-48.png",
     "128": "asc-app-icon.png"
   },
   "background": {
@@ -13,7 +16,8 @@
   },
   "action": {
     "default_icon": {
-      "16": "asc-app-icon.png"
+      "16": "asc-app-icon-16.png",
+      "32": "asc-app-icon-32.png"
     }
   },
   "content_scripts": [

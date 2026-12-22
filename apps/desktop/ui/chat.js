@@ -11,6 +11,10 @@ let conversations = [];
 let busy = false;
 let streaming;
 let snapshotSequence = 0;
+let iconRevision = 0;
+let iconSaving = false;
+const defaultIcon = "meadow";
+let selectedIcon = defaultIcon;
 const apple = navigator.platform.startsWith("Mac");
 
 function draft(id = active) {
@@ -118,6 +122,7 @@ function renderMessages() {
 
 async function refresh() {
   const sequence = ++snapshotSequence;
+  const revision = iconRevision;
   const state = await ask("snapshot");
   if (sequence !== snapshotSequence) return;
   conversations = state.data.conversations;
@@ -126,6 +131,10 @@ async function refresh() {
   find("#binding").textContent = shortcut.replace("CommandOrControl", apple ? "Cmd" : "Ctrl");
   find("#shortcut").value = shortcut;
   find("#autostart").checked = state.autostart;
+  if (!iconSaving && revision === iconRevision) {
+    showAppIcon(state.data.settings.appIcon);
+    iconPicker.disabled = false;
+  }
   find("#shortcut-status").textContent = state.shortcutError || "";
   const connection = find("#connection");
   connection.hidden = state.codexAvailable;
@@ -237,6 +246,61 @@ for (const button of ["#capture", "#empty-capture"]) {
 
 const dialog = find("#settings-dialog");
 const result = find("#settings-result");
+const iconPicker = find("#icon-picker");
+const iconOptions = find("#icon-options");
+const brandMarks = document.querySelectorAll(".brand-mark");
+const appIcons = new Map([
+  ["meadow", "Meadow"],
+  ["fireflies", "Fireflies"],
+  ["sunset", "Sunset"],
+  ["aurora", "Aurora"],
+  ["canyon", "Canyon"],
+  ["glacier", "Glacier"],
+  ["sakura", "Sakura"],
+  ["coast", "Coast"],
+]);
+
+function showAppIcon(icon) {
+  selectedIcon = appIcons.has(icon) ? icon : defaultIcon;
+  for (const button of iconOptions.children) {
+    button.setAttribute("aria-pressed", String(button.value === selectedIcon));
+  }
+  for (const mark of brandMarks) {
+    mark.src = `icons/${selectedIcon}.png`;
+  }
+}
+
+for (const [icon, name] of appIcons) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "button secondary icon-option";
+  button.value = icon;
+  const preview = document.createElement("img");
+  preview.src = `icons/${icon}.png`;
+  preview.alt = "";
+  preview.width = preview.height = 44;
+  button.append(preview, name);
+  button.addEventListener("click", async () => {
+    if (iconSaving || icon === selectedIcon) return;
+    iconSaving = true;
+    iconRevision++;
+    iconPicker.setAttribute("aria-busy", "true");
+    result.textContent = "";
+    try {
+      showAppIcon(await ask("set_app_icon", { icon }));
+      result.textContent = `${name} icon saved.`;
+    } catch (error) {
+      result.textContent = `Could not change the app icon: ${error}`;
+    } finally {
+      iconRevision++;
+      iconSaving = false;
+      iconPicker.removeAttribute("aria-busy");
+    }
+  });
+  iconOptions.append(button);
+}
+showAppIcon(selectedIcon);
+
 find("#settings").addEventListener("click", () => {
   result.textContent = "";
   dialog.showModal();

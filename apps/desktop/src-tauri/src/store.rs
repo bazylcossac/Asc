@@ -1,3 +1,4 @@
+use crate::app_icon::AppIcon;
 use serde::{Deserialize, Serialize};
 use std::{fs, io::Write, path::PathBuf, sync::Mutex};
 use uuid::Uuid;
@@ -5,14 +6,18 @@ use uuid::Uuid;
 pub const DEFAULT_SHORTCUT: &str = "CommandOrControl+Shift+9";
 
 #[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub shortcut: String,
+    #[serde(default)]
+    pub app_icon: AppIcon,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             shortcut: DEFAULT_SHORTCUT.into(),
+            app_icon: AppIcon::default(),
         }
     }
 }
@@ -78,6 +83,13 @@ impl Store {
             .map_err(|error| error.to_string())
     }
 
+    pub fn settings(&self) -> Result<Settings, String> {
+        self.data
+            .lock()
+            .map(|data| data.settings.clone())
+            .map_err(|error| error.to_string())
+    }
+
     pub fn update<T>(
         &self,
         change: impl FnOnce(&mut Data) -> Result<T, String>,
@@ -101,6 +113,31 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn existing_settings_get_the_default_icon_and_keep_a_new_choice_on_reopen() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::write(
+            root.join("conversations.json"),
+            br#"{"settings":{"shortcut":"Ctrl+Shift+7"}}"#,
+        )
+        .unwrap();
+        let store = Store::load(root.into()).unwrap();
+
+        assert_eq!(store.settings().unwrap().app_icon, AppIcon::Meadow);
+        store
+            .update(|data| {
+                data.settings.app_icon = AppIcon::Glacier;
+                Ok(())
+            })
+            .unwrap();
+        drop(store);
+
+        let settings = Store::load(root.into()).unwrap().settings().unwrap();
+        assert_eq!(settings.app_icon, AppIcon::Glacier);
+        assert_eq!(settings.shortcut, "Ctrl+Shift+7");
+    }
 
     #[test]
     fn saves_conversations_and_codex_session_across_reopens() {
