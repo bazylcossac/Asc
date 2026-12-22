@@ -4,7 +4,20 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   reactStrictMode: false,
-  transpilePackages: ["@asc/contracts"],
+  transpilePackages: ["@asc/contracts", "@asc/auth"],
+  async headers() {
+    return ["/connect", "/login", "/auth/complete", "/dashboard/:path*"].map(
+      (source) => ({
+        source,
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
+          { key: "Referrer-Policy", value: "no-referrer" },
+          { key: "Cache-Control", value: "no-store" },
+        ],
+      }),
+    );
+  },
   serverExternalPackages: ["pg", "better-sqlite3"],
   images: {
     remotePatterns: [

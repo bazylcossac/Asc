@@ -29,6 +29,7 @@
     "globals": "17.13.0"
   },
   "dependencies": {
+    "@asc/auth": "workspace:*",
     "@asc/contracts": "workspace:*",
     "@openrouter/sdk": "1.5.7",
     "@prisma/adapter-pg": "7.10.1",

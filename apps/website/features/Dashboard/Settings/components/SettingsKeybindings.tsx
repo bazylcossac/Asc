@@ -1,27 +1,19 @@
 "use client";
 
-import useGetUserKeybindings from "@/hooks/useGetUserKeybindings";
-import SettingsKeybindingsInput from "./SettingsKeybindingsInput";
-
-// TODO: PRZETESTOWAC FLOW UPDATOWANIA KEYBINDINGS
-
-const SettingsKeybindings = () => {
-  const { extension, popup } = useGetUserKeybindings();
-
+export default function SettingsKeybindings() {
   return (
-    <div className="bg-neutral-900 p-3 rounded-md">
-      <p className="font-semibold pb-2">Keybinding</p>
-      <div className="space-y-4">
-        <div className="flex items-center gap-2">
-          <p className="text-sm font-semibold">Extension usage:</p>
-          <SettingsKeybindingsInput value={extension} type="extension" />
-        </div>
-        <div className="flex items-center gap-2">
-          <p className="text-sm font-semibold">Extension popup: </p>
-          <SettingsKeybindingsInput value={popup} type="popup" />
-        </div>
-      </div>
-    </div>
+    <section className="rounded-md bg-neutral-900 p-3 space-y-3">
+      <h2 className="font-semibold">Default extension shortcuts</h2>
+      <p>
+        Select an area: <kbd>Alt + V</kbd>
+      </p>
+      <p>
+        Open settings: <kbd>Alt + Enter</kbd>
+      </p>
+      <p className="text-sm text-muted-foreground">
+        These shortcuts are currently fixed. Manage your account on the private
+        connection page of the extension.
+      </p>
+    </section>
   );
-};
-export default SettingsKeybindings;
+}

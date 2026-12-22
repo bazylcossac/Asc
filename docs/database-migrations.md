@@ -1,5 +1,17 @@
 # Migracje bazy Asc
 
+## Obecna baza Supabase Asc — aktualizacja istniejącego schematu
+
+Przed aktualizacją odczytowy preflight potwierdził starszy schemat bez `_prisma_migrations` oraz brak pól i tabel wymaganych przez aktualny kod.
+
+Plik [upgrade-existing-asc.sql](sql/upgrade-existing-asc.sql) wykonano na potwierdzonej przez właściciela bazie Supabase Asc 26 października 2026 r. w jednej transakcji. Nie uruchamiać go ponownie. Zachowano profile, konta OAuth i sesje website; stare sesje rozszerzenia bez `generation` odłączono i wymagają ponownego parowania. Utworzono też puste tabele `User` i `device`.
+
+Preflight nie wykazał duplikatów email, tokenów sesji ani `(providerId, accountId)`. Trzy lokalne testy na odtworzonym schemacie sprawdzają zachowanie danych, nowe parowanie i rollback całej aktualizacji przy konfliktach. Fixture zawiera wyłącznie definicje tabel, bez danych z Supabase.
+
+Przed zmianą utworzono lokalną szyfrowaną kopię danych sześciu istniejących tabel i schematu oraz sprawdzono ich odtworzenie w PGlite; klucz jest chroniony przez Windows DPAPI bieżącego użytkownika. To nie jest pełny backup zarządzanego projektu Supabase. Po zatwierdzeniu transakcji Prisma wykazała pustą różnicę schematu, a cztery migracje zarejestrowano jako baseline przez `prisma migrate resolve --applied`; nie zostały one wykonane historycznie w tej bazie. Połączenie administracyjne wymaga weryfikacji certyfikatu CA.
+
+Istniejąca tabela `settings` była pusta. Baseline nie wykonuje seedów z historycznych migracji, dlatego endpoint maintenance zwraca obecnie `true`; wymaga to osobnej decyzji i konfiguracji przed korzystaniem z funkcji AI.
+
 ## Nowa baza albo baza zawierająca wyłącznie dawną tabelę `User`
 
 Po ustawieniu `DATABASE_URL` w `apps/proxy/.env`:
@@ -38,4 +50,23 @@ Stary projekt mógł tworzyć tabele poza historią migracji. W takiej bazie nie
 
 ## Weryfikacja w repozytorium
 
-`bun run test` uruchamia obie migracje na izolowanym PostgreSQL w pamięci (PGlite). Testy sprawdzają nową bazę, zachowanie starych danych i wycofanie zmian przy konfliktach email. Testy nie łączą się z bazą wskazaną w `.env`.
+`bun run test` uruchamia migracje na izolowanym silniku PostgreSQL w pamięci (PGlite). Testy sprawdzają nową bazę, zachowanie starych danych, wycofanie zmian przy konfliktach email i SQL nowego parowania. Testy nie łączą się z bazą wskazaną w `.env` i nie zastępują weryfikacji blokad na docelowym PostgreSQL.
+
+## Sesje i urządzenia konta — 20261026120000_account_sessions
+
+Przed uruchomieniem nowej wersji website/proxy zastosuj tę migrację na stagingu, a potem wdrażaj oba serwery razem. Dodaje etykietę, ostatnią aktywność i znacznik revoke instalacji, powiązanie kodu parowania z sesją website (`ON DELETE CASCADE`), tabelę `rateLimit` wymaganą przez bazowy limiter Better Auth i unikalny klucz `(providerId, accountId)` tożsamości OAuth. Lista konta pokazuje wyłącznie ID i metadane — żadnych tokenów.
+
+Przed migracją sprawdź duplikaty samym zapytaniem do odczytu:
+
+```sql
+SELECT "providerId", "accountId", COUNT(*)
+FROM account GROUP BY "providerId", "accountId" HAVING COUNT(*) > 1;
+```
+
+Jeśli wynik nie jest pusty, uzgodnij poprawne powiązanie tożsamości; migracja celowo przerwie się zamiast automatycznie scalać konta. Na obecnej bazie Asc równoważny schemat wdrożono przez opisany wyżej skrypt i baseline.
+
+Better Auth ma wyłączony cookie cache i brak secondaryStorage, dlatego usunięcie rekordu sesji website blokuje kolejne użycie. Zmiana tej konfiguracji wymaga dostosowania usługi revoke do nowego magazynu. Szyfrowanie OAuth tokenów obowiązuje dla nowych zapisów; dawne tokeny providerów wymagają przeglądu/ponownego logowania przed użyciem funkcji dostępu do Google/GitHub API. Asc obecnie nie używa ich do inference.
+
+## Migracja bezpiecznego parowania
+
+`20261025200000_secure_extension_pairing` dodaje jednorazowe granty PKCE, metadane sesji i historię zużytych refresh tokenów. Unieważnia wszystkie wcześniejsze sesje rozszerzenia (`connected=false`), zachowując rekordy i konta. Po migracji użytkownik musi połączyć rozszerzenie ponownie. Nie oznaczaj tej migracji jako wykonaną bez rzeczywistego zastosowania jej SQL. Wymagane jest wspólne wdrożenie nowego website, proxy i rozszerzenia; szczegóły w [opisie komunikacji](web-extension-security.md).

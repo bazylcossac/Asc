@@ -1,23 +1,34 @@
-"use client";
-
+import { Suspense } from "react";
+import { parsePairingRequest } from "@asc/contracts";
 import ConnectMain from "@/features/Connect/components/ConnectMain";
-import { Link2 } from "lucide-react";
 
-const ConnectPage = () => {
+type SearchParams = Promise<Record<string, string | string[] | undefined>>;
+
+async function ConnectionRequest({
+  searchParams,
+}: {
+  searchParams: SearchParams;
+}) {
+  const params = await searchParams;
+  const hasRequest = Object.keys(params).length > 0;
+  const request = hasRequest ? parsePairingRequest(params) : undefined;
   return (
-    <div className="relative min-h-screen flex items-center justify-center">
-      <div className="w-full max-w-md">
-        <div className="rounded-2xl border border-gray-800 bg-gray-900/50 p-8 backdrop-blur-sm text-center">
-          <div className="mb-6 flex justify-center">
-            <div className="rounded-full bg-blue-900/10 p-4 border-2 border-blue-500">
-              <Link2 className="h-12 w-12 text-blue-500" />
-            </div>
-          </div>
-          <ConnectMain />
-        </div>
-      </div>
-    </div>
+    <ConnectMain request={request} invalidRequest={hasRequest && !request} />
   );
-};
+}
 
-export default ConnectPage;
+export default function ConnectPage({
+  searchParams,
+}: {
+  searchParams: SearchParams;
+}) {
+  return (
+    <main className="min-h-screen flex items-center justify-center p-6">
+      <section className="w-full max-w-lg rounded-2xl border border-gray-800 bg-gray-900/50 p-8 text-center">
+        <Suspense fallback={<p>Loading connection…</p>}>
+          <ConnectionRequest searchParams={searchParams} />
+        </Suspense>
+      </section>
+    </main>
+  );
+}

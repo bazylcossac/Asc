@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { prisma } from "../lib/prisma";
+import { getPrisma } from "../lib/prisma";
 
 const CACHE = 15 * 60 * 1000;
 
@@ -21,7 +21,7 @@ export function createSettingsRouter(
 }
 
 export default createSettingsRouter(async () => {
-  const maintenance = await prisma.settings.findFirst({
+  const maintenance = await getPrisma().settings.findFirst({
     select: { maintenance_mode: true },
   });
   return maintenance?.maintenance_mode ?? null;

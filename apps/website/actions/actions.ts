@@ -1,37 +1,34 @@
 "use server";
 
-import { auth } from "@/utils/auth-server";
 import { headers } from "next/headers";
+import { issuePairingGrant } from "@asc/auth";
+import { auth, authDatabase } from "@/utils/auth-server";
+import { authorizeExtension } from "@/utils/extension-authorization";
 
-export const generateSetupToken = async () => {
-  try {
-    const session = await auth.api.getSession({
-      headers: await headers(),
-    });
-
-    const userId = session?.user?.id;
-
-    if (!userId) return { status: false, token: null };
-
-    const result = await fetch(
-      `${process.env.BASE_PROXY_URL || process.env.NEXT_PUBLIC_BASE_PROXY_URL || "http://localhost:3002"}/user/generateSetupToken`,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId }),
-      }
-    );
-
-    if (!result.ok) {
-      return { token: null, status: false };
-    }
-
-    const data = await result.json();
-    const setupToken = data.setupToken;
-
-    return { token: setupToken, status: true };
-  } catch (error) {
-    console.log(error);
-    return { token: null, status: false };
-  }
-};
+export async function approveExtensionConnection(input: unknown) {
+  return authorizeExtension(input, await headers(), {
+    origin: process.env.NEXT_PUBLIC_BASE_URL || "http://localhost:3000",
+    extensionIds:
+      process.env.ASC_EXTENSION_IDS ||
+      process.env.NEXT_PUBLIC_ASC_EXTENSION_ID ||
+      "",
+    getUser: async () => {
+      const session = await auth.api.getSession({
+        headers: await headers(),
+        query: { disableCookieCache: true },
+      });
+      return session
+        ? { id: session.user.id, sessionId: session.session.id }
+        : null;
+    },
+    issue: (userId, request, allowedIds, sourceSessionId) =>
+      issuePairingGrant(
+        (sql, values) => authDatabase.query(sql, values),
+        userId,
+        request,
+        allowedIds,
+        Date.now(),
+        sourceSessionId,
+      ),
+  });
+}

@@ -1,0 +1,20 @@
+{
+  "name": "@asc/auth",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./database": "./src/database.ts",
+    "./management": "./src/management.ts"
+  },
+  "dependencies": {
+    "@asc/contracts": "workspace:*",
+    "jsonwebtoken": "9.0.3",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@types/jsonwebtoken": "9.0.10",
+    "@types/pg": "8.23.1"
+  }
+}

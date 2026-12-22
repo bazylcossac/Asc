@@ -22,20 +22,21 @@ model legacyUser {
 }
 
 model user {
-  id                String             @id
+  id                String                  @id
   name              String
-  email             String             @unique
-  emailVerified     Boolean            @default(false)
+  email             String                  @unique
+  emailVerified     Boolean                 @default(false)
   image             String?
-  createdAt         DateTime           @default(now())
-  updatedAt         DateTime           @default(now())
-  pro               Boolean            @default(false)
-  premium           Boolean            @default(false)
-  tokens            Int                @default(10)
-  premiumTokens     Int                @default(0)
+  createdAt         DateTime                @default(now())
+  updatedAt         DateTime                @default(now())
+  pro               Boolean                 @default(false)
+  premium           Boolean                 @default(false)
+  tokens            Int                     @default(10)
+  premiumTokens     Int                     @default(0)
   accounts          account[]
   sessions          session[]
   extensionSessions extensionSession[]
+  pairingGrants     extensionPairingGrant[]
   devices           device[]
 }
 
@@ -56,32 +57,66 @@ model account {
   accessTokenExpiresAt  DateTime?
   refreshTokenExpiresAt DateTime?
 
+  @@unique([providerId, accountId])
   @@index([userId])
 }
 
 model session {
-  id        String   @id
-  expiresAt DateTime
-  ipAddress String?
-  userAgent String?
-  user      user     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  userId    String
-  token     String   @unique
-  createdAt DateTime @default(now())
-  updatedAt DateTime @default(now())
+  id            String                  @id
+  expiresAt     DateTime
+  ipAddress     String?
+  userAgent     String?
+  user          user                    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  userId        String
+  token         String                  @unique
+  createdAt     DateTime                @default(now())
+  updatedAt     DateTime                @default(now())
+  pairingGrants extensionPairingGrant[]
 
   @@index([userId])
 }
 
 model extensionSession {
-  id           String  @id @default(uuid())
-  userId       String
-  user         user    @relation(fields: [userId], references: [id])
-  refreshToken String
-  deviceId     String
-  connected    Boolean @default(false)
+  id                String                      @id @default(uuid())
+  userId            String
+  user              user                        @relation(fields: [userId], references: [id])
+  refreshToken      String
+  deviceId          String
+  connected         Boolean                     @default(false)
+  generation        String?
+  expiresAt         DateTime?
+  createdAt         DateTime                    @default(now())
+  updatedAt         DateTime                    @default(now())
+  label             String?
+  lastSeenAt        DateTime?
+  revokedAt         DateTime?
+  usedRefreshTokens extensionUsedRefreshToken[]
 
   @@unique([userId, deviceId])
+  @@index([refreshToken])
+  @@index([userId, connected])
+}
+
+model extensionPairingGrant {
+  codeHash        String    @id
+  userId          String
+  user            user      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  codeChallenge   String
+  redirectUri     String
+  expiresAt       DateTime
+  usedAt          DateTime?
+  sourceSessionId String?
+  sourceSession   session?  @relation(fields: [sourceSessionId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@index([sourceSessionId])
+}
+
+model extensionUsedRefreshToken {
+  hash       String           @id
+  sessionId  String
+  generation String
+  session    extensionSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
 }
 
 model verification {
@@ -98,6 +133,13 @@ model verification {
 model settings {
   id               Int     @id
   maintenance_mode Boolean @default(false)
+}
+
+model rateLimit {
+  id          String @id
+  key         String @unique
+  count       Int
+  lastRequest BigInt
 }
 
 model device {

@@ -12,60 +12,95 @@ const post = (body: unknown) => ({
 
 describe("image questions", () => {
   test("accepts the extension contract, forwards every image and returns JSON text", async () => {
-    const send = mock<Parameters<typeof createOpenRouterRoute>[0]>(async () => ({
-      choices: [{ message: { content: "The answer" } }],
-    }));
+    const send = mock<Parameters<typeof createOpenRouterRoute>[0]>(
+      async () => ({
+        choices: [{ message: { content: "The answer" } }],
+      }),
+    );
     const route = createOpenRouterRoute(send);
     const request: DescribeRequest = {
       query: "  Describe these  ",
-      imageUrls: [image, "https://example.com/image.png"],
+      imageUrls: [image, image],
       websiteUrl: "https://example.com/page",
     };
     const response = await route.request("/describe", post(request));
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toContain("application/json");
-    const result = await response.json() as DescribeResponse;
+    const result = (await response.json()) as DescribeResponse;
     expect(result.message.content).toBe("The answer");
     const payload = send.mock.calls[0]?.[0];
     expect(payload?.stream).toBe(false);
     expect(payload?.messages[0]?.content).toEqual([
-      { type: "text", text: "Describe these\n\nWebsite reference: https://example.com/page" },
+      {
+        type: "text",
+        text: "Describe these\n\nWebsite reference: https://example.com/page",
+      },
       { type: "image_url", imageUrl: { url: image } },
-      { type: "image_url", imageUrl: { url: "https://example.com/image.png" } },
+      { type: "image_url", imageUrl: { url: image } },
     ]);
   });
 
-  test("keeps the old dataUrl request compatible", async () => {
-    const send = mock<Parameters<typeof createOpenRouterRoute>[0]>(async () => ({
-      choices: [{ message: { content: "ok" } }],
-    }));
-    const response = await createOpenRouterRoute(send).request("/describe", post({ query: "Hi", dataUrl: image }));
-    expect(response.status).toBe(200);
-    expect(send.mock.calls[0]?.[0].messages[0]?.content).toContainEqual({
-      type: "image_url", imageUrl: { url: image },
-    });
+  test("rejects the removed legacy dataUrl contract before inference", async () => {
+    const send = mock<Parameters<typeof createOpenRouterRoute>[0]>(
+      async () => ({
+        choices: [{ message: { content: "ok" } }],
+      }),
+    );
+    const response = await createOpenRouterRoute(send).request(
+      "/describe",
+      post({ query: "Hi", dataUrl: image }),
+    );
+    expect(response.status).toBe(400);
+    expect(send).not.toHaveBeenCalled();
   });
 
   test("rejects malformed requests before calling the model", async () => {
     const send = mock(async () => ({ choices: [] }));
     const route = createOpenRouterRoute(send);
-    for (const body of [null, [], {}, { query: " " }, { query: "x", imageUrls: "bad" },
-      { query: "x", imageUrls: [null] }, { query: "x", imageUrls: ["file:///secret"] },
-      { query: "x", websiteUrl: "javascript:alert(1)" }]) {
+    for (const body of [
+      null,
+      [],
+      {},
+      { query: " " },
+      { query: "x", imageUrls: "bad" },
+      { query: "x", imageUrls: [null] },
+      { query: "x", imageUrls: ["file:///secret"] },
+      { query: "x", websiteUrl: "javascript:alert(1)" },
+    ]) {
       expect((await route.request("/describe", post(body))).status).toBe(400);
     }
-    expect((await route.request("/describe", { ...post(null), body: "{" })).status).toBe(400);
+    expect(
+      (await route.request("/describe", { ...post(null), body: "{" })).status,
+    ).toBe(400);
     expect(send).not.toHaveBeenCalled();
   });
 
   test("handles structured text and empty model responses", async () => {
     const route = createOpenRouterRoute(async () => ({
-      choices: [{ message: { content: [{ type: "text", text: "Hello" }, { type: "text", text: "world" }] } }],
+      choices: [
+        {
+          message: {
+            content: [
+              { type: "text", text: "Hello" },
+              { type: "text", text: "world" },
+            ],
+          },
+        },
+      ],
     }));
-    expect(await (await route.request("/describe", post({ query: "Hi" }))).json())
-      .toEqual({ message: { content: "Hello\nworld" } });
-    expect((await createOpenRouterRoute(async () => ({ choices: [] }))
-      .request("/describe", post({ query: "Hi" }))).status).toBe(502);
+    expect(
+      await (
+        await route.request("/describe", post({ query: "Hi", imageUrls: [] }))
+      ).json(),
+    ).toEqual({ message: { content: "Hello\nworld" } });
+    expect(
+      (
+        await createOpenRouterRoute(async () => ({ choices: [] })).request(
+          "/describe",
+          post({ query: "Hi", imageUrls: [] }),
+        )
+      ).status,
+    ).toBe(502);
   });
 });
 
@@ -75,18 +110,26 @@ describe("maintenance cache", () => {
     let value = false;
     const read = mock(async () => value);
     const route = createSettingsRouter(read, () => timestamp);
-    expect(await (await route.request("/maintenance")).json()).toEqual({ maintenanceMode: false });
+    expect(await (await route.request("/maintenance")).json()).toEqual({
+      maintenanceMode: false,
+    });
     value = true;
     timestamp = 15 * 60 * 1000 - 1;
-    expect(await (await route.request("/maintenance")).json()).toEqual({ maintenanceMode: false });
+    expect(await (await route.request("/maintenance")).json()).toEqual({
+      maintenanceMode: false,
+    });
     expect(read).toHaveBeenCalledTimes(1);
     timestamp++;
-    expect(await (await route.request("/maintenance")).json()).toEqual({ maintenanceMode: true });
+    expect(await (await route.request("/maintenance")).json()).toEqual({
+      maintenanceMode: true,
+    });
     expect(read).toHaveBeenCalledTimes(2);
   });
 
   test("uses maintenance mode when no settings row exists", async () => {
     const route = createSettingsRouter(async () => null);
-    expect(await (await route.request("/maintenance")).json()).toEqual({ maintenanceMode: true });
+    expect(await (await route.request("/maintenance")).json()).toEqual({
+      maintenanceMode: true,
+    });
   });
 });
