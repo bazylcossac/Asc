@@ -1,17 +1,21 @@
 # Asc Desktop
 
-Pierwsza wersja aplikacji pomocniczej w Rust i Tauri. Z ikony w pasku menu macOS lub zasobniku systemowym otworzysz rozmowy, uruchomisz zaznaczanie albo zakończysz Asc. Logikę przechwytywania, historię, skróty i połączenie z Codexem obsługuje Rust. Mały interfejs korzysta z systemowego WebView tworzonego przy otwarciu okna.
+Z ikony w pasku menu macOS lub zasobniku systemowym otworzysz rozmowy, uruchomisz zaznaczanie albo zakończysz Asc. Rust obsługuje przechwytywanie, historię, skróty i połączenie z lokalnym Codexem lub Claude Code. Tauri tworzy systemowy WebView przy otwarciu okna. [Wizja desktopu, rozszerzenia i dashboardu](../../docs/asc-conversation-vision.md)
 
 ## Pierwsze uruchomienie
 
-1. Zainstaluj oficjalny Codex CLI i zaloguj się do swojego konta ChatGPT przez `codex login`.
+1. Zainstaluj aktualny oficjalny Codex CLI lub Claude Code. W **Connections** wybierz dostawcę i **Sign in**. Możesz też uruchomić w terminalu `codex login` dla konta ChatGPT lub `claude auth login` dla konta Claude, a następnie odświeżyć status.
 2. Otwórz Asc. Naciśnij **Cmd+Shift+9** na macOS albo **Ctrl+Shift+9** na Windows lub Linux/X11.
 3. Przeciągnij kursor po fragmencie ekranu. Po zwolnieniu przycisku Asc otworzy rozmowę z miniaturą zrzutu. Esc anuluje zaznaczanie.
-4. Napisz pytanie i wyślij. Możesz też wkleić obraz, dołączyć PNG/JPEG z pliku i kontynuować rozmowę z Codexem. Pole **Search conversations** przeszukuje tytuły oraz treść rozmów zapisanych w Asc.
+4. Wybierz dostawcę obok spinacza, napisz pytanie i wyślij. Możesz też wkleić obraz lub dołączyć PNG/JPEG z pliku. **Add to thread** przenosi szkic ze zrzutem do wybranej rozmowy i używa jej dostawcy. Propozycje pod obrazem wypełniają pole pytania.
+
+**Ctrl/Cmd+K** otwiera wyszukiwanie w tytułach i wiadomościach. Enter wybiera pierwszy wynik. Ikona obrazu filtruje rozmowy z załącznikami. Na pasku otwartej rozmowy zmienisz tytuł i przypniesz ją do góry listy. **Ctrl/Cmd+N** wraca do szkicu nowego wątku, a **Ctrl/Cmd+,** otwiera ustawienia.
 
 Skrót i autostart ustawisz w **Settings**. Aplikacja po autostarcie wyświetla ikonę w zasobniku. Na macOS przy pierwszym przechwyceniu system może poprosić o dostęp do nagrywania ekranu. Na Linuksie potrzebny jest działający zasobnik/AppIndicator. Na Wayland zaznaczanie jest dostępne z okna i z menu, a skrót można przydzielić poleceniu `asc-desktop --capture` w ustawieniach środowiska. Wybór ekranu i przechwytywanie na Wayland zależą od kompozytora i jego uprawnień.
 
-Asc otwiera rozmowy utworzone w aplikacji. Zapisuje rozmowy i wysłane załączniki w danych aplikacji bieżącego użytkownika. Przy wysłaniu przekazuje tekst i obraz lokalnemu Codex App Server, który wysyła zapytanie do OpenAI zgodnie z zalogowanym kontem ChatGPT. Integracja Claude Code pozostaje kolejnym etapem.
+Asc przechowuje wysłane wiadomości i obrazy lokalnie w danych aplikacji bieżącego użytkownika. Niewysłane szkice znikają po zamknięciu okna. Gdy trwa odpowiedź, można zamknąć okno i wrócić z zasobnika. Wybór **Quit Asc** kończy proces.
+
+Asc komunikuje się przez standardowe wejście i wyjście z [Codex App Server](https://learn.chatgpt.com/docs/app-server) lub [Claude Code](https://code.claude.com/docs/en/cli-reference). Po wysłaniu tekst i obraz trafiają przez wybrany program do dostawcy. Każdy wątek zachowuje dostawcę i identyfikator sesji. Asc wyświetla zgłoszony plan lub stan logowania. Nie ustala pozostałego limitu ani kosztu konkretnej wiadomości. W przypadku innej metody logowania, np. klucza API, Asc prosi o zalogowanie na konto. Przed dystrybucją trzeba potwierdzić sposób rozliczania i [warunki Anthropic](https://code.claude.com/docs/en/legal-and-compliance).
 
 ## Budowanie lokalne
 
@@ -23,6 +27,8 @@ Uruchamiaj polecenia w `apps/desktop`.
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 bunx @tauri-apps/cli@2.13.1 dev
 ```
+
+Opcjonalny test obu zainstalowanych CLI sprawdza status bez wysyłania pytania. Uruchom `cargo test --locked --manifest-path src-tauri/Cargo.toml local_cli_status -- --ignored --nocapture`. Test integracyjny z kontem wymaga osobnego sprawdzenia obrazu z unikalnym napisem, kolejnego pytania po ponownym otwarciu i faktycznego rozliczenia u dostawcy.
 
 | Platforma | Komenda pakowania na docelowym systemie | Plik |
 | --- | --- | --- |

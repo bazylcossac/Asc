@@ -1,92 +1,22 @@
 use crate::{
-    capture,
-    store::{Conversation, Message, Store},
+    chat::{path_dirs, Connection, Delta, CHAT_INSTRUCTIONS},
+    store::Store,
 };
-use base64::{engine::general_purpose::STANDARD, Engine};
-use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
-    env, fs,
+    env,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::Mutex,
-    time::Duration,
 };
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
-    sync::oneshot,
 };
 use uuid::Uuid;
 
 const INSTALL_HINT: &str =
     "Codex CLI was not found. Install the official Codex CLI, run codex login, then reopen Asc.";
-const MAX_PROMPT: usize = 32_000;
-const CHAT_INSTRUCTIONS: &str = "Answer the question using the user's text and attached images. Do not run tools, access additional files or modify anything.";
-
-#[derive(Default)]
-pub struct RunState(Mutex<Option<oneshot::Sender<()>>>);
-
-impl RunState {
-    pub fn is_busy(&self) -> bool {
-        self.0.lock().map_or(true, |current| current.is_some())
-    }
-
-    fn begin(&self) -> Result<(RunGuard<'_>, oneshot::Receiver<()>), String> {
-        let mut current = self.0.lock().map_err(|error| error.to_string())?;
-        if current.is_some() {
-            return Err("A Codex response is already running.".into());
-        }
-        let (sender, receiver) = oneshot::channel();
-        *current = Some(sender);
-        Ok((RunGuard(self), receiver))
-    }
-
-    pub fn cancel(&self) {
-        if let Ok(mut current) = self.0.lock() {
-            if let Some(sender) = current.as_mut() {
-                let (replacement, _) = oneshot::channel();
-                let _ = std::mem::replace(sender, replacement).send(());
-            }
-        }
-    }
-}
-
-struct RunGuard<'a>(&'a RunState);
-
-impl Drop for RunGuard<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut current) = self.0 .0.lock() {
-            current.take();
-        }
-    }
-}
-
-fn path_dirs() -> Vec<PathBuf> {
-    let mut directories = env::var_os("PATH")
-        .map(|path| env::split_paths(&path).collect::<Vec<_>>())
-        .unwrap_or_default();
-    #[cfg(not(target_os = "windows"))]
-    {
-        directories.extend(["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"].map(PathBuf::from));
-        if let Some(home) = env::var_os("HOME").map(PathBuf::from) {
-            directories.push(home.join(".local/bin"));
-            directories.push(home.join(".bun/bin"));
-        }
-    }
-    #[cfg(target_os = "windows")]
-    {
-        if let Some(path) = env::var_os("APPDATA") {
-            directories.push(PathBuf::from(path).join("npm"));
-        }
-        if let Some(path) = env::var_os("LOCALAPPDATA") {
-            directories.push(PathBuf::from(path).join("Microsoft/WindowsApps"));
-        }
-    }
-    directories.retain(|path| path.is_absolute());
-    directories
-}
 
 pub fn find_program() -> Option<PathBuf> {
     let dirs = path_dirs();
@@ -120,7 +50,7 @@ pub fn find_program() -> Option<PathBuf> {
 }
 
 struct Client {
-    child: Child,
+    _child: Child,
     input: ChildStdin,
     output: Lines<BufReader<ChildStdout>>,
 }
@@ -146,7 +76,9 @@ impl Client {
                 "--disable",
                 "plugins",
                 "-c",
-                "agents.enabled=false",
+                "features.multi_agent=false",
+                "-c",
+                "features.multi_agent_v2=false",
                 "-c",
                 "web_search=\"disabled\"",
             ])
@@ -163,7 +95,7 @@ impl Client {
         let output =
             BufReader::new(child.stdout.take().ok_or("Could not open Codex output.")?).lines();
         Ok(Self {
-            child,
+            _child: child,
             input,
             output,
         })
@@ -219,21 +151,21 @@ impl Client {
     }
 }
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Delta<'a> {
-    conversation_id: Uuid,
-    text: &'a str,
+fn connection(account: &Value) -> Connection {
+    match account["type"].as_str() {
+        Some("chatgpt") => Connection::connected(&account["planType"]),
+        None if account.is_null() => Connection::SignedOut,
+        Some(_) => Connection::OtherAuth,
+        None => Connection::Unavailable,
+    }
 }
 
-async fn run_turn(
-    app: &AppHandle,
-    client: &mut Client,
-    conversation: Uuid,
-    prompt: &str,
-    image_path: Option<&Path>,
-    workspace: &Path,
-) -> Result<String, String> {
+pub async fn status(workspace: &Path) -> Result<Connection, String> {
+    let mut client = Client::start(workspace)?;
+    read_account(&mut client).await
+}
+
+async fn read_account(client: &mut Client) -> Result<Connection, String> {
     client.request(1, "initialize", json!({
         "clientInfo": {"name": "asc_desktop", "title": "Asc Desktop", "version": env!("CARGO_PKG_VERSION")}
     })).await?;
@@ -241,7 +173,21 @@ async fn run_turn(
     let account = client
         .request(2, "account/read", json!({"refreshToken": false}))
         .await?;
-    if account["account"]["type"].as_str() != Some("chatgpt") {
+    Ok(connection(&account["account"]))
+}
+
+pub async fn run_turn(
+    app: &AppHandle,
+    conversation: Uuid,
+    prompt: &str,
+    image_path: Option<&Path>,
+    workspace: &Path,
+) -> Result<String, String> {
+    let mut client = Client::start(workspace)?;
+    if !matches!(
+        read_account(&mut client).await?,
+        Connection::Connected { .. }
+    ) {
         return Err("Sign in to the official Codex CLI with your ChatGPT account (codex login). Asc’s Codex connection uses that login.".into());
     }
     let store = app.state::<Store>();
@@ -356,124 +302,18 @@ async fn run_turn(
     }
 }
 
-#[tauri::command]
-pub async fn send_message(
-    window: WebviewWindow,
-    conversation_id: Uuid,
-    text: String,
-    image: Option<String>,
-) -> Result<Conversation, String> {
-    if window.label() != "main" {
-        return Err("Chat window required.".into());
-    }
-    let text = text.trim().to_owned();
-    if (text.is_empty() && image.is_none()) || text.len() > MAX_PROMPT {
-        return Err(
-            "Enter a question or attach an image. Questions can contain up to 32 KB of text."
-                .into(),
-        );
-    }
-    let app = window.app_handle();
-    let state = app.state::<RunState>();
-    let (active, mut cancelled) = state.begin()?;
-    let store = app.state::<Store>();
-    let workspace = store.workspace();
-    fs::create_dir_all(&workspace).map_err(|error| error.to_string())?;
-    let mut client = Client::start(&workspace)?;
-    let image_id = image.as_ref().map(|_| Uuid::new_v4());
-    let image_path = image_id.map(|id| store.image_path(id));
-    if let (Some(image), Some(path)) = (image, image_path.clone()) {
-        tauri::async_runtime::spawn_blocking(move || capture::write_attachment(&image, &path))
-            .await
-            .map_err(|error| error.to_string())??;
-    }
-    let written = store.update(|data| {
-        let index = data
-            .conversations
-            .iter()
-            .position(|item| item.id == conversation_id);
-        let mut conversation = index
-            .map(|index| data.conversations.remove(index))
-            .unwrap_or_else(|| Conversation {
-                id: conversation_id,
-                title: if text.is_empty() {
-                    "Screenshot".into()
-                } else {
-                    text.split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                        .chars()
-                        .take(72)
-                        .collect()
-                },
-                codex_thread: None,
-                messages: Vec::new(),
-            });
-        conversation.messages.push(Message {
-            role: "user".into(),
-            text: text.clone(),
-            image_id,
-            failed: false,
-        });
-        data.conversations.insert(0, conversation);
-        Ok(())
-    });
-    if let Err(error) = written {
-        if let Some(path) = &image_path {
-            let _ = fs::remove_file(path);
-        }
-        return Err(error);
-    }
-    let _ = app.emit_to("main", "asc:conversations-changed", ());
-    let prompt = if text.is_empty() {
-        "Describe the attached screenshot."
-    } else {
-        &text
-    };
-    let response = tokio::select! {
-        _ = &mut cancelled => Err("Response cancelled.".into()),
-        result = tokio::time::timeout(Duration::from_secs(240), run_turn(app, &mut client, conversation_id, prompt, image_path.as_deref(), &workspace)) => {
-            result.unwrap_or_else(|_| Err("Codex took too long to respond.".into()))
-        }
-    };
-    let _ = client.child.kill().await;
-    let stored = store.update(|data| {
-        let item = data
-            .conversations
-            .iter_mut()
-            .find(|item| item.id == conversation_id)
-            .ok_or("Conversation was removed.")?;
-        match &response {
-            Ok(text) => item.messages.push(Message {
-                role: "assistant".into(),
-                text: text.clone(),
-                image_id: None,
-                failed: false,
-            }),
-            Err(_) => {
-                if let Some(last) = item.messages.last_mut() {
-                    last.failed = true;
-                }
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn distinguishes_plan_from_key_and_signout() {
+        assert_eq!(
+            connection(&json!({"type":"chatgpt", "planType":"plus"})),
+            Connection::Connected {
+                plan: Some("plus".into())
             }
-        }
-        Ok(item.clone())
-    });
-    drop(active);
-    let _ = app.emit_to("main", "asc:conversations-changed", ());
-    response.and(stored)
-}
-
-#[tauri::command]
-pub fn cancel_message(state: tauri::State<'_, RunState>) {
-    state.cancel();
-}
-
-#[tauri::command]
-pub fn read_image(window: WebviewWindow, id: Uuid) -> Result<String, String> {
-    if window.label() != "main" {
-        return Err("Chat window required.".into());
+        );
+        assert_eq!(connection(&json!({"type":"apiKey"})), Connection::OtherAuth);
+        assert_eq!(connection(&Value::Null), Connection::SignedOut);
     }
-    let store = window.state::<Store>();
-    let bytes = fs::read(store.image_path(id)).map_err(|_| "Image is no longer available.")?;
-    Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
 }

@@ -2,6 +2,8 @@
 
 mod app_icon;
 mod capture;
+mod chat;
+mod claude;
 mod codex;
 mod store;
 
@@ -36,14 +38,20 @@ fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
         .state::<Store>()
         .settings()
         .map_err(std::io::Error::other)?;
-    let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
+    let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Asc")
         .icon(settings.app_icon.image()?)?
-        .inner_size(940., 680.)
+        .inner_size(1080., 740.)
         .min_inner_size(570., 460.)
-        .center()
-        .build()?;
-    Ok(window)
+        .center();
+    #[cfg(target_os = "macos")]
+    let builder = builder
+        .title_bar_style(tauri::TitleBarStyle::Overlay)
+        .hidden_title(true)
+        .traffic_light_position(tauri::LogicalPosition::new(15., 17.));
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.decorations(false);
+    Ok(builder.build()?)
 }
 
 #[derive(Serialize)]
@@ -51,9 +59,8 @@ fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
 struct Snapshot {
     data: Data,
     autostart: bool,
-    busy: bool,
+    running_thread: Option<uuid::Uuid>,
     shortcut_error: Option<String>,
-    codex_available: bool,
 }
 
 #[tauri::command]
@@ -61,14 +68,13 @@ fn snapshot(app: AppHandle) -> Result<Snapshot, String> {
     Ok(Snapshot {
         data: app.state::<Store>().read()?,
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
-        busy: app.state::<codex::RunState>().is_busy(),
+        running_thread: app.state::<chat::RunState>().thread(),
         shortcut_error: app
             .state::<ShortcutStatus>()
             .0
             .lock()
             .map_err(|error| error.to_string())?
             .clone(),
-        codex_available: codex::find_program().is_some(),
     })
 }
 
@@ -237,7 +243,7 @@ fn main() {
             Some(vec!["--background"]),
         ))
         .manage(capture::Selection::default())
-        .manage(codex::RunState::default());
+        .manage(chat::RunState::default());
     let builder = if wayland() {
         builder
     } else {
@@ -269,9 +275,12 @@ fn main() {
             capture::cancel_capture,
             capture::take_capture,
             capture::take_capture_error,
-            codex::send_message,
-            codex::cancel_message,
-            codex::read_image,
+            chat::send_message,
+            chat::cancel_message,
+            chat::read_image,
+            chat::edit_thread,
+            chat::provider_status,
+            chat::sign_in,
         ])
         .build(tauri::generate_context!())
         .expect("could not start Asc Desktop");
@@ -279,7 +288,7 @@ fn main() {
         tauri::RunEvent::ExitRequested {
             code: None, api, ..
         } => api.prevent_exit(),
-        tauri::RunEvent::Exit => app.state::<codex::RunState>().cancel(),
+        tauri::RunEvent::Exit => app.state::<chat::RunState>().cancel(),
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen { .. } => {
             let _ = open_chat(app);

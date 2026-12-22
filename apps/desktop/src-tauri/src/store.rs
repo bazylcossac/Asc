@@ -5,6 +5,14 @@ use uuid::Uuid;
 
 pub const DEFAULT_SHORTCUT: &str = "CommandOrControl+Shift+9";
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Provider {
+    #[default]
+    Codex,
+    Claude,
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -36,6 +44,14 @@ pub struct Message {
 pub struct Conversation {
     pub id: Uuid,
     pub title: String,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub provider: Provider,
+    #[serde(default)]
+    pub updated_at: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub claude_session: Option<Uuid>,
     pub messages: Vec<Message>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codex_thread: Option<String>,
@@ -74,6 +90,32 @@ impl Store {
 
     pub fn workspace(&self) -> PathBuf {
         self.root.join("workspace")
+    }
+
+    pub fn edit_thread(
+        &self,
+        id: Uuid,
+        title: Option<String>,
+        pinned: Option<bool>,
+    ) -> Result<(), String> {
+        self.update(|data| {
+            let thread = data
+                .conversations
+                .iter_mut()
+                .find(|item| item.id == id)
+                .ok_or("Conversation not found.")?;
+            if let Some(title) = title {
+                let title = title.trim();
+                if title.is_empty() || title.chars().count() > 120 {
+                    return Err("Enter a title of 1–120 characters.".into());
+                }
+                thread.title = title.to_owned();
+            }
+            if let Some(pinned) = pinned {
+                thread.pinned = pinned;
+            }
+            Ok(())
+        })
     }
 
     pub fn read(&self) -> Result<Data, String> {
@@ -140,6 +182,60 @@ mod tests {
     }
 
     #[test]
+    fn old_threads_keep_codex_and_can_be_pinned_and_renamed() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        fs::write(directory.path().join("conversations.json"), serde_json::json!({
+            "conversations": [{"id": id, "title":"Old", "messages": [], "codexThread":"existing"}]
+        }).to_string()).unwrap();
+        let store = Store::load(directory.path().into()).unwrap();
+        assert!(store.edit_thread(id, Some("  ".into()), None).is_err());
+        store
+            .edit_thread(id, Some("  New  ".into()), Some(true))
+            .unwrap();
+        let data = Store::load(directory.path().into())
+            .unwrap()
+            .read()
+            .unwrap();
+        let item = &data.conversations[0];
+        assert_eq!(item.provider, Provider::Codex);
+        assert_eq!(item.codex_thread.as_deref(), Some("existing"));
+        assert!(item.pinned);
+        assert_eq!(item.title, "New");
+    }
+
+    #[test]
+    fn claude_thread_round_trips_without_codex_session() {
+        let directory = tempfile::tempdir().unwrap();
+        let session = Uuid::new_v4();
+        let store = Store::load(directory.path().into()).unwrap();
+        store
+            .update(|data| {
+                data.conversations.push(Conversation {
+                    id: Uuid::new_v4(),
+                    title: "Diagram".into(),
+                    pinned: true,
+                    provider: Provider::Claude,
+                    updated_at: Some(123),
+                    claude_session: Some(session),
+                    codex_thread: None,
+                    messages: vec![],
+                });
+                Ok(())
+            })
+            .unwrap();
+        let data = Store::load(directory.path().into())
+            .unwrap()
+            .read()
+            .unwrap();
+        let thread = &data.conversations[0];
+        assert_eq!(thread.provider, Provider::Claude);
+        assert_eq!(thread.claude_session, Some(session));
+        assert_eq!(thread.updated_at, Some(123));
+        assert_eq!(thread.codex_thread, None);
+    }
+
+    #[test]
     fn saves_conversations_and_codex_session_across_reopens() {
         let directory = tempfile::tempdir().unwrap();
         let root = directory.path().to_path_buf();
@@ -151,6 +247,10 @@ mod tests {
                 data.conversations.push(Conversation {
                     id,
                     title: "Rendering error".into(),
+                    pinned: false,
+                    provider: Provider::Codex,
+                    updated_at: None,
+                    claude_session: None,
                     codex_thread: Some("example-session".into()),
                     messages: vec![Message {
                         role: "user".into(),
