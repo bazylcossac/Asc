@@ -124,9 +124,7 @@ pub async fn check_update(window: WebviewWindow) -> Result<Update, String> {
 /// Opens a link from a reply or a release in the default browser.
 #[tauri::command]
 pub fn open_link(window: WebviewWindow, url: String) -> Result<(), String> {
-    if window.label() != "main" {
-        return Err("Chat window required.".into());
-    }
+    crate::chat::require_chat(&window)?;
     if !is_web_link(&url) {
         return Err("Asc only opens web links.".into());
     }

@@ -35,10 +35,14 @@ export function slide(parts, change) {
 const options = find("#theme-options");
 let appIcon = scenes[0];
 
-/** The empty view shows the scene of the theme, or of the app icon in the plain themes. */
+/** Light, Dark and custom combinations use the app icon's landscape. */
 export function showScene(next = appIcon) {
   appIcon = next;
-  find(".scene img").src = `scenes/${scenes.includes(root.dataset.theme) ? root.dataset.theme : appIcon}.webp`;
+  const theme = root.dataset.theme;
+  const scene = scenes.includes(theme) && localStorage.getItem("iconSceneTheme") !== theme ? theme : appIcon;
+  const source = `scenes/${scene}.webp`;
+  find(".scene img").src = source;
+  find(".side-head").style.setProperty("--scene", `url("${source}")`);
 }
 
 function showTheme() {
@@ -47,7 +51,8 @@ function showTheme() {
 }
 
 function setTheme(theme) {
-  if (theme === root.dataset.theme) return;
+  if (theme === root.dataset.theme && !localStorage.getItem("iconSceneTheme")) return;
+  localStorage.removeItem("iconSceneTheme");
   localStorage.setItem("theme", theme);
   const apply = () => {
     root.dataset.theme = theme;
@@ -72,10 +77,21 @@ for (const theme of ["dark", "light", ...scenes]) {
   const button = node("button", "theme-option", preview, titled(theme));
   button.type = "button";
   button.value = theme;
+  if (scenes.includes(theme)) button.title = "Right-click to use the icon only";
   button.onclick = () => setTheme(theme);
   options.append(button);
 }
 showTheme();
+
+/** Takes over a theme or zoom chosen in the other window. */
+export function syncLook() {
+  root.dataset.theme = localStorage.getItem("theme") || "dark";
+  const next = Number(localStorage.getItem("zoom")) || 1;
+  if (next === zoom) return;
+  zoom = next;
+  window.__TAURI__.webview.getCurrentWebview().setZoom(zoom).catch(() => {});
+  showZoom();
+}
 
 const levels = [.5, .67, .75, .8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 const bar = find("#zoom-bar");
@@ -145,3 +161,66 @@ document.addEventListener("wheel", (event) => {
   turned = 0;
   showBar();
 }, { passive: false });
+
+export function setupSidebarResize(narrow) {
+  const shell = find(".shell");
+  const sidebar = find("#sidebar");
+  const handle = find("#sidebar-resizer");
+  let preferred = Number(localStorage.getItem("sidebarWidth")) || null;
+  let minimum, maximum, width;
+
+  function apply(value) {
+    if (value !== null) {
+      width = Math.max(minimum, Math.min(maximum, Math.round(value)));
+      shell.style.setProperty("--width", width + "px");
+    } else {
+      shell.style.removeProperty("--width");
+      width = sidebar.offsetWidth;
+    }
+    handle.setAttribute("aria-valuenow", width);
+    handle.setAttribute("aria-valuetext", width + " pixels");
+  }
+
+  function fitWindow() {
+    // Keep room for the native window controls and the chat when both panes are visible.
+    minimum = apple ? Math.max(184, Math.ceil(90 / zoom) + 80) : 184;
+    maximum = narrow.matches ? innerWidth - 32 : Math.min(Math.floor(innerWidth / 2), innerWidth - 360 - find("#shots").offsetWidth);
+    handle.setAttribute("aria-valuemin", minimum);
+    handle.setAttribute("aria-valuemax", maximum);
+    apply(preferred);
+  }
+
+  function save() {
+    preferred = width;
+    localStorage.setItem("sidebarWidth", width);
+  }
+
+  fitWindow();
+  window.addEventListener("resize", fitWindow);
+  // WebKit can update the overlay media query after the window resize event.
+  narrow.addEventListener("change", fitWindow);
+  handle.onpointerdown = (event) => {
+    if (!event.isPrimary || event.button !== 0) return;
+    const startX = event.clientX;
+    const startWidth = width;
+    handle.setPointerCapture(event.pointerId);
+    handle.onpointermove = (move) => {
+      if (move.pointerId === event.pointerId) apply(startWidth + move.clientX - startX);
+    };
+    handle.onlostpointercapture = () => {
+      handle.onpointermove = null;
+      if (width !== startWidth) save();
+    };
+  };
+  handle.ondblclick = () => {
+    localStorage.removeItem("sidebarWidth");
+    preferred = null;
+    apply(preferred);
+  };
+  handle.onkeydown = (event) => {
+    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    event.preventDefault();
+    apply(width + (event.key === "ArrowLeft" ? -10 : 10));
+    save();
+  };
+}

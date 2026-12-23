@@ -1,5 +1,5 @@
 use crate::{
-    chat::{path_dirs, Connection, Delta, Reply, Turn, CHAT_INSTRUCTIONS},
+    chat::{path_dirs, stream, Connection, Reply, Turn, CHAT_INSTRUCTIONS},
     questions,
     usage::{strings, text, Limit, Model, Status, Usage},
 };
@@ -9,9 +9,10 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::Stdio,
-    time::Duration,
+    sync::Mutex,
+    time::{Duration, Instant},
 };
-use tauri::{AppHandle, Emitter};
+use tauri::AppHandle;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
     process::Command,
@@ -79,11 +80,45 @@ const STREAM: [&str; 11] = [
     "dontAsk",
 ];
 
-pub async fn status(workspace: &Path) -> Result<Connection, String> {
-    account(workspace).await.map(|account| connection(&account))
+/// Checking the account starts the CLI, which takes a moment. Asc also checks after every
+/// reply, so a recent result is enough to send the next message.
+const FRESH: Duration = Duration::from_secs(300);
+static CONFIRMED: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn is_fresh(confirmed: Option<Instant>, now: Instant) -> bool {
+    confirmed.is_some_and(|time| now.saturating_duration_since(time) < FRESH)
+}
+
+/// Asks the CLI again before the next message.
+pub fn forget_account() {
+    if let Ok(mut confirmed) = CONFIRMED.lock() {
+        confirmed.take();
+    }
+}
+
+/// True when the CLI uses the user's Claude account.
+pub async fn signed_in(workspace: &Path) -> bool {
+    let recent = CONFIRMED
+        .lock()
+        .is_ok_and(|time| is_fresh(*time, Instant::now()));
+    recent
+        || account(workspace)
+            .await
+            .is_ok_and(|account| matches!(connection(&account), Connection::Connected { .. }))
 }
 
 async fn account(workspace: &Path) -> Result<Value, String> {
+    let account = read_account(workspace).await;
+    let connected = account
+        .as_ref()
+        .is_ok_and(|account| matches!(connection(account), Connection::Connected { .. }));
+    if let Ok(mut confirmed) = CONFIRMED.lock() {
+        *confirmed = connected.then(Instant::now);
+    }
+    account
+}
+
+async fn read_account(workspace: &Path) -> Result<Value, String> {
     let output = command(workspace)?
         .args(["auth", "status"])
         .output()
@@ -210,13 +245,22 @@ fn limits(limits: &Value) -> Option<Vec<Limit>> {
     Some(found)
 }
 
-fn user_message(prompt: &str, png: Option<&[u8]>) -> Value {
-    let mut content = Vec::new();
-    if let Some(bytes) = png {
-        content.push(json!({"type":"image","source":{
-            "type":"base64","media_type":"image/png","data":STANDARD.encode(bytes)
-        }}));
-    }
+fn read_images(paths: &[PathBuf]) -> Result<Vec<Vec<u8>>, String> {
+    paths
+        .iter()
+        .map(|path| fs::read(path).map_err(|error| error.to_string()))
+        .collect()
+}
+
+fn user_message(prompt: &str, pngs: &[Vec<u8>]) -> Value {
+    let mut content: Vec<_> = pngs
+        .iter()
+        .map(|bytes| {
+            json!({"type":"image","source":{
+                "type":"base64","media_type":"image/png","data":STANDARD.encode(bytes)
+            }})
+        })
+        .collect();
     content.push(json!({"type":"text","text":prompt}));
     json!({"type":"user","message":{"role":"user","content":content}})
 }
@@ -363,6 +407,46 @@ async fn answer_control(app: &AppHandle, message: &Value) -> String {
     json!({"type": "control_response", "response": response}).to_string() + "\n"
 }
 
+/// Answers one question about an image with the small model and saves no session.
+pub async fn complete(
+    workspace: &Path,
+    instructions: &str,
+    prompt: &str,
+    image: &Path,
+) -> Result<String, String> {
+    let png = fs::read(image).map_err(|error| error.to_string())?;
+    let mut child = command(workspace)?
+        .args(STREAM)
+        .args([
+            "--no-session-persistence",
+            "--disable-slash-commands",
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "--system-prompt",
+            instructions,
+        ])
+        .stdin(Stdio::piped())
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    let mut stdin = child.stdin.take().ok_or("No input.")?;
+    let input = format!("{}\n", user_message(prompt, &[png]));
+    stdin
+        .write_all(input.as_bytes())
+        .await
+        .map_err(|error| error.to_string())?;
+    let mut lines = BufReader::new(child.stdout.take().ok_or("No output.")?).lines();
+    let mut response = Response::default();
+    while let Some(line) = lines.next_line().await.map_err(|error| error.to_string())? {
+        let message = serde_json::from_str::<Value>(&line).unwrap_or_default();
+        if let Some(text) = response.accept(&message, |_| {})? {
+            return Ok(text);
+        }
+    }
+    Err("Claude Code exited early.".into())
+}
+
 pub async fn run_turn(
     app: &AppHandle,
     turn: Turn<'_>,
@@ -394,15 +478,11 @@ pub async fn run_turn(
     if let Some(id) = session {
         command.arg("--resume").arg(id.to_string());
     }
-    let png = turn
-        .image_path
-        .map(fs::read)
-        .transpose()
-        .map_err(|error| error.to_string())?;
+    let pngs = read_images(turn.image_paths)?;
     let start = json!({"type":"control_request","request_id":"start","request":{
         "subtype":"initialize","sdkMcpServers":["asc"]
     }});
-    let input = format!("{start}\n{}\n", user_message(turn.prompt, png.as_deref()));
+    let input = format!("{start}\n{}\n", user_message(turn.prompt, &pngs));
     let mut child = command
         .stdin(Stdio::piped())
         .spawn()
@@ -440,14 +520,7 @@ pub async fn run_turn(
             continue;
         }
         if let Some(text) = response.accept(&message, |text| {
-            let _ = app.emit_to(
-                "main",
-                "asc:delta",
-                Delta {
-                    conversation_id: turn.conversation_id,
-                    text,
-                },
-            );
+            stream(app, turn.conversation_id, text);
         })? {
             // The answer is complete. Missing context details must not turn it into an error.
             if stdin
@@ -495,6 +568,14 @@ pub async fn run_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_confirmed_account_is_checked_again_after_a_while() {
+        let now = Instant::now();
+        assert!(!is_fresh(None, now));
+        assert!(is_fresh(Some(now), now + Duration::from_secs(299)));
+        assert!(!is_fresh(Some(now), now + FRESH));
+    }
 
     #[test]
     fn only_a_claude_account_enables_plan_chat() {
@@ -558,13 +639,14 @@ mod tests {
 
     #[test]
     fn a_single_message_contains_pixels_and_text() {
-        let msg = user_message("What?", Some(b"abc"));
+        let msg = user_message("What?", &[b"abc".to_vec(), b"def".to_vec()]);
         let blocks = &msg["message"]["content"];
         assert_eq!(blocks[0]["source"]["data"], "YWJj");
         assert_eq!(blocks[0]["source"]["media_type"], "image/png");
-        assert_eq!(blocks[1]["text"], "What?");
+        assert_eq!(blocks[1]["source"]["data"], "ZGVm");
+        assert_eq!(blocks[2]["text"], "What?");
         assert_eq!(
-            user_message("Hi", None)["message"]["content"][0]["text"],
+            user_message("Hi", &[])["message"]["content"][0]["text"],
             "Hi"
         );
     }

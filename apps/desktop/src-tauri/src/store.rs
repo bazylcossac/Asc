@@ -1,9 +1,18 @@
 use crate::{app_icon::AppIcon, questions::Answered, usage::Usage};
-use serde::{Deserialize, Serialize};
-use std::{fs, io::Write, path::PathBuf, sync::Mutex};
+use serde::{Deserialize, Deserializer, Serialize};
+use std::{
+    fs,
+    io::Write,
+    path::PathBuf,
+    sync::Mutex,
+    time::{SystemTime, UNIX_EPOCH},
+};
 use uuid::Uuid;
 
 pub const DEFAULT_SHORTCUT: &str = "CommandOrControl+Shift+9";
+const fn default_hold_delay() -> u64 {
+    1000
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -13,19 +22,61 @@ pub enum Provider {
     Claude,
 }
 
+/// What a new capture does while a chat is open over other apps.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum NextCapture {
+    /// It joins the message in the open chat.
+    #[default]
+    Add,
+    /// It opens another chat window.
+    Window,
+}
+
+/// Reads a list, a single value or null. A message used to have at most one image.
+pub fn one_or_many<'de, D, T>(source: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Values<T> {
+        Many(Vec<T>),
+        One(T),
+        Nothing,
+    }
+    Ok(match Values::deserialize(source)? {
+        Values::Many(values) => values,
+        Values::One(value) => vec![value],
+        Values::Nothing => Vec::new(),
+    })
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub shortcut: String,
+    /// How long Cmd or Ctrl is held to capture, in milliseconds. Zero is off.
+    #[serde(default = "default_hold_delay")]
+    pub hold_delay: u64,
+    #[serde(default)]
+    pub next_capture: NextCapture,
     #[serde(default)]
     pub app_icon: AppIcon,
+    /// Autostart was turned on once. Later the choice belongs to the user.
+    #[serde(default)]
+    pub autostart_offered: bool,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
             shortcut: DEFAULT_SHORTCUT.into(),
+            hold_delay: default_hold_delay(),
+            next_capture: NextCapture::default(),
             app_icon: AppIcon::default(),
+            autostart_offered: false,
         }
     }
 }
@@ -35,7 +86,8 @@ impl Default for Settings {
 pub struct Message {
     pub role: String,
     pub text: String,
-    pub image_id: Option<Uuid>,
+    #[serde(default, alias = "imageId", deserialize_with = "one_or_many")]
+    pub image_ids: Vec<Uuid>,
     pub failed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -61,6 +113,9 @@ pub struct Conversation {
     pub effort: Option<String>,
     #[serde(default)]
     pub updated_at: Option<u64>,
+    /// When the thread returns to the list, in seconds. A past time says it has come back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub snoozed_until: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_session: Option<Uuid>,
     pub messages: Vec<Message>,
@@ -75,24 +130,57 @@ pub struct Data {
     pub conversations: Vec<Conversation>,
 }
 
+const MAX_SNOOZE_HOURS: u64 = 7 * 24;
+
+/// Seconds since 1970.
+pub fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |time| time.as_secs())
+}
+
 pub struct Store {
     root: PathBuf,
     data: Mutex<Data>,
+    /// Why the history starts empty, until the user has seen it.
+    notice: Mutex<Option<String>>,
 }
 
 impl Store {
     pub fn load(root: PathBuf) -> Result<Self, String> {
         fs::create_dir_all(root.join("images")).map_err(|error| error.to_string())?;
-        let data = match fs::read(root.join("conversations.json")) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
-                .map_err(|error| format!("Asc could not read its conversation history: {error}"))?,
+        let path = root.join("conversations.json");
+        let mut notice = None;
+        let data = match fs::read(&path) {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(data) => data,
+                Err(error) => {
+                    // The app has to start, and the next save must not replace the only copy.
+                    let copy = format!("conversations-damaged-{}.json", now());
+                    fs::rename(&path, root.join(&copy)).map_err(|error| error.to_string())?;
+                    eprintln!("Asc could not read its conversation history: {error}");
+                    notice = Some(format!(
+                        "Asc could not read your history and started a new one. The old file is kept as {}.",
+                        root.join(copy).display()
+                    ));
+                    let mut data = Data::default();
+                    // This is not a first start, so the user's choice in the system stays.
+                    data.settings.autostart_offered = true;
+                    data
+                }
+            },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Data::default(),
             Err(error) => return Err(error.to_string()),
         };
         Ok(Self {
             root,
             data: Mutex::new(data),
+            notice: Mutex::new(notice),
         })
+    }
+
+    pub fn take_notice(&self) -> Option<String> {
+        self.notice.lock().ok()?.take()
     }
 
     pub fn image_path(&self, id: Uuid) -> PathBuf {
@@ -108,6 +196,7 @@ impl Store {
         id: Uuid,
         title: Option<String>,
         pinned: Option<bool>,
+        snooze_hours: Option<u64>,
     ) -> Result<(), String> {
         self.update(|data| {
             let thread = data
@@ -125,22 +214,57 @@ impl Store {
             if let Some(pinned) = pinned {
                 thread.pinned = pinned;
             }
+            // Zero wakes the thread at once.
+            match snooze_hours {
+                Some(0) => thread.snoozed_until = None,
+                Some(hours @ 1..=MAX_SNOOZE_HOURS) => {
+                    thread.snoozed_until = Some(now() + hours * 3600)
+                }
+                Some(_) => return Err("Snooze a thread for up to 7 days.".into()),
+                None => {}
+            }
             Ok(())
         })
     }
 
-    pub fn read(&self) -> Result<Data, String> {
+    /// Removes a thread together with its screenshots.
+    pub fn delete_thread(&self, id: Uuid) -> Result<(), String> {
+        let thread = self.update(|data| {
+            let index = data
+                .conversations
+                .iter()
+                .position(|item| item.id == id)
+                .ok_or("Conversation not found.")?;
+            Ok(data.conversations.remove(index))
+        })?;
+        for image in thread.messages.iter().flat_map(|item| &item.image_ids) {
+            match fs::remove_file(self.image_path(*image)) {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(format!(
+                        "The thread is deleted, but a screenshot stayed on the disk: {error}"
+                    ));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads a part of the data. A copy of the whole history would be large.
+    pub fn view<T>(&self, read: impl FnOnce(&Data) -> T) -> Result<T, String> {
         self.data
             .lock()
-            .map(|data| data.clone())
+            .map(|data| read(&data))
             .map_err(|error| error.to_string())
     }
 
+    #[cfg(test)]
+    pub fn read(&self) -> Result<Data, String> {
+        self.view(Data::clone)
+    }
+
     pub fn settings(&self) -> Result<Settings, String> {
-        self.data
-            .lock()
-            .map(|data| data.settings.clone())
-            .map_err(|error| error.to_string())
+        self.view(|data| data.settings.clone())
     }
 
     pub fn update<T>(
@@ -152,8 +276,9 @@ impl Store {
         let result = change(&mut next)?;
         let mut file =
             tempfile::NamedTempFile::new_in(&self.root).map_err(|error| error.to_string())?;
-        serde_json::to_writer(&mut file, &next).map_err(|error| error.to_string())?;
-        file.flush()
+        // Writing straight from serde makes a system call for every piece of the text.
+        let bytes = serde_json::to_vec(&next).map_err(|error| error.to_string())?;
+        file.write_all(&bytes)
             .and_then(|_| file.as_file().sync_all())
             .map_err(|error| error.to_string())?;
         file.persist(self.root.join("conversations.json"))
@@ -190,6 +315,57 @@ mod tests {
         let settings = Store::load(root.into()).unwrap().settings().unwrap();
         assert_eq!(settings.app_icon, AppIcon::Glacier);
         assert_eq!(settings.shortcut, "Ctrl+Shift+7");
+        assert_eq!(settings.hold_delay, 1000);
+        assert_eq!(settings.next_capture, NextCapture::Add);
+    }
+
+    #[test]
+    fn a_damaged_history_is_set_aside_and_the_app_still_starts() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        fs::write(root.join("conversations.json"), b"{\"conversations\": [").unwrap();
+        let store = Store::load(root.into()).unwrap();
+        assert!(store.read().unwrap().conversations.is_empty());
+        assert!(store
+            .take_notice()
+            .unwrap()
+            .contains("conversations-damaged-"));
+        assert!(store.take_notice().is_none());
+        store.update(|_| Ok(())).unwrap();
+        let kept = fs::read_dir(root)
+            .unwrap()
+            .filter_map(|file| fs::read(file.unwrap().path()).ok())
+            .any(|bytes| bytes == b"{\"conversations\": [");
+        assert!(kept);
+        assert!(Store::load(root.into()).unwrap().take_notice().is_none());
+    }
+
+    #[test]
+    fn messages_from_before_several_images_keep_theirs() {
+        let id = Uuid::new_v4();
+        let read = |fields: serde_json::Value| {
+            let mut message = serde_json::json!({"role": "user", "text": "", "failed": false});
+            message
+                .as_object_mut()
+                .unwrap()
+                .extend(fields.as_object().unwrap().clone());
+            serde_json::from_value::<Message>(message).unwrap()
+        };
+        assert_eq!(read(serde_json::json!({"imageId": id})).image_ids, [id]);
+        for empty in [
+            serde_json::json!({"imageId": null}),
+            serde_json::json!({"imageIds": []}),
+            serde_json::json!({}),
+        ] {
+            assert!(read(empty).image_ids.is_empty());
+        }
+        let message = read(serde_json::json!({"imageIds": [id, Uuid::nil()]}));
+        let saved = serde_json::to_value(&message).unwrap();
+        assert_eq!(saved["imageIds"], serde_json::json!([id, Uuid::nil()]));
+        assert_eq!(
+            serde_json::from_value::<Message>(saved).unwrap().image_ids,
+            [id, Uuid::nil()]
+        );
     }
 
     #[test]
@@ -200,9 +376,11 @@ mod tests {
             "conversations": [{"id": id, "title":"Old", "messages": [], "codexThread":"existing"}]
         }).to_string()).unwrap();
         let store = Store::load(directory.path().into()).unwrap();
-        assert!(store.edit_thread(id, Some("  ".into()), None).is_err());
+        assert!(store
+            .edit_thread(id, Some("  ".into()), None, None)
+            .is_err());
         store
-            .edit_thread(id, Some("  New  ".into()), Some(true))
+            .edit_thread(id, Some("  New  ".into()), Some(true), None)
             .unwrap();
         let data = Store::load(directory.path().into())
             .unwrap()
@@ -213,6 +391,76 @@ mod tests {
         assert_eq!(item.codex_thread.as_deref(), Some("existing"));
         assert!(item.pinned);
         assert_eq!(item.title, "New");
+    }
+
+    #[test]
+    fn a_snooze_survives_a_reopen_and_ends_early_on_request() {
+        let directory = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        let store = Store::load(directory.path().into()).unwrap();
+        store
+            .update(|data| {
+                data.conversations.push(Conversation {
+                    id,
+                    ..Default::default()
+                });
+                Ok(())
+            })
+            .unwrap();
+        let before = now();
+        store.edit_thread(id, None, None, Some(3)).unwrap();
+        assert!(store.edit_thread(id, None, None, Some(169)).is_err());
+
+        let store = Store::load(directory.path().into()).unwrap();
+        let until = store.read().unwrap().conversations[0]
+            .snoozed_until
+            .unwrap();
+        assert!((before + 3 * 3600..=now() + 3 * 3600).contains(&until));
+        // Another change leaves the snooze alone.
+        store.edit_thread(id, None, Some(true), None).unwrap();
+        assert_eq!(
+            store.read().unwrap().conversations[0].snoozed_until,
+            Some(until)
+        );
+        store.edit_thread(id, None, None, Some(0)).unwrap();
+        assert_eq!(store.read().unwrap().conversations[0].snoozed_until, None);
+    }
+
+    #[test]
+    fn a_deleted_thread_takes_only_its_own_screenshots() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::load(directory.path().into()).unwrap();
+        let [removed, kept] = [Uuid::new_v4(), Uuid::new_v4()];
+        let [image, lost, other] = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+        for id in [image, other] {
+            fs::write(store.image_path(id), b"png").unwrap();
+        }
+        let thread = |id, images: &[Uuid]| Conversation {
+            id,
+            messages: vec![Message {
+                image_ids: images.to_vec(),
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        store
+            .update(|data| {
+                // One screenshot is already missing from the disk.
+                data.conversations = vec![thread(removed, &[lost, image]), thread(kept, &[other])];
+                Ok(())
+            })
+            .unwrap();
+
+        store.delete_thread(removed).unwrap();
+        assert!(!store.image_path(image).exists());
+        assert!(store.image_path(other).exists());
+        assert!(store.delete_thread(removed).is_err());
+        let data = Store::load(directory.path().into())
+            .unwrap()
+            .read()
+            .unwrap();
+        assert_eq!(data.conversations.len(), 1);
+        assert_eq!(data.conversations[0].id, kept);
     }
 
     #[test]
@@ -273,7 +521,7 @@ mod tests {
                     messages: vec![Message {
                         role: "user".into(),
                         text: "What does this say?".into(),
-                        image_id: Some(Uuid::new_v4()),
+                        image_ids: vec![Uuid::new_v4()],
                         ..Default::default()
                     }],
                     ..Default::default()

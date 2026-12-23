@@ -251,12 +251,13 @@ async fn answer(
     to: &mut (impl AsyncWrite + Unpin),
 ) -> std::io::Result<()> {
     let id = question.conversation_id;
-    if let Ok(data) = app.state::<Store>().read() {
-        let choice = last_choice(&data.conversations, id, question.request.provider);
-        if let Some(thread) = choice {
-            question.request.model = thread.model.clone();
-            question.request.effort = thread.effort.clone();
-        }
+    let choice = app.state::<Store>().view(|data| {
+        last_choice(&data.conversations, id, question.request.provider)
+            .map(|thread| (thread.model.clone(), thread.effort.clone()))
+    });
+    if let Ok(Some((model, effort))) = choice {
+        question.request.model = model;
+        question.request.effort = effort;
     }
     let (sender, mut deltas) = mpsc::unbounded_channel();
     let listener = app.listen_any("asc:delta", move |event| {

@@ -15,6 +15,7 @@ const checking = new Set();
 const signingIn = new Set();
 const notices = new Map();
 const shownEmails = new Set();
+const expandedAccounts = new Set();
 let checkedAt = 0;
 
 export const providers = Object.keys(names);
@@ -110,13 +111,13 @@ export function outOfUsage(key) {
 
 function limitDetail(limit) {
   const left = percentLeft(limit);
-  const row = meter(limit.label, left, left + "% left", "wide " + tone(left));
+  const row = meter(limit.label, left, left + "% left", tone(left));
   const remaining = resetTime(limit) - Date.now();
   if (limit.windowMinutes && remaining > 0) {
     const mark = node("i");
     mark.style.left = `${Math.min(100, remaining / limit.windowMinutes / 600)}%`;
     row.querySelector(".track").append(mark);
-    row.title = "The line shows where even spending would be.";
+    mark.title = "The line shows where even spending would be.";
   }
   row.append(node("span", "meter-reset", resetsIn(limit)));
   return row;
@@ -127,15 +128,49 @@ export function setHistoryUsage(read) {
   historyUsage = read;
 }
 
+function accountDetails(key, line) {
+  const { version, email } = info(key);
+  const details = node("div", "account-details", line);
+  details.id = "details-" + key;
+  details.hidden = !expandedAccounts.has(key);
+  if (email) {
+    const reveal = node("button", "email");
+    reveal.type = "button";
+    function showEmail(shown) {
+      reveal.textContent = shown ? email : "Show account";
+      reveal.setAttribute("aria-label", shown ? "Hide " + email : "Show account");
+      reveal.classList.toggle("hidden-email", !shown);
+    }
+    showEmail(shownEmails.has(key));
+    reveal.onclick = () => {
+      if (shownEmails.has(key)) shownEmails.delete(key);
+      else shownEmails.add(key);
+      showEmail(shownEmails.has(key));
+    };
+    line.append(reveal);
+  }
+  if (version) line.append(node("code", "", "CLI v" + version));
+  const { replies, tokens, cost, unpriced } = historyUsage(key);
+  if (replies) {
+    const totals = node("div", "totals", node("span", "", "On this device"),
+      node("span", "", `${replies} ${replies === 1 ? "reply" : "replies"}`));
+    if (tokens) totals.append(node("span", "", `${formatTokens(tokens)} tokens`));
+    if (cost) totals.append(node("span", "", formatCost(cost) + (unpriced ? "+" : "")));
+    details.append(totals);
+    if (cost) details.append(node("p", "muted", "Cost estimated at API list prices."));
+  }
+  return details;
+}
+
 function accountCard(key) {
-  const { state, version, email, limits } = info(key);
+  const { state, version, plan, limits } = info(key);
   const pending = signingIn.has(key);
   const card = node("section", "card account-card");
   card.dataset.provider = key;
   card.dataset.state = state;
   const title = node("div", "account-title", node("strong", "", names[key]));
-  if (version) title.append(node("code", "", "v" + version));
-  if (state === "connected") title.append(node("span", "badge", planName(key)));
+  if (state === "connected" && plan) title.append(node("span", "muted", planName(key)));
+  if (state !== "connected" && version) title.append(node("code", "", "v" + version));
   const line = node("div", "status", {
     checking: "Checking the local CLI…",
     signedOut: `Sign in with your ${accountNames[key]} account.`,
@@ -144,17 +179,9 @@ function accountCard(key) {
     unavailable: `Could not check ${names[key]}. Update the CLI and check again.`,
     connected: `Signed in with ${accountNames[key]}`,
   }[state]);
-  if (state === "connected" && email) {
-    const shown = shownEmails.has(key);
-    const reveal = node("button", "email" + (shown ? "" : " hidden-email"), shown ? email : "Show account");
-    reveal.type = "button";
-    reveal.onclick = () => {
-      shown ? shownEmails.delete(key) : shownEmails.add(key);
-      renderAccounts();
-    };
-    line.append(" · ", reveal);
-  }
-  const head = node("div", "account-head", logo(key), node("div", "", title, line));
+  const identity = node("div", "", title);
+  if (state !== "connected") identity.append(line);
+  const head = node("div", "account-head", logo(key), identity);
   if (["signedOut", "otherAuth", "unavailable"].includes(state)) {
     const login = node("button", "button primary", pending ? "Waiting…" : "Sign in");
     login.type = "button";
@@ -167,28 +194,37 @@ function accountCard(key) {
   const note = pending ? "Finish signing in in your browser." : notices.get(key);
   if (note) card.append(node("p", "muted small", note));
   if (["missing", "signedOut", "otherAuth", "unavailable"].includes(state)) {
-    card.append(node("p", "command muted small", "Or run ", node("code", "", commands[key][state === "missing" ? "install" : "login"])));
+    card.append(node("p", "command muted small", state === "missing" ? "Run " : "Or run ", node("code", "", commands[key][state === "missing" ? "install" : "login"])));
   }
   if (state === "connected") {
     card.append(limits?.length
       ? node("div", "limits", ...limits.map(limitDetail))
       : node("p", "muted small", `${names[key]} did not report limits. Update the CLI and check again.`));
-    const { replies, tokens, cost, unpriced } = historyUsage(key);
-    const facts = !replies ? ["No replies yet"] : [
-      `${replies} ${replies === 1 ? "reply" : "replies"}`,
-      ...(tokens ? [`${formatTokens(tokens)} tokens`] : []),
-      ...(cost ? [formatCost(cost) + (unpriced ? "+" : "")] : []),
-    ];
-    card.append(node("div", "totals", node("span", "", "In Asc on this device"), ...facts.map((fact) => node("span", "", fact))));
+    const details = accountDetails(key, line);
+    const toggle = node("button", "button details-toggle", "Details", icon("down"));
+    toggle.type = "button";
+    toggle.setAttribute("aria-label", names[key] + " account details");
+    toggle.setAttribute("aria-controls", details.id);
+    toggle.setAttribute("aria-expanded", String(!details.hidden));
+    toggle.onclick = () => {
+      details.hidden = !details.hidden;
+      if (details.hidden) expandedAccounts.delete(key);
+      else expandedAccounts.add(key);
+      toggle.setAttribute("aria-expanded", String(!details.hidden));
+    };
+    head.append(toggle);
+    card.append(details);
   }
   return card;
 }
 
 export function renderAccounts() {
   find("#accounts").replaceChildren(...providers.map(accountCard));
-  find("#refresh").disabled = isChecking();
-  find("#checked-at").textContent = isChecking() ? "Checking…" : checkedAt
-    ? "Checked at " + new Date(checkedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" }) : "";
+  const refresh = find("#refresh");
+  refresh.disabled = isChecking();
+  const time = checkedAt && new Date(checkedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+  refresh.title = isChecking() ? "Checking…" : time ? "Refresh limits · Checked at " + time : "Refresh limits";
+  refresh.setAttribute("aria-label", refresh.title);
 }
 
 function render() {

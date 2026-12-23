@@ -6,15 +6,23 @@ mod capture;
 mod chat;
 mod claude;
 mod codex;
+mod dictation;
+mod glass;
+mod hold;
+mod overlay;
 mod questions;
+#[cfg(target_os = "macos")]
+mod region;
 mod store;
+mod suggestions;
+mod threads;
 mod updates;
 mod usage;
 
 use app_icon::{AppIcon, TRAY_ID};
 use serde::Serialize;
 use std::{error::Error, sync::Mutex};
-use store::{Data, Settings, Store};
+use store::{Settings, Store};
 use tauri::{
     menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -53,7 +61,7 @@ fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
     let builder = builder
         .title_bar_style(tauri::TitleBarStyle::Overlay)
         .hidden_title(true)
-        .traffic_light_position(tauri::LogicalPosition::new(15., 17.));
+        .traffic_light_position(tauri::LogicalPosition::new(16., 27.));
     #[cfg(not(target_os = "macos"))]
     let builder = builder.decorations(false);
     Ok(builder.build()?)
@@ -63,23 +71,50 @@ fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
 #[serde(rename_all = "camelCase")]
 struct Snapshot {
     version: &'static str,
-    data: Data,
+    data: threads::Overview,
+    /// The thread the window has open.
+    messages: Option<Vec<store::Message>>,
+    /// Something the user has to know about the history, once.
+    notice: Option<String>,
     autostart: bool,
     running_thread: Option<uuid::Uuid>,
+    running_text: String,
     question: Option<questions::Pending>,
     answered: Vec<questions::Answered>,
     shortcut_error: Option<String>,
+    /// This system can capture when a single key is held.
+    can_hold: bool,
+    /// This system can turn speech into text.
+    can_dictate: bool,
+    /// This system can draw the overlay as Liquid Glass.
+    glass: bool,
 }
 
-#[tauri::command]
-fn snapshot(app: AppHandle) -> Result<Snapshot, String> {
+// Commands that touch the disk or a long history run outside the main thread.
+#[tauri::command(async)]
+fn snapshot(window: WebviewWindow, thread: Option<uuid::Uuid>) -> Result<Snapshot, String> {
+    let app = window.app_handle();
+    let store = app.state::<Store>();
+    let (data, messages) = store.view(|data| {
+        let open = data
+            .conversations
+            .iter()
+            .find(|item| Some(item.id) == thread);
+        (data.into(), open.map(|item| item.messages.clone()))
+    })?;
     let run = app.state::<chat::RunState>();
     let (question, answered) = run.questions();
     Ok(Snapshot {
         version: env!("CARGO_PKG_VERSION"),
-        data: app.state::<Store>().read()?,
+        data,
+        messages,
+        // The overlay is too small for it and can stay hidden.
+        notice: (window.label() == "main")
+            .then(|| store.take_notice())
+            .flatten(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         running_thread: run.thread(),
+        running_text: run.text(),
         question,
         answered,
         shortcut_error: app
@@ -88,6 +123,9 @@ fn snapshot(app: AppHandle) -> Result<Snapshot, String> {
             .lock()
             .map_err(|error| error.to_string())?
             .clone(),
+        can_hold: hold::SUPPORTED,
+        can_dictate: dictation::SUPPORTED,
+        glass: glass::supported(),
     })
 }
 
@@ -111,6 +149,7 @@ fn set_app_icon(app: AppHandle, icon: AppIcon) -> Result<AppIcon, String> {
         return Ok(icon);
     }
 
+    #[cfg(not(target_os = "macos"))]
     let tray = app.tray_by_id(TRAY_ID).ok_or("Asc tray is unavailable.")?;
     let window = app
         .get_webview_window("main")
@@ -118,6 +157,7 @@ fn set_app_icon(app: AppHandle, icon: AppIcon) -> Result<AppIcon, String> {
     let next_image = icon.image().map_err(|error| error.to_string())?;
     let previous_image = previous.image().map_err(|error| error.to_string())?;
 
+    #[cfg(not(target_os = "macos"))]
     tray.set_icon(Some(next_image.clone()))
         .map_err(|error| error.to_string())?;
     let result = window
@@ -130,6 +170,7 @@ fn set_app_icon(app: AppHandle, icon: AppIcon) -> Result<AppIcon, String> {
             })
         });
     if result.is_err() {
+        #[cfg(not(target_os = "macos"))]
         let _ = tray.set_icon(Some(previous_image.clone()));
         let _ = window.set_icon(previous_image);
     }
@@ -149,14 +190,13 @@ fn set_shortcut(app: AppHandle, shortcut: String) -> Result<Settings, String> {
     let mut registration = status.0.lock().map_err(|error| error.to_string())?;
     let store = app.state::<Store>();
     let previous: Shortcut = store
-        .read()?
-        .settings
+        .settings()?
         .shortcut
         .parse()
         .map_err(|_| "Invalid saved shortcut.")?;
     let had_registration = registration.is_none();
     if replacement == previous && had_registration {
-        return Ok(store.read()?.settings);
+        return store.settings();
     }
     let manager = app.global_shortcut();
     manager
@@ -198,17 +238,22 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
             .map(|error| error.to_string())
     };
     app.manage(ShortcutStatus(Mutex::new(shortcut_error)));
+    hold::start(app.handle(), settings.hold_delay);
 
     #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-    let open = MenuItem::with_id(app, "open", "Open conversations", true, None::<&str>)?;
+    let open = MenuItem::with_id(app, "open", "Open Asc Desktop", true, None::<&str>)?;
+    let quick = MenuItem::with_id(app, "quick", "Quick chat", true, None::<&str>)?;
     let select = MenuItem::with_id(app, "capture", "Capture a region", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Asc", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &select, &quit])?;
-    TrayIconBuilder::with_id(TRAY_ID)
-        .icon(settings.app_icon.image()?)
-        .menu(&menu)
+    let menu = Menu::with_items(app, &[&select, &quick, &open, &quit])?;
+    let tray = TrayIconBuilder::with_id(TRAY_ID);
+    #[cfg(target_os = "macos")]
+    let tray = tray.icon_templated(tauri::include_image!("icons/asc-menu.png"));
+    #[cfg(not(target_os = "macos"))]
+    let tray = tray.icon(settings.app_icon.image()?);
+    tray.menu(&menu)
         .tooltip("Asc")
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
@@ -216,6 +261,9 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
                 let _ = open_chat(app);
             }
             "capture" => capture::start(app.clone()),
+            "quick" => {
+                let _ = overlay::open(app);
+            }
             "quit" => app.exit(0),
             _ => {}
         })
@@ -233,6 +281,17 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
         })
         .build(app)?;
 
+    // Asc waits in the background for the shortcut. The user can turn this off in Settings.
+    // A development build needs its own server, so it must not start with the system.
+    if !cfg!(debug_assertions) && !settings.autostart_offered && app.autolaunch().enable().is_ok() {
+        app.state::<Store>()
+            .update(|data| {
+                data.settings.autostart_offered = true;
+                Ok(())
+            })
+            .map_err(std::io::Error::other)?;
+    }
+
     bridge::start(app.handle());
     let handle = app.handle().clone();
     if std::env::args().any(|arg| arg == "--capture") {
@@ -240,6 +299,8 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
     } else if !std::env::args().any(|arg| arg == "--background") {
         open_chat(&handle)?;
     }
+    // The first shortcut then opens the chat as fast as every later one.
+    let _ = overlay::prepare(app.handle(), overlay::LABEL);
     Ok(())
 }
 
@@ -247,7 +308,13 @@ fn main() {
     if bridge::started_by_browser() {
         bridge::relay();
     }
-    let builder = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // A start in the background must not take the keyboard from the app in use.
+    #[cfg(target_os = "macos")]
+    let builder = builder.activate_ignoring_other_apps(
+        !std::env::args().any(|arg| arg == "--background" || arg == "--capture"),
+    );
+    let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
             if args.iter().any(|arg| arg == "--capture") {
                 capture::start(app.clone());
@@ -261,7 +328,9 @@ fn main() {
         ))
         .manage(capture::Selection::default())
         .manage(chat::RunState::default())
-        .manage(questions::Secrets::default());
+        .manage(overlay::Overlay::default())
+        .manage(questions::Secrets::default())
+        .manage(suggestions::Suggesting::default());
     let builder = if wayland() {
         builder
     } else {
@@ -275,32 +344,67 @@ fn main() {
                 .build(),
         )
     };
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.on_window_event(|window, event| {
+        if window.label() == "selection" && matches!(event, tauri::WindowEvent::Destroyed) {
+            capture::dismiss(window.app_handle());
+        }
+    });
     let app = builder
         .setup(setup)
-        .on_window_event(|window, event| {
-            if window.label() == "selection" && matches!(event, tauri::WindowEvent::Destroyed) {
-                capture::dismiss(window.app_handle());
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Destroyed => {
+                dictation::leave(window.app_handle(), window.label());
             }
+            _ if !overlay::is_card(window.label()) => {}
+            // The page stays loaded, so the next capture opens at once.
+            tauri::WindowEvent::CloseRequested { api, .. } => {
+                api.prevent_close();
+                dictation::leave(window.app_handle(), window.label());
+                let _ = window.hide();
+            }
+            tauri::WindowEvent::Focused(true) => {
+                overlay::focused(window.app_handle(), window.label());
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
             set_autostart,
             set_app_icon,
             set_shortcut,
+            hold::set_hold,
             capture::begin_capture,
+            capture::set_next_capture,
+            #[cfg(not(target_os = "macos"))]
             capture::capture_preview,
+            #[cfg(not(target_os = "macos"))]
             capture::finish_capture,
+            #[cfg(not(target_os = "macos"))]
             capture::cancel_capture,
             capture::take_capture,
             capture::take_capture_error,
+            overlay::fit_overlay,
+            overlay::overlay_requested,
+            overlay::hide_overlay,
+            overlay::switch_card,
+            overlay::open_in_app,
+            overlay::take_handoff,
             chat::send_message,
             chat::cancel_message,
             chat::read_image,
+            chat::read_thread,
+            chat::search_threads,
             chat::edit_thread,
+            chat::delete_thread,
             chat::provider_status,
             chat::sign_in,
             questions::answer_question,
             questions::fill_secrets,
+            suggestions::suggest_questions,
+            dictation::start_dictation,
+            dictation::stop_dictation,
+            dictation::dictation_languages,
             updates::check_update,
             updates::open_link,
         ])

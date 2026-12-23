@@ -1,6 +1,9 @@
 //! Questions a provider asks during a reply, and values it may use but never read.
 
-use crate::chat::RunState;
+use crate::{
+    chat::{self, RunState},
+    overlay,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{collections::HashMap, sync::Mutex};
@@ -183,10 +186,18 @@ pub async fn ask(app: &AppHandle, questions: Vec<Question>) -> Result<Answers, S
     if questions.is_empty() || questions.len() > MAX_QUESTIONS {
         return Err("Ask between 1 and 4 questions.".into());
     }
-    let receiver = app.state::<RunState>().ask(questions)?;
-    let _ = app.emit_to("main", "asc:conversations-changed", ());
+    let run = app.state::<RunState>();
+    let receiver = run.ask(questions)?;
+    let card = run
+        .thread()
+        .and_then(|thread| app.state::<overlay::Overlay>().owner(thread));
+    let _ = app.emit("asc:conversations-changed", ());
     // The chat may be closed to the tray or behind the browser.
-    match app.get_webview_window("main") {
+    let label = card.as_deref().unwrap_or("main");
+    match app.get_webview_window(label) {
+        Some(window) if card.is_some() && !window.is_visible().unwrap_or(false) => {
+            let _ = overlay::request(app, label);
+        }
         Some(window) if window.is_focused().unwrap_or(false) => {}
         Some(window) => {
             let _ = window.request_user_attention(Some(UserAttentionType::Critical));
@@ -196,24 +207,20 @@ pub async fn ask(app: &AppHandle, questions: Vec<Question>) -> Result<Answers, S
         }
     }
     let answers = receiver.await.unwrap_or_default();
-    let _ = app.emit_to("main", "asc:conversations-changed", ());
+    let _ = app.emit("asc:conversations-changed", ());
     Ok(answers)
 }
 
 #[tauri::command]
 pub fn answer_question(window: WebviewWindow, id: Uuid, answers: Answers) -> Result<(), String> {
-    if window.label() != "main" {
-        return Err("Chat window required.".into());
-    }
+    chat::require_chat(&window)?;
     window.state::<RunState>().answer(id, answers)
 }
 
 /// Puts private values in text the user copies.
 #[tauri::command]
 pub fn fill_secrets(window: WebviewWindow, text: String) -> Result<String, String> {
-    if window.label() != "main" {
-        return Err("Chat window required.".into());
-    }
+    chat::require_chat(&window)?;
     Ok(window.state::<Secrets>().fill(text))
 }
 

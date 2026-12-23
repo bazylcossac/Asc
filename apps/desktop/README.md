@@ -1,25 +1,63 @@
 # Asc Desktop
 
-Z ikony w pasku menu macOS lub zasobniku systemowym otworzysz rozmowy, uruchomisz zaznaczanie albo zakończysz Asc. Rust obsługuje przechwytywanie, historię, skróty i połączenie z lokalnym Codexem lub Claude Code. Tauri tworzy systemowy WebView przy otwarciu okna. [Wizja desktopu, rozszerzenia i dashboardu](../../docs/asc-conversation-vision.md)
+Z ikony w pasku menu macOS lub zasobniku systemowym otworzysz rozmowy, uruchomisz zaznaczanie albo zakończysz Asc. Rust obsługuje przechwytywanie, historię, skróty i połączenie z lokalnym Codexem lub Claude Code. Skrót otwiera czat nad innymi aplikacjami, a okno Asc Desktop jest jego uzupełnieniem. [Wizja desktopu, rozszerzenia i dashboardu](../../docs/asc-conversation-vision.md)
 
 ## Pierwsze uruchomienie
 
 1. Zainstaluj aktualny oficjalny Codex CLI lub Claude Code. W zakładce **Limits** wybierz **Sign in** przy dostawcy. Możesz też uruchomić w terminalu `codex login` dla konta ChatGPT lub `claude auth login` dla konta Claude, a następnie odświeżyć status.
-2. Otwórz Asc. Naciśnij **Cmd+Shift+9** na macOS albo **Ctrl+Shift+9** na Windows lub Linux/X11.
-3. Przeciągnij kursor po fragmencie ekranu. Po zwolnieniu przycisku Asc otworzy rozmowę z miniaturą zrzutu. Esc anuluje zaznaczanie.
-4. Wybierz model obok spinacza, napisz pytanie i wyślij. Możesz też wkleić obraz lub dołączyć PNG/JPEG z pliku. **Add to thread** przenosi szkic ze zrzutem do wybranej rozmowy i używa jej dostawcy. Propozycje pod obrazem wypełniają pole pytania.
+2. Otwórz Asc. Przytrzymaj przez sekundę sam **Cmd** na macOS albo **Ctrl** na Windows. Działa też **Cmd+Shift+9** na macOS i **Ctrl+Shift+9** na Windows lub Linux/X11.
+3. Przeciągnij kursor po fragmencie ekranu. Po zwolnieniu przycisku obok zaznaczenia pojawi się nakładka z czatem i miniaturą zrzutu. Esc anuluje zaznaczanie. Na macOS przytrzymana spacja przesuwa zaznaczony fragment. Rogi ramki są zaokrąglone, ale zrzut obejmuje cały prostokąt.
+4. Wybierz model, napisz pytanie i wyślij. Możesz też wkleić obraz lub dołączyć PNG/JPEG z pliku. **Add to thread** przenosi szkic ze zrzutem do wybranej rozmowy i używa jej dostawcy. Pod nowym zrzutem pojawiają się trzy propozycje pytań dobrane do jego treści. W nakładce kliknięcie wysyła pytanie, a w oknie aplikacji wypełnia pole.
 
-**Ctrl/Cmd+K** otwiera wyszukiwanie w tytułach i wiadomościach. Enter wybiera pierwszy wynik. Ikona obrazu filtruje rozmowy z załącznikami. Na pasku otwartej rozmowy zmienisz tytuł i przypniesz ją do góry listy. **Ctrl/Cmd+N** wraca do szkicu nowego wątku, a **Ctrl/Cmd+,** otwiera ustawienia.
+## Nakładka i okno aplikacji
+
+Skrót otwiera nakładkę, czyli mały czat nad innymi aplikacjami. Okno Asc Desktop pozostaje tam, gdzie było, i służy do historii, ustawień i dłuższej pracy. Zrzut trafia do niego tylko z jego własnego przycisku **Capture**.
+
+- Gdy nakładka jest zamknięta, zrzut zaczyna nowy wątek. Gdy jest otwarta, kolejny zrzut dołącza do jej wiadomości, a propozycje pytań zostają te z pierwszego, żeby nie zużywać limitu na kolejne. Jedna wiadomość mieści do 8 obrazów.
+- **Settings → General → When a chat is already open** zmienia to na otwieranie kolejnej nakładki z osobnym wątkiem. Przycisk zaznaczania w polu wiadomości zawsze dodaje zrzut do swojej nakładki. Odpowiedź powstaje naraz tylko w jednym wątku.
+- Karta staje obok zaznaczenia, rośnie z odpowiedzią do 620 px i daje się przeciągać za górny pasek. Ikona dymka otwiera listę wątków.
+- Kreska zwija kartę do paska ze stanem odpowiedzi. **Esc** zamyka kolejno menu, listę wątków i kartę, a w trakcie odpowiedzi zwija ją do paska.
+- Gdy otwarte są co najmniej dwie karty, **Tab** w polu wiadomości przechodzi do następnej, a **Shift+Tab** do poprzedniej. Działa też na karcie zwiniętej do paska.
+- Ikona strzałki przenosi wątek razem ze szkicem do okna Asc Desktop.
+- **Quick chat** w menu ikony Asc otwiera nakładkę bez zrzutu.
+
+Zainstalowana aplikacja przy pierwszym uruchomieniu raz włącza start z systemem. Uruchamia się wtedy tylko w pasku menu i od razu wczytuje nakładkę, więc pierwszy skrót działa tak szybko jak kolejne. Autostart wyłączysz w **Settings → General**. Wersja deweloperska go nie włącza.
+
+W oknie Asc Desktop po lewej stronie rozmowy jest po jednej kresce na każde pytanie. Najechanie pokazuje początek pytania i jego zrzut, a kliknięcie przewija do wiadomości. Panel po prawej zbiera zrzuty z otwartego wątku. Kliknięcie zrzutu przewija do pytania, a ikona w jego rogu otwiera pełny rozmiar. Panel chowa ikona obrazu na górnym pasku. Kod obu elementów jest w `ui/timeline.js`.
+
+Nakładka to `ui/index.html` w oknie o etykiecie `overlay`, a kolejne mają etykiety `overlay-2`, `overlay-3` i dalej. Położeniem i rozmiarem zajmuje się `src-tauri/src/overlay.rs`, a zachowaniem karty `ui/overlay.js`. Po zamknięciu okno zostaje ukryte w pamięci, żeby kolejne otwarcie było natychmiastowe. Na macOS okno nakładki jest panelem `NSPanel`, który dostaje klawiaturę bez aktywowania Asc, dlatego okno aplikacji nie wychodzi na wierzch. Przezroczystość na macOS wymaga `macOSPrivateApi`, czego nie dopuszcza Mac App Store.
+
+Nakładka działa też nad grami. Na macOS leży nad oknami w pełnym ekranie, a kliknięcie w nią nie aktywuje Asc, więc gra pozostaje aktywną aplikacją. Klawiatura trafia do nakładki, dopóki jest otwarta. Na Windows ustaw w grze tryb okna bez ramek, bo gra w wyłącznym pełnym ekranie minimalizuje się po utracie fokusu. Okno Asc Desktop jest zwykłym oknem i po otwarciu przejmuje fokus.
+
+Na macOS 26 i nowszym karta, pole wiadomości i menu nakładki to systemowy Liquid Glass. Strona podaje położenie szyb w `ui/overlay.js`, a `src-tauri/src/glass.rs` układa je pod nią. Wyłączysz go w **Settings → Appearance → Liquid Glass**. Gdy w macOS jest włączone **Reduce transparency**, szkło jest prawie kryjące. Starsze systemy, Windows i Linux mają zwykłą kartę.
+
+## Dyktowanie
+
+Na macOS ikona mikrofonu w polu wiadomości albo **Cmd+D** włącza dyktowanie, w oknie aplikacji i w nakładce. Tekst pojawia się na bieżąco w miejscu kursora. Czerwony kwadrat lub ponowne **Cmd+D** kończy nagrywanie, Enter kończy je i od razu wysyła, a **Esc** odrzuca podyktowany tekst. Mikrofon wyłącza się też, gdy pole wiadomości zniknie z widoku, na przykład po zmianie wątku, zwinięciu karty lub zamknięciu okna.
+
+Mowę zamienia na tekst systemowy `SFSpeechRecognizer`. Asc nie zapisuje nagrania. Gdy macOS obsługuje język offline, jak polski i angielski na macOS 26, dźwięk nie opuszcza komputera. W przeciwnym razie trafia do Apple. Język zmienisz w **Settings → General → Dictation language**, a domyślnie jest to język systemu. Dla polskiego macOS nie dodaje interpunkcji. Przy pierwszym użyciu system pyta o mikrofon i rozpoznawanie mowy. Na Windows i Linuksie ikony nie ma. Kod jest w `src-tauri/src/dictation.rs` i `ui/dictation.js`.
+
+## Skróty i ustawienia
+
+**Ctrl/Cmd+K** otwiera wyszukiwanie w tytułach i wiadomościach. Enter wybiera pierwszy wynik. Ikona obrazu filtruje rozmowy z załącznikami. Lista dzieli wątki według dnia ostatniej wiadomości na **Today**, **Yesterday**, **Last 7 days** i **Older**. W oknie aplikacji najechanie na wątek pokazuje jego pierwsze pytanie i do pięciu zrzutów. Pinezka, która pojawia się po najechaniu na wątek, przypina go do góry listy. Na pasku otwartej rozmowy też ją przypniesz, a także zmienisz jej tytuł.
+
+Prawy przycisk myszy na wątku otwiera menu, w oknie aplikacji i w nakładce. Można tam przypiąć wątek, zmienić jego nazwę, uśpić go na 3, 6, 12 lub 24 godziny albo 7 dni i go usunąć. Uśpiony wątek czeka w zwiniętej sekcji **Snoozed** na dole listy, a o wybranej porze wraca na górę z ikoną zegara. Wysłanie w nim wiadomości kończy drzemkę. Usunięcie kasuje wątek i jego zrzuty z dysku, bez możliwości cofnięcia. Historia sesji, którą prowadzi CLI dostawcy, zostaje. Menu jest w `ui/menu.js`.
+
+Historia jest w pliku `conversations.json`. Okna dostają krótki opis każdego wątku i wiadomości tylko z otwartego, a szukanie w treści robi Rust (`src-tauri/src/threads.rs`). Uszkodzonego pliku Asc nie kasuje. Zmienia mu nazwę na `conversations-damaged-*.json`, zaczyna z pustą historią i mówi o tym w oknie.
+
+**Ctrl/Cmd+N** wraca do szkicu nowego wątku, a **Ctrl/Cmd+,** otwiera ustawienia.
 
 Lista modeli pochodzi z zainstalowanego CLI. Gwiazdka dodaje model do ulubionych, a obok wybierasz poziom rozumowania. W rozpoczętym wątku możesz zmienić model tego samego dostawcy. Pierścień przy przycisku wysyłania otwiera zajętość kontekstu, tokeny i szacowany koszt wątku. Zakładka **Limits** pokazuje konta, plan, pozostałe limity i czas ich odnowienia. Kreska na pasku oznacza równomierne tempo zużycia. **Settings → Updates** sprawdza na żądanie nowe wydania w GitHub Releases i otwiera pobieranie instalatora w przeglądarce.
 
 Motyw, ikonę aplikacji i powiększenie zmienisz w **Settings → Appearance**. Domyślny motyw jest ciemny. Do wyboru jest też jasny i osiem motywów w kolorach ikon. **Ctrl/Cmd i +** powiększa widok, **Ctrl/Cmd i −** pomniejsza, a **Ctrl/Cmd+0** wraca do 100%. Działa też Ctrl z kółkiem myszy.
 
-Skrót i autostart ustawisz w **Settings**. Aplikacja po autostarcie wyświetla ikonę w zasobniku. Na macOS przy pierwszym przechwyceniu system może poprosić o dostęp do nagrywania ekranu. Na Linuksie potrzebny jest działający zasobnik/AppIndicator. Na Wayland zaznaczanie jest dostępne z okna i z menu, a skrót można przydzielić poleceniu `asc-desktop --capture` w ustawieniach środowiska. Wybór ekranu i przechwytywanie na Wayland zależą od kompozytora i jego uprawnień.
+Przytrzymanie Cmd lub Ctrl działa tylko bez innych klawiszy. Kolejny klawisz, kliknięcie lub przewinięcie anuluje je do puszczenia klawisza, więc zwykłe skróty nie uruchamiają zaznaczania. Czas zmienisz lub wyłączysz gest w **Settings → General → Hold Cmd to capture**. Asc odczytuje tylko stan klawiszy i to, że coś naciśnięto, bez dodatkowych uprawnień macOS. Na Windows gest nie działa w grach pełnoekranowych Direct3D ani w oknach uruchomionych jako administrator, a na Linuksie jest niedostępny. Kod jest w `src-tauri/src/hold.rs`.
+
+Skrót, autostart i propozycje pytań ustawisz w **Settings**. Aplikacja po autostarcie wyświetla ikonę w zasobniku. Na macOS przy pierwszym przechwyceniu system może poprosić o dostęp do nagrywania ekranu. Na Linuksie potrzebny jest działający zasobnik/AppIndicator. Na Wayland zaznaczanie jest dostępne z okna i z menu, a skrót można przydzielić poleceniu `asc-desktop --capture` w ustawieniach środowiska. Wybór ekranu i przechwytywanie na Wayland zależą od kompozytora i jego uprawnień.
 
 Asc przechowuje wysłane wiadomości i obrazy lokalnie w danych aplikacji bieżącego użytkownika. Niewysłane szkice znikają po zamknięciu okna. Gdy trwa odpowiedź, można zamknąć okno i wrócić z zasobnika. Wybór **Quit Asc** kończy proces.
 
-Asc komunikuje się przez standardowe wejście i wyjście z [Codex App Server](https://learn.chatgpt.com/docs/app-server) lub [Claude Code](https://code.claude.com/docs/en/cli-reference). Po wysłaniu tekst i obraz trafiają przez wybrany program do dostawcy. Każdy wątek zachowuje dostawcę i identyfikator sesji. Asc wyświetla plan i limity zgłoszone przez CLI. Koszt to szacunek według cennika API. Dla Claude podaje go CLI, a dla Codexa liczy go tabela `price` w `codex.rs`. Model spoza tabeli pokazuje same tokeny. Gdy na komputerze jest kilka instalacji Codexa, Asc używa najnowszej. W przypadku innej metody logowania, np. klucza API, Asc prosi o zalogowanie na konto. Przed dystrybucją trzeba potwierdzić sposób rozliczania i [warunki Anthropic](https://code.claude.com/docs/en/legal-and-compliance).
+Asc komunikuje się przez standardowe wejście i wyjście z [Codex App Server](https://learn.chatgpt.com/docs/app-server) lub [Claude Code](https://code.claude.com/docs/en/cli-reference). Po wysłaniu tekst i obraz trafiają przez wybrany program do dostawcy. Obraz w szkicu nowego wątku trafia tam od razu, żeby mały model (Haiku lub najtańszy znany model Codexa) zaproponował pytania. To zapytanie zużywa limit planu, nie zapisuje się w historii i nie wchodzi do kosztu wątku. Gdy się nie uda, Asc pokazuje ogólne propozycje. **Settings → Suggest questions** wyłącza je i wtedy obraz wychodzi z komputera dopiero z wiadomością. Kod jest w `src-tauri/src/suggestions.rs` i `ui/suggestions.js`. Każdy wątek zachowuje dostawcę i identyfikator sesji. Asc wyświetla plan i limity zgłoszone przez CLI. Koszt to szacunek według cennika API. Dla Claude podaje go CLI, a dla Codexa liczy go tabela `price` w `codex.rs`. Model spoza tabeli pokazuje same tokeny. Gdy na komputerze jest kilka instalacji Codexa, Asc używa najnowszej. W przypadku innej metody logowania, np. klucza API, Asc prosi o zalogowanie na konto. Przed dystrybucją trzeba potwierdzić sposób rozliczania i [warunki Anthropic](https://code.claude.com/docs/en/legal-and-compliance).
 
 ## Pytania modelu i prywatne wartości
 

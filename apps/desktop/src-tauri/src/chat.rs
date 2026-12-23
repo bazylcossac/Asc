@@ -1,7 +1,9 @@
 use crate::{
-    capture, claude, codex,
+    capture, claude, codex, overlay,
     questions::{is_complete, Answered, Answers, Pending, Question},
-    store::{Conversation, Message, Provider, Store},
+    store::{now, one_or_many, Conversation, Message, Provider, Store},
+    suggestions::Suggesting,
+    threads,
     usage::{Status, Usage},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -11,13 +13,15 @@ use std::{
     path::{Path, PathBuf},
     process::Stdio,
     sync::Mutex,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use tokio::{process::Command, sync::oneshot};
 use uuid::Uuid;
 
 const MAX_PROMPT: usize = 32_000;
+/// The page has the same limit.
+const MAX_IMAGES: usize = 8;
 pub const CHAT_INSTRUCTIONS: &str = "Answer the question using the user's text and attached images. Do not run commands, access additional files or modify anything. When the answer depends on a choice only the user can make, ask with the ask_user tool instead of ending your reply with a question. When a command or file you write needs a password, token or key, call request_secret and write the placeholder it returns. Never ask for such a value in chat.";
 const REPLY_SECONDS: u32 = 240;
 
@@ -26,6 +30,7 @@ struct ActiveRun {
     cancel: Option<oneshot::Sender<()>>,
     question: Option<(Pending, oneshot::Sender<Answers>)>,
     answered: Vec<Answered>,
+    text: String,
 }
 
 #[derive(Default)]
@@ -34,6 +39,15 @@ pub struct RunState(Mutex<Option<ActiveRun>>);
 impl RunState {
     pub fn thread(&self) -> Option<Uuid> {
         self.0.lock().ok()?.as_ref().map(|run| run.thread)
+    }
+
+    /// The part of the reply received so far, for a window opened in the middle of it.
+    pub fn text(&self) -> String {
+        self.0
+            .lock()
+            .ok()
+            .and_then(|current| Some(current.as_ref()?.text.clone()))
+            .unwrap_or_default()
     }
 
     fn begin(&self, thread: Uuid) -> Result<(RunGuard<'_>, oneshot::Receiver<()>), String> {
@@ -47,6 +61,7 @@ impl RunState {
             cancel: Some(sender),
             question: None,
             answered: Vec::new(),
+            text: String::new(),
         });
         Ok((RunGuard(self), receiver))
     }
@@ -155,16 +170,41 @@ pub fn path_dirs() -> Vec<PathBuf> {
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Delta<'a> {
-    pub conversation_id: Uuid,
-    pub text: &'a str,
+struct Delta<'a> {
+    conversation_id: Uuid,
+    text: &'a str,
+}
+
+/// Sends the next part of a reply to every open chat.
+pub fn stream(app: &AppHandle, conversation_id: Uuid, text: &str) {
+    if let Ok(mut current) = app.state::<RunState>().0.lock() {
+        if let Some(run) = current.as_mut() {
+            run.text.push_str(text);
+        }
+    }
+    let delta = Delta {
+        conversation_id,
+        text,
+    };
+    let _ = app.emit("asc:delta", delta);
+}
+
+/// The desktop window and the overlay show the same chats. Other windows get nothing.
+pub fn require_chat(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == "main" || overlay::is_card(window.label()) {
+        Ok(())
+    } else {
+        Err("Chat window required.".into())
+    }
 }
 
 #[derive(Deserialize)]
 pub struct Request {
     pub provider: Provider,
     text: String,
-    image: Option<String>,
+    /// The browser extension sends a single `image`.
+    #[serde(default, alias = "image", deserialize_with = "one_or_many")]
+    images: Vec<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
 }
@@ -173,7 +213,7 @@ pub struct Request {
 pub struct Turn<'a> {
     pub conversation_id: Uuid,
     pub prompt: &'a str,
-    pub image_path: Option<&'a Path>,
+    pub image_paths: &'a [PathBuf],
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub workspace: &'a Path,
@@ -224,9 +264,7 @@ fn program(provider: Provider) -> Option<PathBuf> {
 
 #[tauri::command]
 pub async fn provider_status(window: WebviewWindow, provider: Provider) -> Result<Status, String> {
-    if window.label() != "main" {
-        return Err("Chat window required.".into());
-    }
+    require_chat(&window)?;
     if program(provider).is_none() {
         return Ok(Connection::Missing.into());
     }
@@ -274,17 +312,32 @@ pub async fn sign_in(window: WebviewWindow, provider: Provider) -> Result<(), St
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn edit_thread(
     window: WebviewWindow,
     id: Uuid,
     title: Option<String>,
     pinned: Option<bool>,
+    snooze_hours: Option<u64>,
 ) -> Result<(), String> {
-    if window.label() != "main" {
-        return Err("Chat window required.".into());
+    require_chat(&window)?;
+    window
+        .state::<Store>()
+        .edit_thread(id, title, pinned, snooze_hours)?;
+    // The desktop window and the overlay list the same threads.
+    let _ = window.app_handle().emit("asc:conversations-changed", ());
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn delete_thread(window: WebviewWindow, id: Uuid) -> Result<(), String> {
+    require_chat(&window)?;
+    if window.state::<RunState>().thread() == Some(id) {
+        return Err("Stop the reply before you delete this thread.".into());
     }
-    window.state::<Store>().edit_thread(id, title, pinned)
+    let deleted = window.state::<Store>().delete_thread(id);
+    let _ = window.app_handle().emit("asc:conversations-changed", ());
+    deleted
 }
 
 #[tauri::command]
@@ -292,11 +345,18 @@ pub async fn send_message(
     window: WebviewWindow,
     conversation_id: Uuid,
     request: Request,
-) -> Result<Conversation, String> {
-    if window.label() != "main" {
-        return Err("Chat window required.".into());
+) -> Result<(), String> {
+    require_chat(&window)?;
+    if overlay::is_card(window.label()) {
+        window
+            .state::<overlay::Overlay>()
+            .own(window.label(), conversation_id);
     }
-    ask(window.app_handle(), conversation_id, request).await
+    window.state::<Suggesting>().stop(window.label());
+    // The page reads the thread when it changes.
+    ask(window.app_handle(), conversation_id, request)
+        .await
+        .map(|_| ())
 }
 
 /// Answers one question from the chat window or the browser extension.
@@ -313,18 +373,21 @@ pub async fn ask(
     {
         return Err("Choose a model from the list.".into());
     }
-    if (request.text.is_empty() && request.image.is_none()) || request.text.len() > MAX_PROMPT {
+    if (request.text.is_empty() && request.images.is_empty()) || request.text.len() > MAX_PROMPT {
         return Err(
             "Enter a question or attach an image. Questions can contain up to 32 KB of text."
                 .into(),
         );
+    }
+    if request.images.len() > MAX_IMAGES {
+        return Err(format!("Attach up to {MAX_IMAGES} images."));
     }
     let state = app.state::<RunState>();
     let (active, mut cancelled) = state.begin(conversation_id)?;
     let result = process_message(app, conversation_id, request, &mut cancelled).await;
     drop(active);
     // A window reopened during sign-in or image validation must also see an early failure.
-    let _ = app.emit_to("main", "asc:conversations-changed", ());
+    let _ = app.emit("asc:conversations-changed", ());
     result
 }
 
@@ -337,7 +400,7 @@ async fn process_message(
     let Request {
         provider,
         text,
-        image,
+        images,
         model,
         effort,
     } = request;
@@ -347,85 +410,86 @@ async fn process_message(
     if program(provider).is_none() {
         return Err("Install the selected CLI and sign in first.".into());
     }
-    let data = store.read()?;
-    let existing = data
-        .conversations
-        .iter()
-        .find(|thread| thread.id == conversation_id);
-    if existing.is_some_and(|thread| thread.provider != provider) {
+    let existing = store.view(|data| {
+        let mut threads = data.conversations.iter();
+        let thread = threads.find(|thread| thread.id == conversation_id)?;
+        Some((thread.provider, thread.claude_session))
+    })?;
+    if existing.is_some_and(|(used, _)| used != provider) {
         return Err("Start a new thread to change providers.".into());
     }
-    let session = existing.and_then(|thread| thread.claude_session);
+    let session = existing.and_then(|(_, session)| session);
     if provider == Provider::Claude {
         tokio::select! {
             _ = &mut cancelled => return Err("Response cancelled.".into()),
-            result = tokio::time::timeout(Duration::from_secs(12), claude::status(&workspace)) => {
-                if !matches!(result, Ok(Ok(Connection::Connected { .. }))) {
+            result = tokio::time::timeout(Duration::from_secs(12), claude::signed_in(&workspace)) => {
+                if !matches!(result, Ok(true)) {
                     return Err("Sign in to Claude Code with your Claude account (claude auth login), then refresh connections.".into());
                 }
             }
         }
     }
-    let image_id = image.as_ref().map(|_| Uuid::new_v4());
-    let image_path = image_id.map(|id| store.image_path(id));
-    if let (Some(image), Some(path)) = (image, image_path.clone()) {
-        tauri::async_runtime::spawn_blocking(move || capture::write_attachment(&image, &path))
+    let image_ids: Vec<_> = images.iter().map(|_| Uuid::new_v4()).collect();
+    let image_paths: Vec<_> = image_ids.iter().map(|id| store.image_path(*id)).collect();
+    let several = image_paths.len() > 1;
+    let targets = image_paths.clone();
+    let saved =
+        tauri::async_runtime::spawn_blocking(move || capture::write_attachments(&images, &targets))
             .await
-            .map_err(|error| error.to_string())??;
-    }
-    let written = store.update(|data| {
-        let index = data
-            .conversations
-            .iter()
-            .position(|item| item.id == conversation_id);
-        let mut conversation = index
-            .map(|index| data.conversations.remove(index))
-            .unwrap_or_else(|| Conversation {
-                id: conversation_id,
-                title: if text.is_empty() {
-                    "Screenshot".into()
-                } else {
-                    text.split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                        .chars()
-                        .take(72)
-                        .collect()
-                },
-                provider,
+            .unwrap_or_else(|error| Err(error.to_string()));
+    let written = saved.and_then(|()| {
+        store.update(|data| {
+            let index = data
+                .conversations
+                .iter()
+                .position(|item| item.id == conversation_id);
+            let mut conversation = index
+                .map(|index| data.conversations.remove(index))
+                .unwrap_or_else(|| Conversation {
+                    id: conversation_id,
+                    title: if text.is_empty() {
+                        "Screenshot".into()
+                    } else {
+                        text.split_whitespace()
+                            .collect::<Vec<_>>()
+                            .join(" ")
+                            .chars()
+                            .take(72)
+                            .collect()
+                    },
+                    provider,
+                    ..Default::default()
+                });
+            conversation.model = model.clone();
+            conversation.effort = effort.clone();
+            conversation.updated_at = Some(now());
+            conversation.snoozed_until = None;
+            conversation.messages.push(Message {
+                role: "user".into(),
+                text: text.clone(),
+                image_ids,
                 ..Default::default()
             });
-        conversation.model = model.clone();
-        conversation.effort = effort.clone();
-        conversation.updated_at = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .ok()
-            .map(|d| d.as_secs());
-        conversation.messages.push(Message {
-            role: "user".into(),
-            text: text.clone(),
-            image_id,
-            ..Default::default()
-        });
-        data.conversations.insert(0, conversation);
-        Ok(())
+            data.conversations.insert(0, conversation);
+            Ok(())
+        })
     });
     if let Err(error) = written {
-        if let Some(path) = &image_path {
+        for path in &image_paths {
             let _ = fs::remove_file(path);
         }
         return Err(error);
     }
-    let _ = app.emit_to("main", "asc:conversations-changed", ());
-    let prompt = if text.is_empty() {
-        "Describe the attached screenshot."
-    } else {
-        &text
+    let _ = app.emit("asc:conversations-changed", ());
+    let prompt = match (text.as_str(), several) {
+        ("", true) => "Describe the attached screenshots.",
+        ("", false) => "Describe the attached screenshot.",
+        (text, _) => text,
     };
     let turn = Turn {
         conversation_id,
         prompt,
-        image_path: image_path.as_deref(),
+        image_paths: &image_paths,
         model: model.as_deref(),
         effort: effort.as_deref(),
         workspace: &workspace,
@@ -458,6 +522,10 @@ async fn process_message(
         result = turn => result,
     };
     let duration = started.elapsed().saturating_sub(waited);
+    if provider == Provider::Claude && response.is_err() {
+        // The account may be the reason.
+        claude::forget_account();
+    }
     let stored = store.update(|data| {
         let item = data
             .conversations
@@ -495,11 +563,27 @@ pub fn cancel_message(state: tauri::State<'_, RunState>) {
     state.cancel();
 }
 
-#[tauri::command]
+#[tauri::command(async)]
+pub fn read_thread(window: WebviewWindow, id: Uuid) -> Result<Vec<Message>, String> {
+    require_chat(&window)?;
+    let messages = window.state::<Store>().view(|data| {
+        let thread = data.conversations.iter().find(|item| item.id == id);
+        thread.map(|thread| thread.messages.clone())
+    })?;
+    messages.ok_or_else(|| "Conversation not found.".into())
+}
+
+#[tauri::command(async)]
+pub fn search_threads(window: WebviewWindow, query: String) -> Result<Vec<threads::Hit>, String> {
+    require_chat(&window)?;
+    window
+        .state::<Store>()
+        .view(|data| threads::search(data, &query))
+}
+
+#[tauri::command(async)]
 pub fn read_image(window: WebviewWindow, id: Uuid) -> Result<String, String> {
-    if window.label() != "main" {
-        return Err("Chat window required.".into());
-    }
+    require_chat(&window)?;
     let store = window.state::<Store>();
     let bytes = fs::read(store.image_path(id)).map_err(|_| "Image is no longer available.")?;
     Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
@@ -554,6 +638,18 @@ mod tests {
             Err(oneshot::error::TryRecvError::Closed)
         );
         assert!(state.questions().0.is_none());
+    }
+
+    #[test]
+    fn a_request_has_several_images_or_the_one_of_the_extension() {
+        let read = |request| serde_json::from_value::<Request>(request).unwrap().images;
+        let ask = |key: &str, value: serde_json::Value| {
+            read(serde_json::json!({"provider": "claude", "text": "Hi", key: value}))
+        };
+        assert_eq!(ask("images", serde_json::json!(["a", "b"])), ["a", "b"]);
+        assert_eq!(ask("image", "a".into()), ["a"]);
+        assert!(ask("image", serde_json::Value::Null).is_empty());
+        assert!(read(serde_json::json!({"provider": "codex", "text": "Hi"})).is_empty());
     }
 
     #[test]

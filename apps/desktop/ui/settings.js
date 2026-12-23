@@ -1,6 +1,9 @@
 import { scenes, showScene, titled } from "./appearance.js";
+import { setupLanguages } from "./dictation.js";
 import { markdown } from "./markdown.js";
+import { handOff, overlay } from "./overlay.js";
 import { node, renderAccounts } from "./providers.js";
+import { setSuggesting, suggesting } from "./suggestions.js";
 
 const { core } = window.__TAURI__;
 const ask = (name, args) => core.invoke(name, args);
@@ -11,6 +14,8 @@ const result = find("#settings-result");
 const iconPicker = find("#icon-picker");
 const iconOptions = find("#icon-options");
 const iconResult = find("#icon-result");
+const themeMenu = find("#theme-menu");
+const useIcon = themeMenu.querySelector("button");
 let selectedIcon = scenes[0];
 let iconRevision = 0;
 let iconSaving = false;
@@ -18,6 +23,8 @@ let iconSaving = false;
 export const settingsOpen = () => shell.classList.contains("in-settings");
 
 export function openSettings(panel = "general") {
+  if (overlay) return void handOff({ settings: panel });
+  themeMenu.hidePopover();
   shell.classList.add("in-settings");
   result.textContent = "";
   iconResult.textContent = "";
@@ -32,6 +39,7 @@ export function openSettings(panel = "general") {
 
 export function closeSettings() {
   if (!settingsOpen()) return;
+  themeMenu.hidePopover();
   shell.classList.remove("in-settings");
   find("#prompt").focus();
 }
@@ -45,13 +53,19 @@ document.addEventListener("open-settings", (event) => openSettings(event.detail)
 const readable = (shortcut) => shortcut.replace("CommandOrControl", apple ? "Cmd" : "Ctrl").replaceAll("+", " + ");
 
 export function showSettings(state) {
-  const { shortcut, appIcon } = state.data.settings;
+  const { shortcut, holdDelay, nextCapture, appIcon } = state.data.settings;
   find("#binding").textContent = readable(shortcut).replaceAll(" ", "");
   find("#binding").hidden = !!state.shortcutError;
   find("#shortcut").value = readable(shortcut);
   find("#shortcut-status").textContent = state.shortcutError || "";
+  find("#hold-setting").hidden = !state.canHold;
+  find("#hold").value = String(holdDelay);
+  find("#next-capture").value = nextCapture;
+  find("#dictation-setting").hidden = !state.canDictate;
+  if (state.canDictate) setupLanguages(find("#dictation-language")).catch(console.error);
   find("#autostart").checked = state.autostart;
   find("#version").textContent = state.version;
+  find("#glass-setting").hidden = !state.glass;
   if (!iconSaving) {
     showAppIcon(appIcon);
     iconPicker.disabled = false;
@@ -64,8 +78,62 @@ function showAppIcon(icon) {
   selectedIcon = scenes.includes(icon) ? icon : scenes[0];
   for (const button of iconOptions.children) button.setAttribute("aria-pressed", String(button.value === selectedIcon));
   showScene(selectedIcon);
-  for (const mark of document.querySelectorAll(".brand-mark")) mark.src = `icons/${selectedIcon}.png`;
 }
+
+async function setAppIcon(icon, useLandscape = false) {
+  if (iconSaving || iconPicker.disabled) return;
+  const theme = document.documentElement.dataset.theme;
+  iconSaving = true;
+  iconRevision++;
+  iconPicker.setAttribute("aria-busy", "true");
+  iconResult.textContent = "";
+  try {
+    const saved = icon === selectedIcon ? icon : await ask("set_app_icon", { icon });
+    if (useLandscape && scenes.includes(theme) && theme === document.documentElement.dataset.theme) {
+      localStorage.setItem("iconSceneTheme", theme);
+    }
+    showAppIcon(saved);
+  } catch (error) {
+    iconResult.textContent = `Could not change the app icon: ${error}`;
+  } finally {
+    iconRevision++;
+    iconSaving = false;
+    iconPicker.removeAttribute("aria-busy");
+  }
+}
+
+// WebKit dismisses an automatic popover on the same right-button release that opens it.
+document.addEventListener("pointerdown", (event) => {
+  if (themeMenu.matches(":popover-open") && !themeMenu.contains(event.target)) themeMenu.hidePopover();
+});
+themeMenu.onkeydown = (event) => {
+  if (event.key === "Escape" || event.key === "Tab") {
+    event.stopPropagation();
+    themeMenu.hidePopover();
+  }
+};
+find("#settings-view").addEventListener("scroll", () => themeMenu.hidePopover());
+find("#theme-options").addEventListener("contextmenu", (event) => {
+  const tile = event.target.closest(".theme-option");
+  if (!tile || !scenes.includes(tile.value)) return;
+  event.preventDefault();
+  themeMenu.hidePopover();
+  tile.focus({ preventScroll: true });
+  useIcon.value = tile.value;
+  useIcon.disabled = iconPicker.disabled || iconSaving;
+  useIcon.querySelector("img").src = `icons/${tile.value}.png`;
+  themeMenu.showPopover();
+  const rect = tile.getBoundingClientRect();
+  const x = event.clientX || rect.left;
+  const y = event.clientY || rect.bottom;
+  themeMenu.style.left = Math.max(8, Math.min(x, innerWidth - themeMenu.offsetWidth - 8)) + "px";
+  themeMenu.style.top = Math.max(8, Math.min(y, innerHeight - themeMenu.offsetHeight - 8)) + "px";
+  useIcon.focus({ preventScroll: true });
+});
+useIcon.onclick = () => {
+  themeMenu.hidePopover();
+  setAppIcon(useIcon.value, true);
+};
 
 for (const icon of scenes) {
   const preview = node("img");
@@ -74,22 +142,7 @@ for (const icon of scenes) {
   const button = node("button", "icon-option", preview, titled(icon));
   button.type = "button";
   button.value = icon;
-  button.addEventListener("click", async () => {
-    if (iconSaving || icon === selectedIcon) return;
-    iconSaving = true;
-    iconRevision++;
-    iconPicker.setAttribute("aria-busy", "true");
-    iconResult.textContent = "";
-    try {
-      showAppIcon(await ask("set_app_icon", { icon }));
-    } catch (error) {
-      iconResult.textContent = `Could not change the app icon: ${error}`;
-    } finally {
-      iconRevision++;
-      iconSaving = false;
-      iconPicker.removeAttribute("aria-busy");
-    }
-  });
+  button.onclick = () => setAppIcon(icon);
   iconOptions.append(button);
 }
 showAppIcon(selectedIcon);
@@ -119,6 +172,27 @@ find("#shortcut").addEventListener("keydown", async (event) => {
   }
 });
 
+find("#hold-key").textContent = apple ? "Cmd" : "Ctrl";
+find("#hold").addEventListener("change", async (event) => {
+  const status = find("#hold-status");
+  status.textContent = "";
+  try {
+    await ask("set_hold", { delay: Number(event.target.value) });
+  } catch (error) {
+    status.textContent = String(error);
+  }
+});
+
+find("#next-capture").addEventListener("change", async (event) => {
+  const status = find("#next-capture-status");
+  status.textContent = "";
+  try {
+    await ask("set_next_capture", { next: event.target.value });
+  } catch (error) {
+    status.textContent = String(error);
+  }
+});
+
 find("#autostart").addEventListener("change", async (event) => {
   const enabled = event.target.checked;
   result.textContent = "";
@@ -129,6 +203,13 @@ find("#autostart").addEventListener("change", async (event) => {
     result.textContent = String(error);
   }
 });
+
+find("#glass").checked = localStorage.getItem("glass") !== "off";
+// The overlay reads this each time it opens.
+find("#glass").addEventListener("change", (event) => localStorage.setItem("glass", event.target.checked ? "on" : "off"));
+
+find("#suggest").checked = suggesting();
+find("#suggest").addEventListener("change", (event) => setSuggesting(event.target.checked));
 
 const checkButton = find("#check-update");
 checkButton.addEventListener("click", async () => {

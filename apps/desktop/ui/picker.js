@@ -1,3 +1,4 @@
+import { cardBottom, fit, overlay } from "./overlay.js";
 import { canSend, effortName, formatCost, formatTokens, icon, info, limitRows, logo, meter, modelName, modelOf, node, planName, providerName, providers } from "./providers.js";
 
 const find = (selector) => document.querySelector(selector);
@@ -23,7 +24,16 @@ function place(panel, trigger) {
   panel.style.left = `${Math.max(8, Math.min(left, window.innerWidth - panel.offsetWidth - 8))}px`;
   panel.style.maxHeight = `${box.top - 16}px`;
   // The panel grows out of its trigger.
-  panel.style.transformOrigin = `${box.left + box.width / 2 - panel.offsetLeft}px 100%`;
+  const origin = box.left + box.width / 2 - panel.offsetLeft;
+  panel.style.transformOrigin = `${origin}px 100%`;
+  if (!overlay) return;
+  // A short card has no room above its controls, so the menu opens under it and the window grows.
+  panel.style.bottom = "auto";
+  panel.style.maxHeight = "none";
+  const above = box.top - panel.offsetHeight - 8;
+  panel.style.top = `${above >= 8 ? above : cardBottom() + 6}px`;
+  if (above < 8) panel.style.transformOrigin = `${origin}px 0`;
+  fit();
 }
 
 for (const trigger of document.querySelectorAll("[popovertarget]")) {
@@ -49,7 +59,11 @@ for (const trigger of document.querySelectorAll("[popovertarget]")) {
   });
 }
 window.addEventListener("resize", () => {
-  for (const panel of document.querySelectorAll("[popover]:popover-open")) panel.hidePopover();
+  for (const panel of document.querySelectorAll("[popover]:popover-open")) {
+    if (!overlay) panel.hidePopover();
+    // A menu opened at the pointer has no trigger and stays where it is.
+    else if (find(`[popovertarget=${panel.id}]`)) place(panel, find(`[popovertarget=${panel.id}]`));
+  }
 });
 
 const keyOf = (provider, model) => provider + ":" + model.id;

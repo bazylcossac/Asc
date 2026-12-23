@@ -4,5 +4,9 @@
 <dict>
   <key>LSUIElement</key>
   <true/>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Asc listens while the microphone in the message field is on, and writes down what you say.</string>
+  <key>NSSpeechRecognitionUsageDescription</key>
+  <string>Asc turns your speech into text. This Mac does it on its own when macOS supports your language offline.</string>
 </dict>
 </plist>

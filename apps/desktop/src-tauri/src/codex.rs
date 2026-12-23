@@ -1,5 +1,5 @@
 use crate::{
-    chat::{path_dirs, Connection, Delta, Reply, Turn, CHAT_INSTRUCTIONS},
+    chat::{path_dirs, stream, Connection, Reply, Turn, CHAT_INSTRUCTIONS},
     questions::{self, Choice, Question},
     store::Store,
     usage::{strings, text, Limit, Model, Status, Usage},
@@ -13,7 +13,7 @@ use std::{
     process::Stdio,
     sync::Mutex,
 };
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
     process::{Child, ChildStdin, ChildStdout, Command},
@@ -317,6 +317,15 @@ fn price(model: &str) -> Option<(f64, f64, f64)> {
     })
 }
 
+/// The model for small background work. Unknown prices leave the choice to Codex.
+fn cheapest(models: &[Model]) -> Option<&Model> {
+    models
+        .iter()
+        .filter_map(|model| Some((price(&model.id)?.0, model)))
+        .min_by(|(first, _), (second, _)| first.total_cmp(second))
+        .map(|(_, model)| model)
+}
+
 /// Codex reports tokens only. Unknown models get no estimate.
 fn cost(model: &str, tokens: &Value) -> Option<f64> {
     let (input, cached, output) = price(model)?;
@@ -399,6 +408,83 @@ fn unanswered(item: &Value) -> Vec<Question> {
         .collect()
 }
 
+fn input(prompt: &str, images: &[PathBuf]) -> Vec<Value> {
+    let mut input = vec![json!({"type": "text", "text": prompt})];
+    input.extend(
+        images
+            .iter()
+            .map(|path| json!({"type": "localImage", "path": path})),
+    );
+    input
+}
+
+/// Answers one question about an image with the cheapest model and saves no thread.
+pub async fn complete(
+    workspace: &Path,
+    instructions: &str,
+    prompt: &str,
+    image: &Path,
+) -> Result<String, String> {
+    let mut client = Client::start(workspace)?;
+    let (_, account) = read_account(&mut client).await?;
+    if !matches!(connection(&account), Connection::Connected { .. }) {
+        return Err("Sign in to Codex first.".into());
+    }
+    let list = client.request(3, "model/list", json!({})).await?;
+    let models = models(&list["data"]);
+    let model = cheapest(&models);
+    let effort = model.and_then(|model| model.efforts.iter().find(|effort| *effort == "low"));
+    let thread = client
+        .request(
+            4,
+            "thread/start",
+            json!({
+                "cwd": workspace,
+                "ephemeral": true,
+                "approvalPolicy": "never",
+                "sandbox": "read-only",
+                "developerInstructions": instructions
+            }),
+        )
+        .await?;
+    client
+        .write(json!({"id": 5, "method": "turn/start", "params": {
+            "threadId": thread["thread"]["id"],
+            "approvalPolicy": "never",
+            "sandboxPolicy": {"type": "readOnly", "networkAccess": false},
+            "model": model.map(|model| &model.id),
+            "effort": effort,
+            "input": input(prompt, &[image.to_owned()])
+        }}))
+        .await?;
+    let mut text = String::new();
+    loop {
+        let message = client.next().await?;
+        if message["id"] == 5 && message.get("method").is_none() {
+            if let Some(error) = message["error"]["message"].as_str() {
+                return Err(error.into());
+            }
+        }
+        let params = &message["params"];
+        match message["method"].as_str() {
+            Some("item/completed") if params["item"]["type"] == "agentMessage" => {
+                text = params["item"]["text"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_owned();
+            }
+            Some("turn/completed") if params["turn"]["status"] == "completed" => return Ok(text),
+            Some("turn/completed") => {
+                let error = params["turn"]["error"]["message"].as_str();
+                return Err(readable(
+                    error.unwrap_or("Codex did not complete this response."),
+                ));
+            }
+            _ => client.reject_request(&message).await?,
+        }
+    }
+}
+
 pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> {
     let Turn {
         conversation_id: conversation,
@@ -411,12 +497,11 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
         return Err("Sign in to the official Codex CLI with your ChatGPT account (codex login). Asc’s Codex connection uses that login.".into());
     }
     let store = app.state::<Store>();
-    let data = store.read()?;
-    let existing = data
-        .conversations
-        .iter()
-        .find(|item| item.id == conversation)
-        .and_then(|item| item.codex_thread.as_deref());
+    let existing = store.view(|data| {
+        let mut threads = data.conversations.iter();
+        let thread = threads.find(|item| item.id == conversation)?;
+        thread.codex_thread.clone()
+    })?;
     let thread = if let Some(existing) = existing {
         client
             .request(
@@ -459,10 +544,7 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
         item.codex_thread = Some(thread_id.clone());
         Ok(())
     })?;
-    let mut input = vec![json!({"type": "text", "text": turn.prompt})];
-    if let Some(path) = turn.image_path {
-        input.push(json!({"type": "localImage", "path": path}));
-    }
+    let input = input(turn.prompt, turn.image_paths);
     let start = |id: u64, input: Value| {
         json!({
             "id": id,
@@ -499,14 +581,7 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
             Some("item/agentMessage/delta") => {
                 if let Some(delta) = params["delta"].as_str() {
                     streamed.push_str(delta);
-                    let _ = app.emit_to(
-                        "main",
-                        "asc:delta",
-                        Delta {
-                            conversation_id: conversation,
-                            text: delta,
-                        },
-                    );
+                    stream(app, conversation, delta);
                 }
             }
             // Resuming repeats the previous turn's report, and a report can arrive twice.
@@ -631,6 +706,15 @@ mod tests {
         assert_eq!(labels, ["5 hours", "Weekly", "24 hours · Spark"]);
         assert_eq!(found[0].resets_at, 1797981116);
         assert_eq!(limits(&json!({"rateLimits": general})).len(), 2);
+    }
+
+    #[test]
+    fn background_work_uses_the_cheapest_known_model() {
+        let list = models(&json!([
+            {"model": "unreleased"}, {"model": "gpt-6.2-sol"}, {"model": "gpt-6-luna"}, {"model": "gpt-6.1-terra"}
+        ]));
+        assert_eq!(cheapest(&list).unwrap().id, "gpt-6-luna");
+        assert!(cheapest(&list[..1]).is_none());
     }
 
     #[test]

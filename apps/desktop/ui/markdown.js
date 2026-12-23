@@ -138,4 +138,35 @@ function blocks(tokens = []) {
   });
 }
 
-export const markdown = (text) => blocks(lexer(text, { breaks: true, gfm: true }));
+const read = (text) => lexer(text, { breaks: true, gfm: true });
+export const markdown = (text) => blocks(read(text));
+
+/**
+ * Draws a reply that grows. Reading all of it for each new word gets slow in a long reply,
+ * so finished blocks stay as they are. The last two can still change: a lone "-" at the end
+ * looks like a paragraph until the next letter makes it a part of the list above.
+ */
+export function growingMarkdown(target) {
+  let position = 0;
+  let kept = 0;
+  return (text) => {
+    const rest = text.slice(position);
+    const tokens = read(rest);
+    const solid = tokens.flatMap(({ type }, index) => type === "space" ? [] : index);
+    const done = tokens.slice(0, solid.at(-2) ?? 0);
+    const first = element("div", blocks(done));
+    const settled = first.childNodes.length;
+    first.append(...blocks(tokens.slice(done.length)));
+    const next = [...first.childNodes];
+    // Equal blocks stay, so their text can be selected while the reply grows.
+    let same = 0;
+    while (same < next.length && target.childNodes[kept + same]?.isEqualNode(next[same])) same++;
+    while (target.childNodes.length > kept + same) target.lastChild.remove();
+    target.append(...next.slice(same));
+    const source = done.map(({ raw }) => raw).join("");
+    // The reader can normalize the text. Then its length says nothing about the original.
+    if (!rest.startsWith(source)) return;
+    position += source.length;
+    kept += settled;
+  };
+}

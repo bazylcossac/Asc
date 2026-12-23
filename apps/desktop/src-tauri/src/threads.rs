@@ -1,0 +1,229 @@
+//! What the chat windows know about threads that are not open.
+//!
+//! A history can hold thousands of messages, so the pages get a short entry for each
+//! thread and the messages of the open one only.
+
+use crate::store::{Conversation, Data, Message, Provider, Settings};
+use serde::Serialize;
+use uuid::Uuid;
+
+/// The card next to the list shows this many pictures.
+const PICTURES: usize = 5;
+const FIRST_LETTERS: usize = 240;
+const SNIPPET_LETTERS: usize = 100;
+/// Letters of a snippet in front of the text that was found.
+const SNIPPET_LEAD: usize = 16;
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Entry {
+    id: Uuid,
+    title: String,
+    pinned: bool,
+    provider: Provider,
+    model: Option<String>,
+    effort: Option<String>,
+    updated_at: Option<u64>,
+    snoozed_until: Option<u64>,
+    /// The beginning of the first question.
+    first: String,
+    /// The first few pictures out of `image_count`.
+    images: Vec<Uuid>,
+    image_count: usize,
+    /// The last question got no reply.
+    failed: bool,
+}
+
+impl From<&Conversation> for Entry {
+    fn from(thread: &Conversation) -> Self {
+        let images = || {
+            thread
+                .messages
+                .iter()
+                .flat_map(|message| &message.image_ids)
+        };
+        let first = thread
+            .messages
+            .iter()
+            .find(|message| message.role == "user");
+        Self {
+            id: thread.id,
+            title: thread.title.clone(),
+            pinned: thread.pinned,
+            provider: thread.provider,
+            model: thread.model.clone(),
+            effort: thread.effort.clone(),
+            updated_at: thread.updated_at,
+            snoozed_until: thread.snoozed_until,
+            first: first.map_or_else(String::new, |message| {
+                message.text.trim().chars().take(FIRST_LETTERS).collect()
+            }),
+            images: images().take(PICTURES).copied().collect(),
+            image_count: images().count(),
+            failed: thread.messages.last().is_some_and(|message| message.failed),
+        }
+    }
+}
+
+/// What the saved replies of one provider add up to.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct Totals {
+    replies: u64,
+    tokens: u64,
+    cost: f64,
+    /// Some replies have no known price.
+    unpriced: bool,
+}
+
+impl Totals {
+    fn add(&mut self, message: &Message) {
+        if message.role != "assistant" {
+            return;
+        }
+        self.replies += 1;
+        if let Some(usage) = &message.usage {
+            self.tokens += usage.input_tokens + usage.output_tokens;
+            self.cost += usage.cost_usd.unwrap_or_default();
+            self.unpriced |= usage.cost_usd.is_none();
+        }
+    }
+}
+
+#[derive(Default, Serialize)]
+pub struct Usage {
+    codex: Totals,
+    claude: Totals,
+}
+
+#[derive(Serialize)]
+pub struct Overview {
+    settings: Settings,
+    conversations: Vec<Entry>,
+    usage: Usage,
+}
+
+impl From<&Data> for Overview {
+    fn from(data: &Data) -> Self {
+        let mut usage = Usage::default();
+        for thread in &data.conversations {
+            let totals = match thread.provider {
+                Provider::Codex => &mut usage.codex,
+                Provider::Claude => &mut usage.claude,
+            };
+            for message in &thread.messages {
+                totals.add(message);
+            }
+        }
+        Self {
+            settings: data.settings.clone(),
+            conversations: data.conversations.iter().map(Entry::from).collect(),
+            usage,
+        }
+    }
+}
+
+/// The first message of a thread with the text the user looks for.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Hit {
+    id: Uuid,
+    index: usize,
+    snippet: String,
+}
+
+pub fn search(data: &Data, query: &str) -> Vec<Hit> {
+    let query = query.trim().to_lowercase();
+    if query.is_empty() {
+        return Vec::new();
+    }
+    let find = |thread: &Conversation| {
+        let mut messages = thread.messages.iter().enumerate();
+        messages.find_map(|(index, message)| {
+            let lower = message.text.to_lowercase();
+            let start = lower[..lower.find(&query)?].chars().count();
+            let start = start.saturating_sub(SNIPPET_LEAD);
+            let text = message.text.chars().skip(start).take(SNIPPET_LETTERS);
+            Some(Hit {
+                id: thread.id,
+                index,
+                snippet: (start > 0).then_some('…').into_iter().chain(text).collect(),
+            })
+        })
+    };
+    data.conversations.iter().filter_map(find).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::usage;
+
+    fn message(role: &str, text: &str, images: usize) -> Message {
+        Message {
+            role: role.into(),
+            text: text.into(),
+            image_ids: (0..images).map(|_| Uuid::new_v4()).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn data() -> Data {
+        let mut reply = message("assistant", "Restart the build server first.", 0);
+        reply.usage = Some(usage::Usage {
+            input_tokens: 100,
+            output_tokens: 20,
+            cost_usd: Some(0.5),
+            ..Default::default()
+        });
+        let mut failed = message("user", "Again?", 3);
+        failed.failed = true;
+        let thread = |provider, messages| Conversation {
+            id: Uuid::new_v4(),
+            provider,
+            messages,
+            ..Default::default()
+        };
+        Data {
+            conversations: vec![
+                thread(
+                    Provider::Claude,
+                    vec![message("user", "  Why does it fail?", 4), reply, failed],
+                ),
+                thread(Provider::Codex, vec![message("assistant", "Żółw", 0)]),
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_thread_in_the_list_carries_no_messages() {
+        let overview = Overview::from(&data());
+        let entry = &overview.conversations[0];
+        assert_eq!(entry.first, "Why does it fail?");
+        assert_eq!((entry.images.len(), entry.image_count), (PICTURES, 7));
+        assert!(entry.failed);
+        assert!(!overview.conversations[1].failed);
+        let totals = Totals {
+            replies: 1,
+            tokens: 120,
+            cost: 0.5,
+            unpriced: false,
+        };
+        assert_eq!(overview.usage.claude, totals);
+        assert_eq!(overview.usage.codex.replies, 1);
+        assert!(!serde_json::to_string(&overview)
+            .unwrap()
+            .contains("Restart"));
+    }
+
+    #[test]
+    fn search_finds_the_first_message_and_cuts_it_around_the_match() {
+        let data = data();
+        let hits = search(&data, " SERVER ");
+        assert_eq!(hits.len(), 1);
+        assert_eq!((hits[0].id, hits[0].index), (data.conversations[0].id, 1));
+        assert_eq!(hits[0].snippet, "…start the build server first.");
+        assert_eq!(search(&data, "żół")[0].snippet, "Żółw");
+        assert!(search(&data, " ").is_empty());
+        assert!(search(&data, "missing").is_empty());
+    }
+}
