@@ -90,7 +90,7 @@ Dark, light, and eight landscapes, each with its own app icon.
 
 3. Open Asc, go to **Limits**, and choose **Sign in** next to your provider.
 
-The packages are not signed yet, so macOS and Windows may warn you when you first open one.
+The packages have no Apple or Microsoft certificate yet, so your system may warn you when you first open one. On macOS, close the warning, then choose **System Settings → Privacy & Security → Open Anyway**. On Windows, choose **More info → Run anyway**.
 
 ## Privacy
 
