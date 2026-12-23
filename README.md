@@ -4,20 +4,129 @@
 
 <h1 align="center">Asc</h1>
 
-<p align="center">Capture part of your screen or a web page and ask AI about it.</p>
+<p align="center">
+  Stuck on something? Capture that part of your screen and ask AI to explain it.<br>
+  Works with the Codex or Claude Code account you already have.
+</p>
 
-- **Desktop.** Use a keyboard shortcut to capture part of your screen and start a Codex conversation on Windows, macOS, or Linux.
-- **Chrome extension.** Select an area of a web page and ask a question without leaving the tab.
+<p align="center">
+  <a href="https://github.com/bazylcossac/Asc/releases">Download</a> ·
+  <a href="#how-it-works">How it works</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#chrome-extension">Chrome extension</a> ·
+  <a href="#development">Development</a>
+</p>
 
-[Setup and builds](apps/desktop/README.md) · [GitHub Actions downloads](https://github.com/bazylcossac/Asc/actions/workflows/asc-builds.yml)
+<p align="center">
+  <img src="https://img.shields.io/badge/macOS-13%2B-1f6f54" alt="macOS 13 or newer">
+  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-1f6f54" alt="Windows 10 and 11">
+  <img src="https://img.shields.io/badge/Linux-x64-1f6f54" alt="Linux x64">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1f6f54" alt="MIT license"></a>
+</p>
 
-## Local development
+![The Asc chat next to lecture notes, explaining what a derivative is in simple words](docs/assets/screenshots/hero.webp)
 
-Install Bun, copy each app's `.env.example` to `.env`, and configure the required services. Run these commands from the repo root.
+## How it works
+
+Hold <kbd>Cmd</kbd> on macOS or <kbd>Ctrl</kbd> on Windows for a second. <kbd>Cmd/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>9</kbd> does the same, also on Linux with X11.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/screenshots/capture.webp" alt="A frame around a graph and a formula in lecture notes, with the rest of the screen dimmed"></td>
+    <td width="50%"><img src="docs/assets/screenshots/ask.webp" alt="The chat next to the captured region, with three suggested questions"></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>1. Select a region.</b> Drag over anything on your screen. <kbd>Esc</kbd> cancels.</td>
+    <td valign="top"><b>2. Ask.</b> A small chat opens next to it. Type a question or click a suggested one.</td>
+  </tr>
+</table>
+
+The answer appears in the same chat, over the app you are using. Ask about a formula, a chart, a text in another language, or an error message. Capture again to add another screenshot, or continue the thread in the Asc window.
+
+## Features
+
+### All your threads in one window
+
+Search every message, pin a thread, or snooze it until later. The panel on the right collects the screenshots of the open thread.
+
+![The Asc window with a list of threads, a conversation about supply and demand, and its screenshots](docs/assets/screenshots/desktop.webp)
+
+### Questions and limits
+
+<table>
+  <tr>
+    <td width="45%"><img src="docs/assets/screenshots/question.webp" alt="The model asks what a quiz on derivatives should cover and lists three answers"></td>
+    <td width="55%"><img src="docs/assets/screenshots/limits.webp" alt="The remaining session and weekly limits of Codex and Claude Code"></td>
+  </tr>
+  <tr>
+    <td valign="top"><b>The model can ask you back.</b> Pick an answer with a click or a number key, or type your own.</td>
+    <td valign="top"><b>See what is left of your plan.</b> Asc shows the limits of both accounts and when they reset.</td>
+  </tr>
+</table>
+
+### Ten themes
+
+Dark, light, and eight landscapes, each with its own app icon.
+
+![Asc in the Aurora, Sunset, Coast and light themes](docs/assets/screenshots/themes.webp)
+
+### And more
+
+- **Dictation.** Press <kbd>Cmd</kbd>+<kbd>D</kbd> and speak instead of typing. macOS only.
+- **Several chats at once.** Choose **Open another chat** in the settings, then switch between chats with <kbd>Tab</kbd>.
+- **Models and effort.** Choose any model your CLI offers and how long it should think.
+- **Tokens and cost.** Every reply shows its model and time. The Asc window adds tokens and an estimated cost.
+
+## Install Asc Desktop
+
+1. Install the [Codex CLI](https://github.com/openai/codex) or [Claude Code](https://code.claude.com/docs/en/overview).
+2. Download Asc from [Releases](https://github.com/bazylcossac/Asc/releases).
+
+   | System | File |
+   | --- | --- |
+   | macOS 13 or newer, Apple silicon or Intel | `.dmg` |
+   | Windows 10 or 11, x64 | `-setup.exe` |
+   | Linux x64 | `.deb` or `.AppImage` |
+
+3. Open Asc, go to **Limits**, and choose **Sign in** next to your provider.
+
+The packages are not signed yet, so macOS and Windows may warn you when you first open one.
+
+## Privacy
+
+- Your threads and screenshots are saved on your computer.
+- A screenshot goes to Codex or Claude Code when you attach it to a new thread, so a small model can suggest questions. Turn off **Settings → Suggest questions** to send it only with your message.
+- The model in Asc cannot run commands or read your files.
+
+## Chrome extension
+
+Press <kbd>Alt</kbd>+<kbd>V</kbd>, select part of a web page, and ask about it without leaving the tab. The extension uses an Asc account, or Asc Desktop on the same computer with no Asc account. [More about the extension](apps/extension/README.md)
+
+## Development
+
+| Folder | What it is |
+| --- | --- |
+| [`apps/desktop`](apps/desktop/README.md) | Asc Desktop, in Rust with Tauri 2 |
+| [`apps/extension`](apps/extension/README.md) | Chrome extension, in React with Vite |
+| [`apps/website`](apps/website/README.md) | Website and accounts, in Next.js |
+| [`apps/proxy`](apps/proxy/README.md) | API for the extension, in Hono on Bun |
+
+**Asc Desktop** needs Rust, Bun, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
+
+```sh
+cd apps/desktop
+bunx @tauri-apps/cli@2.13.1 dev
+```
+
+**The website, API, and extension** need Bun and PostgreSQL. Copy `.env.example` to `.env` in each of the three folders and fill it in, then run these commands from the repo root. The [database guide](docs/database-migrations.md) covers migrations.
 
 ```sh
 bun install
 bun run dev
 ```
 
-Load `apps/extension/dist` as an unpacked extension at `chrome://extensions`. See the [database setup guide](docs/database-migrations.md) for migrations.
+Then load `apps/extension/dist` as an unpacked extension at `chrome://extensions`.
+
+## License
+
+[MIT](LICENSE)
