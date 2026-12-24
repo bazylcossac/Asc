@@ -1,5 +1,7 @@
 import { Suspense } from "react";
+import AuthScreen from "@/components/AuthScreen/AuthScreen";
 import LoginForm from "@/features/Connect/components/LoginForm";
+import { readProvider, signInError, signInMethods } from "@/utils/sign-in-methods";
 
 async function LoginContent({
   searchParams,
@@ -7,15 +9,16 @@ async function LoginContent({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
+  const methods = signInMethods();
+  const chosen = readProvider(params.provider);
   return (
     <LoginForm
-      githubEnabled={
-        !!(process.env.GITHUB_CLIENT_ID && process.env.GITHUB_CLIENT_SECRET)
+      githubEnabled={methods.includes("github")}
+      chosen={
+        chosen && methods.includes(chosen) && !params.error ? chosen : undefined
       }
       errorMessage={
-        params.error
-          ? "Sign-in could not be completed. Retry using the provider linked to your account."
-          : ""
+        params.error ? signInError([params.error].flat().at(-1)) : ""
       }
     />
   );
@@ -24,8 +27,10 @@ export default function LoginPage(props: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   return (
-    <Suspense fallback={<p role="status">Loading sign-in…</p>}>
-      <LoginContent {...props} />
-    </Suspense>
+    <AuthScreen>
+      <Suspense fallback={<p role="status">Loading sign-in…</p>}>
+        <LoginContent {...props} />
+      </Suspense>
+    </AuthScreen>
   );
 }

@@ -4,7 +4,7 @@ Z ikony w pasku menu macOS lub zasobniku systemowym otworzysz rozmowy, uruchomis
 
 ## Pierwsze uruchomienie
 
-1. Zainstaluj aktualny oficjalny Codex CLI lub Claude Code. W zakładce **Limits** wybierz **Sign in** przy dostawcy. Możesz też uruchomić w terminalu `codex login` dla konta ChatGPT lub `claude auth login` dla konta Claude, a następnie odświeżyć status.
+1. Otwórz zakładkę **Limits**. Jeśli Asc nie wykryje Codexa lub Claude Code, wybierz **Install** przy dostawcy, a potem **Sign in**. Możesz też uruchomić w terminalu `codex login` dla konta ChatGPT lub `claude auth login` dla konta Claude, a następnie odświeżyć status.
 2. Otwórz Asc. Przytrzymaj przez sekundę sam **Cmd** na macOS albo **Ctrl** na Windows. Działa też **Cmd+Shift+9** na macOS i **Ctrl+Shift+9** na Windows lub Linux/X11.
 3. Przeciągnij kursor po fragmencie ekranu. Po zwolnieniu przycisku obok zaznaczenia pojawi się nakładka z czatem i miniaturą zrzutu. Esc anuluje zaznaczanie. Na macOS przytrzymana spacja przesuwa zaznaczony fragment. Rogi ramki są zaokrąglone, ale zrzut obejmuje cały prostokąt.
 4. Wybierz model, napisz pytanie i wyślij. Możesz też wkleić obraz lub dołączyć PNG/JPEG z pliku. **Add to thread** przenosi szkic ze zrzutem do wybranej rozmowy i używa jej dostawcy. Pod nowym zrzutem pojawiają się trzy propozycje pytań dobrane do jego treści. W nakładce kliknięcie wysyła pytanie, a w oknie aplikacji wypełnia pole.
@@ -59,6 +59,20 @@ Asc przechowuje wysłane wiadomości i obrazy lokalnie w danych aplikacji bież�
 
 Asc komunikuje się przez standardowe wejście i wyjście z [Codex App Server](https://learn.chatgpt.com/docs/app-server) lub [Claude Code](https://code.claude.com/docs/en/cli-reference). Po wysłaniu tekst i obraz trafiają przez wybrany program do dostawcy. Obraz w szkicu nowego wątku trafia tam od razu, żeby mały model (Haiku lub najtańszy znany model Codexa) zaproponował pytania. To zapytanie zużywa limit planu, nie zapisuje się w historii i nie wchodzi do kosztu wątku. Gdy się nie uda, Asc pokazuje ogólne propozycje. **Settings → Suggest questions** wyłącza je i wtedy obraz wychodzi z komputera dopiero z wiadomością. Kod jest w `src-tauri/src/suggestions.rs` i `ui/suggestions.js`. Każdy wątek zachowuje dostawcę i identyfikator sesji. Asc wyświetla plan i limity zgłoszone przez CLI. Koszt to szacunek według cennika API. Dla Claude podaje go CLI, a dla Codexa liczy go tabela `price` w `codex.rs`. Model spoza tabeli pokazuje same tokeny. Gdy na komputerze jest kilka instalacji Codexa, Asc używa najnowszej. W przypadku innej metody logowania, np. klucza API, Asc prosi o zalogowanie na konto. Przed dystrybucją trzeba potwierdzić sposób rozliczania i [warunki Anthropic](https://code.claude.com/docs/en/legal-and-compliance).
 
+## Instalacja Codexa i Claude Code
+
+**Install** uruchamia oficjalny instalator dostawcy, tę samą komendę, którą widać na karcie. Działa bez Node i praw administratora. Karta pokazuje postęp, a po błędzie ostatnie linie instalatora. Program trafia do katalogu użytkownika, a instalator może dopisać go do `PATH` w profilu powłoki. Kod jest w `src-tauri/src/install.rs`.
+
+Test z prawdziwym pobraniem uruchamiaj z pustym katalogiem jako `HOME`: `cargo test --locked official_installers_work -- --ignored --nocapture`.
+
+## Konto Asc
+
+Przy pierwszym uruchomieniu Asc pokazuje ekran logowania, który można pominąć. Po lewej są metody logowania oraz stan Codexa i Claude Code z przyciskiem instalacji, po prawej animowane sceny z `ui/scenery.js`, z których korzysta też strona. Później ten sam ekran otwiera **Settings → Account → Sign in**. Zalogowane konto widać na dole paska bocznego. Rozmowy nie są jeszcze synchronizowane, także po zalogowaniu. GitHub pojawia się tylko wtedy, gdy strona ma ustawione `GITHUB_CLIENT_ID` i `GITHUB_CLIENT_SECRET`. Logowanie otwiera stronę Asc w domyślnej przeglądarce. Po zalogowaniu i zatwierdzeniu połączenia strona wraca do aplikacji przez `http://127.0.0.1:<port>/callback` z jednorazowym kodem. Przepływ jest taki sam jak w rozszerzeniu (`state`, PKCE, `/user/setupConnection`), a tokeny Google zostają na serwerze. Logowanie jest opcjonalne i nie jest potrzebne do czatu. Połączony komputer widać na stronie w **Sessions and devices**, gdzie można go odłączyć.
+
+Sesja leży w pliku `account.json` w danych aplikacji, na macOS i Linuksie z prawami tylko dla właściciela. Kod jest w `src-tauri/src/account.rs`.
+
+Adresy serwerów są wbudowywane podczas kompilacji ze zmiennych `ASC_WEB_ORIGIN` i `ASC_PROXY_ORIGIN`. Wersja deweloperska domyślnie używa `http://localhost:3000` i `http://localhost:3002`. Wersja release bez obu zmiennych nie ma logowania.
+
 ## Pytania modelu i prywatne wartości
 
 Model ma w czacie dwa narzędzia z `src-tauri/src/questions.rs` i żadnego dostępu do poleceń ani plików. `ask_user` pokazuje pytanie z odpowiedziami w miejscu pola wiadomości. Wybierasz kliknięciem lub cyfrą 1–9, a gdy piszesz własną odpowiedź, cyfrą z Alt. Krzyżyk pomija pytanie. Czas oczekiwania na Ciebie nie wlicza się do limitu 240 sekund. Gdy okno jest zamknięte, Asc je otwiera, a gdy jest w tle, miga na pasku zadań.
@@ -96,6 +110,7 @@ Budowanie bez `--target` używa architektury aktualnej maszyny. Pliki trafiają 
 
 Workflow **Asc downloads** dołącza paczki desktopowe do artefaktów w zakładce **Actions**. Wysłanie taga `v*` publikuje komplet po udanych buildach jako prerelease w **Releases**. Przed tagiem podnieś wersję w `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` i `src-tauri/tauri.conf.json`. Workflow odrzuci tag niezgodny z wersją. **Check for updates** porównuje ją z tagami i czyta API GitHuba bez logowania, dlatego widzi wydania tylko z publicznego repozytorium. Ten sam workflow buduje ZIP rozszerzenia Chrome.
 
+- Paczki desktopowe mają logowanie do Asc, jeśli w repozytorium są zmienne `ASC_WEB_ORIGIN` i `ASC_PROXY_ORIGIN`.
 - `asc-extension-local.zip` łączy się z lokalnym webem i proxy Asc. Uruchom je przed parowaniem.
 - `asc-extension.zip` dla hostowanego Asc wymaga wersji rozszerzenia ze skryptem `build:release` oraz zmiennych repozytorium `ASC_WEB_ORIGIN` i `ASC_PROXY_ORIGIN` z publicznymi originami HTTPS. Website oraz proxy muszą dopuszczać ID zainstalowanego rozszerzenia. ZIP dla lokalnego Asc jest dostępny również w starszym wariancie rozszerzenia.
 - Rozpakuj ZIP, otwórz `chrome://extensions`, włącz tryb dewelopera i wybierz **Załaduj rozpakowane**. Instalacja ze sklepu i automatyczne aktualizacje to osobny kanał dystrybucji.

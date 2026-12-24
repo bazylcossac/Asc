@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/utils/auth-server";
 import { safeReturnTo } from "@/utils/extension-client";
+import AuthScreen from "@/components/AuthScreen/AuthScreen";
 import SignInComplete from "@/features/Connect/components/SignInComplete";
 
 async function Completion({
@@ -23,11 +24,9 @@ async function Completion({
     });
   } catch {
     return (
-      <main className="p-6">
-        <p role="alert">
-          Could not verify sign-in. Please refresh this page to retry.
-        </p>
-      </main>
+      <p role="alert">
+        Could not verify sign-in. Please refresh this page to retry.
+      </p>
     );
   }
   if (!session) redirect(`/login?returnTo=${encodeURIComponent(returnTo)}`);
@@ -38,8 +37,10 @@ export default function CompletePage(props: {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   return (
-    <Suspense fallback={<p role="status">Completing sign-in…</p>}>
-      <Completion {...props} />
-    </Suspense>
+    <AuthScreen>
+      <Suspense fallback={<p role="status">Completing sign-in…</p>}>
+        <Completion {...props} />
+      </Suspense>
+    </AuthScreen>
   );
 }

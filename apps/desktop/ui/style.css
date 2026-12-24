@@ -62,14 +62,6 @@
   --shadow: 0 12px 40px #0000001f, 0 2px 8px #00000014;
 }
 /* The night sky of each app icon, with the color of its lettering as the accent. */
-[data-theme=meadow] { --background: #06120e; --sidebar: #0a1a15; --panel: #0e211a; --message: #163127; --foreground: #eef7f1; --secondary: #c6d8ce; --muted: #8ea99b; --accent: #a9e8bb; --primary: #a9e8bb; --primary-text: #0b2e1d; --focus: #55b383; }
-[data-theme=fireflies] { --background: #03111a; --sidebar: #071a25; --panel: #0a212d; --message: #11313f; --foreground: #ecf6f8; --secondary: #c2d5db; --muted: #87a3ad; --accent: #cdeb8b; --primary: #cdeb8b; --primary-text: #22320a; --focus: #7fae4e; }
-[data-theme=sunset] { --background: #170711; --sidebar: #210c19; --panel: #2a1020; --message: #3d1b2d; --foreground: #fbf0ee; --secondary: #e2c8cc; --muted: #b59199; --accent: #ffb27a; --primary: #ffad72; --primary-text: #3d1508; --focus: #e0784f; }
-[data-theme=aurora] { --background: #0d0820; --sidebar: #140d2d; --panel: #1a1138; --message: #281c4e; --foreground: #f3effd; --secondary: #cfc6e6; --muted: #9d91bd; --accent: #cbb5ff; --primary: #c4adff; --primary-text: #220e4d; --focus: #8f6fe0; }
-[data-theme=canyon] { --background: #170606; --sidebar: #210a09; --panel: #2a0e0b; --message: #3e1914; --foreground: #fbf1ea; --secondary: #e3cabe; --muted: #b5938a; --accent: #ffcf6b; --primary: #ffc65c; --primary-text: #401b02; --focus: #d97a35; }
-[data-theme=glacier] { --background: #07111f; --sidebar: #0c1a2d; --panel: #10213a; --message: #1a3151; --foreground: #eef4fb; --secondary: #c6d3e4; --muted: #8c9fb8; --accent: #b0d8ff; --primary: #b0d8ff; --primary-text: #0a2746; --focus: #5a98d8; }
-[data-theme=sakura] { --background: #150716; --sidebar: #1f0c20; --panel: #281029; --message: #3b1a3b; --foreground: #fbeff7; --secondary: #e0c6da; --muted: #b18fab; --accent: #ffb1e0; --primary: #ffaadc; --primary-text: #451034; --focus: #d867a8; }
-[data-theme=coast] { --background: #030d20; --sidebar: #07142c; --panel: #0b1b38; --message: #142b51; --foreground: #ecf4fb; --secondary: #c0d0e4; --muted: #859bb9; --accent: #86eedb; --primary: #86eedb; --primary-text: #043334; --focus: #2fa5b5; }
 
 * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
 [hidden] { display: none !important; }
@@ -173,6 +165,9 @@ h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 
 .side-row { display: flex; align-items: center; justify-content: flex-start; gap: 9px; width: 100%; min-height: 32px; flex: none; padding: 4px 8px; border-radius: 8px; color: var(--secondary); text-align: left; }
 .side-row .icon { color: var(--muted); }
 .side-row kbd { margin-left: auto; }
+#signed-in .email { padding: 0; font-size: inherit; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#signed-in[hidden] { display: none; }
+.avatar { display: grid; place-items: center; flex: none; width: 20px; height: 20px; margin-left: -2px; border-radius: 50%; background: var(--accent); color: var(--background); font-size: 11px; font-weight: 650; line-height: 1; text-transform: uppercase; }
 .side-row[aria-current] { background: var(--active); color: var(--foreground); }
 .search input { flex: 1; outline: none; }
 .search:hover { background: var(--hover); }
@@ -452,7 +447,7 @@ dialog[open]::backdrop { opacity: 1; }
 .setting.stacked { display: block; }
 .setting legend { float: left; width: 100%; padding: 0; margin-bottom: 8px; }
 .setting p { grid-column: 1 / -1; }
-.setting p:empty, #settings-result:empty, #icon-result:empty { display: none; }
+.setting p:empty, #settings-result:empty, #icon-result:empty, #asc-account-result:empty { display: none; }
 #shortcut { width: 168px; padding: 6px 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--soft); text-align: center; cursor: pointer; }
 .setting select { appearance: none; width: 168px; padding: 6px 24px; text-overflow: ellipsis; border: 1px solid var(--edge); border-radius: 8px; background: var(--soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 10px center; text-align: center; text-align-last: center; cursor: pointer; }
 .switch { appearance: none; width: 34px; height: 20px; padding: 2px; border-radius: 10px; background: var(--edge); cursor: pointer; transition: background-color .16s ease; }
@@ -506,6 +501,7 @@ dialog[open]::backdrop { opacity: 1; }
 .account-details { display: grid; gap: 9px; padding-top: 14px; border-top: 1px solid var(--border); font-size: 12px; }
 .account-details code { margin-left: auto; }
 .account-card .status { font-size: 12px; }
+.account-card .note { white-space: pre-line; overflow-wrap: anywhere; }
 .account-details .status { flex-wrap: wrap; }
 .email { font-size: 12px; color: var(--secondary); padding-inline: 4px; border-radius: 4px; overflow-wrap: anywhere; }
 .hidden-email { text-decoration: underline dotted; text-underline-offset: 3px; }
@@ -685,6 +681,69 @@ dialog::backdrop { background: #0007; }
   .attachment img { max-height: 45px; }
   textarea { max-height: 68px; }
 }
+/* The sign-in screen. Two halves close over the app like doors and open again at the end. */
+[data-greeting] .shell { visibility: hidden; }
+#welcome { --glide: cubic-bezier(.22, 1, .36, 1); inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; border: 0; border-radius: 0; outline: none; box-shadow: none; background: none; color: var(--foreground); overflow: hidden; user-select: none; grid-template: 100% / minmax(320px, 1fr) minmax(0, 1fr); }
+#welcome, #welcome[open] { transform: none; opacity: 1; transition: --background 1.2s ease, --panel 1.2s ease, --foreground 1.2s ease, --secondary 1.2s ease, --muted 1.2s ease, --accent 1.2s ease, --primary 1.2s ease, --primary-text 1.2s ease; }
+#welcome[open] { display: grid; }
+#welcome::backdrop { display: none; }
+#welcome > .window-buttons { position: fixed; z-index: 3; top: 0; right: 0; height: 44px; }
+#welcome > .window-buttons button { color: #fff; }
+.welcome-drag { position: fixed; z-index: 2; inset: 0 0 auto; height: 44px; }
+.welcome-side, .welcome-show { transition: transform .9s var(--glide), opacity .3s ease; }
+[data-step=closed] .welcome-side, [data-step=leaving] .welcome-side { transform: translateX(-100%); }
+[data-step=closed] .welcome-show, [data-step=leaving] .welcome-show { transform: translateX(100%); }
+[data-step=leaving] :is(.welcome-side, .welcome-show) { transition: transform .7s var(--ease-drawer); }
+#welcome[data-step=leaving] { pointer-events: none; }
+
+.welcome-side { display: grid; overflow: hidden auto; background: var(--background); }
+.welcome-column { display: flex; flex-direction: column; width: min(350px, 100% - 56px); min-height: 100%; margin: 0 auto; padding: 62px 0 22px; }
+.welcome-brand { flex: none; width: 70px; }
+.welcome-main { margin: auto 0; padding: 26px 0; }
+.welcome-steps { display: grid; }
+.welcome-steps section { grid-area: 1 / 1; display: flex; flex-direction: column; align-items: flex-start; }
+.welcome-steps section > * { opacity: 0; visibility: hidden; transform: translateX(-14px); transition: opacity .18s ease, transform .25s ease, visibility 0s .25s; }
+.welcome-steps h2 { font-size: 28px; font-weight: 640; letter-spacing: -.03em; line-height: 1.2; }
+.welcome-steps p { margin-top: 8px; font-size: 14px; line-height: 1.5; color: var(--secondary); overflow-wrap: anywhere; }
+.welcome-steps .button { width: 100%; min-height: 42px; margin-top: 8px; font-size: 14px; border-radius: 11px; }
+.welcome-steps [hidden] { display: none; }
+.welcome-steps p + .button { margin-top: 22px; }
+.welcome-steps .quiet { width: auto; min-height: 32px; margin: 10px 0 0 -10px; padding-inline: 10px; font-size: 13px; color: var(--muted); }
+.welcome-steps .quiet:hover { color: var(--foreground); }
+.welcome-steps .waiting { gap: 7px; padding: 26px 0 16px; }
+.welcome-steps .waiting i { background: var(--accent); }
+#welcome-error { font-size: 12.5px; color: var(--error); }
+#welcome-error:empty { display: none; }
+.welcome-check { width: 46px; margin-bottom: 14px; fill: none; stroke: var(--accent); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.welcome-check > * { stroke-dasharray: 1; stroke-dashoffset: 1; }
+
+/* The parts of the next step arrive one after another, once the last ones have left. */
+[data-step=intro] [data-for=intro] > *, [data-step=waiting] [data-for=waiting] > *, [data-step=done] [data-for=done] > * { opacity: 1; visibility: visible; transform: none; transition: opacity .45s ease, transform .7s var(--glide), visibility 0s; transition-delay: calc(.16s + var(--order, 0) * .06s); }
+.welcome-steps section > :nth-child(2) { --order: 1; }
+.welcome-steps section > :nth-child(3) { --order: 2; }
+.welcome-steps section > :nth-child(4) { --order: 3; }
+.welcome-steps section > :nth-child(n + 5) { --order: 4; }
+[data-step=closed] .welcome-steps section > * { transform: translateX(40px); }
+[data-step=done] .welcome-check > * { animation: draw .5s .25s var(--ease-out) forwards; }
+[data-step=done] .welcome-check > path { animation-delay: .55s; animation-duration: .35s; }
+@keyframes draw { to { stroke-dashoffset: 0; } }
+
+.welcome-computer { margin-top: 26px; }
+.welcome-computer h3 { font-size: 12.5px; font-weight: 550; color: var(--muted); }
+.setup-row { display: flex; align-items: center; gap: 12px; min-height: 56px; border-bottom: 1px solid color-mix(in srgb, var(--foreground) 10%, transparent); }
+.setup-row:last-child { border: 0; }
+.setup-row > div { flex: 1; min-width: 0; font-size: 13.5px; }
+.setup-row .note { font-size: 12px; line-height: 1.4; color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.setup-row[data-state=connected] .note { color: var(--accent); }
+.setup-row .button { flex: none; min-height: 30px; }
+.welcome-steps .hint { margin-top: 2px; font-size: 12px; color: var(--muted); }
+
+@media (max-height: 570px) {
+  .welcome-column { padding: 50px 0 14px; }
+  .welcome-main { padding: 16px 0; }
+  .welcome-computer { margin-top: 14px; }
+}
+
 /* A shortcut answers at once. Motion follows the pointer only. */
 [data-input=keys] :is(.sidebar, .workspace, .settings-view, .side-body, .popup, section[data-panel], #show-sidebar) { transition: none; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: .22s; }
@@ -693,4 +752,7 @@ dialog::backdrop { background: #0007; }
   :root { --rise: 0px; --grow: 1; --press: 1; }
   .sidebar, .switch::before { transition: none; }
   #suggestions { transition: opacity .16s ease; }
+  .welcome-side, .welcome-show, .welcome-steps section > * { transform: none !important; }
+  :is([data-step=closed], [data-step=leaving]) :is(.welcome-side, .welcome-show) { opacity: 0; }
+  .welcome-check > * { stroke-dashoffset: 0; animation: none !important; }
 }

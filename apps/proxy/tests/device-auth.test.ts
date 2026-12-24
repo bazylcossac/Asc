@@ -345,6 +345,39 @@ describe("database-backed pairing and session lifecycle", () => {
       ).rows[0]?.count,
     ).toBe(0);
   });
+  test("Asc Desktop signs in through a loopback port bound to its own code", async () => {
+    const origin = "https://asc.example";
+    const codeVerifier = randomProof();
+    const input = {
+      state: randomProof(),
+      codeChallenge: await hashProof(codeVerifier),
+      redirectUri: "http://127.0.0.1:49152/callback",
+    };
+    const approve = (user: { id: string } | null) =>
+      authorizeExtension(input, new Headers({ origin }), {
+        origin,
+        extensionIds: "",
+        getUser: async () => user,
+        issue: (userId, request, allowedIds) => issuePairingGrant(query, userId, request, allowedIds, now),
+      });
+    expect(await approve(null)).toMatchObject({ ok: false });
+    const approved = await approve({ id: "one" });
+    if (!approved.ok) throw new Error(approved.error);
+    const redirect = new URL(approved.redirectUrl);
+    expect(redirect.origin + redirect.pathname).toBe(input.redirectUri);
+    expect(redirect.searchParams.get("state")).toBe(input.state);
+    const request = {
+      code: redirect.searchParams.get("code")!,
+      codeVerifier,
+      redirectUri: input.redirectUri,
+      deviceId: crypto.randomUUID(),
+      deviceLabel: "Asc Desktop on macOS",
+    };
+    await expect(auth.exchange({ ...request, redirectUri: "http://127.0.0.1:49153/callback" })).rejects.toBeInstanceOf(AuthenticationError);
+    const credentials = await auth.exchange(request);
+    expect(await auth.authenticate(credentials.accessToken)).toMatchObject({ userId: "one", accountLabel: "one@example.com" });
+    await expect(auth.exchange(request)).rejects.toBeInstanceOf(AuthenticationError);
+  });
   test("wrong verifier or redirect never consumes the code; a successful code cannot be reused", async () => {
     const input = await grant();
     await expect(

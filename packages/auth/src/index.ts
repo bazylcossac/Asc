@@ -4,7 +4,7 @@ import {
   randomProof,
   parsePairingRequest,
   parsePairingExchange,
-  getRedirectExtensionId,
+  isAllowedRedirect,
   isProof,
   isRecord,
 } from "@asc/contracts";
@@ -38,7 +38,7 @@ export async function issuePairingGrant(
   if (
     !userId ||
     !request ||
-    !allowedExtensionIds.includes(getRedirectExtensionId(request.redirectUri)!)
+    !isAllowedRedirect(request.redirectUri, allowedExtensionIds)
   )
     throw new AuthenticationError();
   const code = randomProof();

@@ -1,6 +1,8 @@
 import { Suspense } from "react";
 import { parsePairingRequest } from "@asc/contracts";
+import AuthScreen from "@/components/AuthScreen/AuthScreen";
 import ConnectMain from "@/features/Connect/components/ConnectMain";
+import { readProvider } from "@/utils/sign-in-methods";
 
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
@@ -9,11 +11,16 @@ async function ConnectionRequest({
 }: {
   searchParams: SearchParams;
 }) {
-  const params = await searchParams;
+  // The provider picked in Asc Desktop is only a hint and not part of the request.
+  const { provider, ...params } = await searchParams;
   const hasRequest = Object.keys(params).length > 0;
   const request = hasRequest ? parsePairingRequest(params) : undefined;
   return (
-    <ConnectMain request={request} invalidRequest={hasRequest && !request} />
+    <ConnectMain
+      request={request}
+      invalidRequest={hasRequest && !request}
+      provider={readProvider(provider)}
+    />
   );
 }
 
@@ -23,12 +30,10 @@ export default function ConnectPage({
   searchParams: SearchParams;
 }) {
   return (
-    <main className="min-h-screen flex items-center justify-center p-6">
-      <section className="w-full max-w-lg rounded-2xl border border-gray-800 bg-gray-900/50 p-8 text-center">
-        <Suspense fallback={<p>Loading connection…</p>}>
-          <ConnectionRequest searchParams={searchParams} />
-        </Suspense>
-      </section>
-    </main>
+    <AuthScreen>
+      <Suspense fallback={<p>Loading connection…</p>}>
+        <ConnectionRequest searchParams={searchParams} />
+      </Suspense>
+    </AuthScreen>
   );
 }

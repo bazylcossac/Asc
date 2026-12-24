@@ -69,6 +69,7 @@ version = "0.3.1"
 dependencies = [
  "base64 0.22.1",
  "block2",
+ "getrandom 0.4.4",
  "objc2",
  "objc2-app-kit",
  "objc2-av-foundation",
@@ -82,6 +83,7 @@ dependencies = [
  "semver",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-autostart",

@@ -73,6 +73,30 @@ export function getRedirectExtensionId(value: unknown): string | undefined {
   return match?.[0] === value ? match[1] : undefined;
 }
 
+/**
+ * Asc Desktop listens on a loopback port picked by the system (RFC 8252, section 7.3).
+ * The literal address keeps a changed "localhost" entry from redirecting the code.
+ */
+export function isDesktopRedirect(value: unknown): value is string {
+  if (typeof value !== "string") return false;
+  const match = /^http:\/\/127\.0\.0\.1:([1-9]\d{3,4})\/callback$/.exec(value);
+  return match?.[0] === value && Number(match[1]) >= 1024 && Number(match[1]) <= 65535;
+}
+
+/** Any program can use a loopback address, so only extensions are tied to an allowed ID. */
+export function isAllowedRedirect(
+  value: unknown,
+  allowedExtensionIds: readonly string[],
+): boolean {
+  const extensionId = getRedirectExtensionId(value);
+  return extensionId
+    ? allowedExtensionIds.includes(extensionId)
+    : isDesktopRedirect(value);
+}
+
+const isPairingRedirect = (value: unknown): value is string =>
+  !!getRedirectExtensionId(value) || isDesktopRedirect(value);
+
 export function parsePairingRequest(
   value: unknown,
 ): PairingRequest | undefined {
@@ -81,14 +105,15 @@ export function parsePairingRequest(
     !hasOnlyKeys(value, ["state", "codeChallenge", "redirectUri", "transport"]) ||
     !isProof(value.state) ||
     !isProof(value.codeChallenge) ||
-    !getRedirectExtensionId(value.redirectUri) ||
-    (value.transport !== undefined && value.transport !== "tab")
+    !isPairingRedirect(value.redirectUri) ||
+    (value.transport !== undefined &&
+      (value.transport !== "tab" || isDesktopRedirect(value.redirectUri)))
   )
     return;
   return {
     state: value.state,
     codeChallenge: value.codeChallenge,
-    redirectUri: value.redirectUri as string,
+    redirectUri: value.redirectUri,
     ...(value.transport === "tab" ? { transport: "tab" as const } : {}),
   };
 }
@@ -131,7 +156,7 @@ export function parsePairingExchange(
     ]) ||
     !isProof(value.code) ||
     !isProof(value.codeVerifier) ||
-    !getRedirectExtensionId(value.redirectUri) ||
+    !isPairingRedirect(value.redirectUri) ||
     !isRequestId(value.deviceId) ||
     (value.deviceLabel !== undefined &&
       (typeof value.deviceLabel !== "string" ||

@@ -34,13 +34,15 @@ export function slide(parts, change) {
 
 const options = find("#theme-options");
 let appIcon = scenes[0];
+let shown = appIcon;
+export const currentScene = () => shown;
 
 /** Light, Dark and custom combinations use the app icon's landscape. */
 export function showScene(next = appIcon) {
   appIcon = next;
   const theme = root.dataset.theme;
-  const scene = scenes.includes(theme) && localStorage.getItem("iconSceneTheme") !== theme ? theme : appIcon;
-  const source = `scenes/${scene}.webp`;
+  shown = scenes.includes(theme) && localStorage.getItem("iconSceneTheme") !== theme ? theme : appIcon;
+  const source = `scenes/${shown}.webp`;
   find(".scene img").src = source;
   find(".side-head").style.setProperty("--scene", `url("${source}")`);
 }
@@ -50,7 +52,7 @@ function showTheme() {
   showScene();
 }
 
-function setTheme(theme) {
+export function setTheme(theme) {
   if (theme === root.dataset.theme && !localStorage.getItem("iconSceneTheme")) return;
   localStorage.removeItem("iconSceneTheme");
   localStorage.setItem("theme", theme);

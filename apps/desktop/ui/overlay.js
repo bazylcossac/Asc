@@ -47,8 +47,8 @@ function glass(zoom) {
     return { x: left, y: top, width, height, radius: corner };
   });
   const style = getComputedStyle(root);
-  const color = parseInt(style.getPropertyValue("--background").trim().slice(1), 16);
-  const tint = [color >> 16, color >> 8 & 255, color & 255].map((part) => part / 255);
+  // themes.css declares the color with a type, so the browser returns it as rgb().
+  const tint = style.getPropertyValue("--background").match(/[\d.]+/g).slice(0, 3).map((part) => part / 255);
   const dark = style.colorScheme !== "light";
   return { panes, dark, tint: [...tint, dark ? .3 : .25] };
 }

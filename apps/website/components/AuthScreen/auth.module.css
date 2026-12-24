@@ -1,0 +1,150 @@
+/* Colors come from the scene themes. Layout and movement match #welcome in apps/desktop/ui/style.css. */
+.screen {
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  min-height: 100svh;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  overflow: clip;
+  color: var(--foreground);
+  background: var(--background);
+  transition:
+    --background 1.2s ease,
+    --foreground 1.2s ease,
+    --secondary 1.2s ease,
+    --muted 1.2s ease,
+    --accent 1.2s ease,
+    --primary 1.2s ease,
+    --primary-text 1.2s ease;
+}
+.side {
+  display: flex;
+  flex-direction: column;
+  width: min(400px, 100% - 56px);
+  margin: 0 auto;
+  padding: 48px 0;
+}
+.scene {
+  height: 100svh;
+  /* Beats the position of .scenery, whatever the order of the two files. */
+  position: sticky !important;
+  top: 0;
+  animation: slide 0.9s var(--ease) backwards;
+}
+
+.content {
+  margin: auto 0;
+  padding: 32px 0;
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--secondary);
+}
+.content :is(h1, h2) {
+  font-size: 32px;
+  font-weight: 640;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  color: var(--foreground);
+}
+.content strong {
+  color: var(--foreground);
+  overflow-wrap: anywhere;
+}
+/* Each part arrives after the one before it, also when a step replaces another. */
+.content > *,
+.content > div > * {
+  animation: arrive 0.7s var(--ease) backwards;
+}
+.content > div > :nth-child(2) {
+  animation-delay: 0.06s;
+}
+.content > div > :nth-child(3) {
+  animation-delay: 0.12s;
+}
+.content > div > :nth-child(n + 4) {
+  animation-delay: 0.18s;
+}
+.content :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.primary,
+.secondary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 46px;
+  padding: 0 18px;
+  border-radius: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 0.15s,
+    opacity 0.15s,
+    transform 0.2s var(--ease);
+}
+.primary {
+  background: var(--primary);
+  color: var(--primary-text);
+}
+.primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--primary) 85%, #fff);
+}
+.secondary {
+  border: 1px solid #ffffff2e;
+  background: #ffffff0d;
+  color: var(--foreground);
+}
+.secondary:hover:not(:disabled) {
+  background: #ffffff1a;
+}
+:is(.primary, .secondary):active:not(:disabled) {
+  transform: scale(0.98);
+}
+:is(.primary, .secondary):disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+@keyframes arrive {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+}
+@keyframes slide {
+  from {
+    transform: translateX(100%);
+  }
+}
+
+/* A phone keeps the scene as a strip above the form, without the demonstration. */
+@media (max-width: 860px) {
+  .screen {
+    grid-template: 34svh auto / minmax(0, 1fr);
+  }
+  .scene {
+    order: -1;
+    height: auto;
+    position: relative !important;
+    animation: none;
+  }
+  .scene > div {
+    display: none;
+  }
+  .side {
+    padding: 28px 0;
+  }
+  .content {
+    margin: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .screen,
+  .screen * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

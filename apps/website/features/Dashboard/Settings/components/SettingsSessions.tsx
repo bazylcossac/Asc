@@ -72,7 +72,7 @@ export default function SettingsSessions() {
     >
       <h2 className="text-lg font-semibold">Sessions and devices</h2>
       <p className="text-sm text-gray-400">
-        Each browser and extension installation has its own session.
+        Each browser, extension and desktop app has its own session.
         Disconnecting one does not sign out your other devices.
       </p>
       {loading && <p role="status">Checking active sessions…</p>}
@@ -92,7 +92,11 @@ export default function SettingsSessions() {
           >
             <div className="min-w-0 flex-1">
               <p className="font-medium">
-                {session.kind === "extension" ? "Extension" : "Website"}
+                {session.kind === "website"
+                  ? "Website"
+                  : session.label.startsWith("Asc Desktop")
+                    ? "Desktop app"
+                    : "Extension"}
                 {session.current ? " · this browser" : ""}
               </p>
               <p className="text-sm break-words text-gray-400">

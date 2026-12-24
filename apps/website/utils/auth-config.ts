@@ -32,6 +32,7 @@ export function authConfiguration(
     baseURL,
     secret,
     trustedOrigins: [baseURL],
+    onAPIError: { errorURL: `${baseURL}/login` },
     logger: { level: "warn" as const, log: logAuthEvent },
     disabledPaths: ["/list-sessions"], // Our account UI lists opaque IDs, never session bearer tokens.
     session: {

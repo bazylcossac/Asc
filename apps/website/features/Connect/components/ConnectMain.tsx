@@ -1,18 +1,22 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import { authClient } from "@/utils/auth";
 import { approveExtensionConnection } from "@/actions/actions";
-import { getRedirectExtensionId, RpcClientError, type PairingRequest } from "@asc/contracts";
+import { getRedirectExtensionId, isDesktopRedirect, RpcClientError, type PairingRequest } from "@asc/contracts";
+import styles from "@/components/AuthScreen/auth.module.css";
+import type { SignInProvider } from "@/utils/sign-in-methods";
 import ConnectionStatus from "./ConnectionStatus";
 import { completeExtensionConnection, openExtensionConnection } from "@/utils/extension-client";
 
 export default function ConnectMain({
   request,
   invalidRequest = false,
+  provider,
 }: {
   request?: PairingRequest;
   invalidRequest?: boolean;
+  provider?: SignInProvider;
 }) {
   const {
     data: session,
@@ -22,16 +26,26 @@ export default function ConnectMain({
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
+  const desktop = isDesktopRedirect(request?.redirectUri);
+  const client = desktop ? "Asc Desktop" : "the Asc extension";
+  const signInUrl = request
+    ? `/login?returnTo=${encodeURIComponent("/connect?" + new URLSearchParams({ ...request }))}${provider ? `&provider=${provider}` : ""}`
+    : "/login";
+  const signedOut = !isPending && !sessionError && !session;
+  // The user already chose to sign in inside the app or the extension, so skip the extra step.
+  useEffect(() => {
+    if (request && signedOut) window.location.replace(signInUrl);
+  }, [request, signedOut, signInUrl]);
   if (invalidRequest)
     return (
       <p role="alert">
-        Invalid connection request. Start again from the Asc extension.
+        Invalid connection request. Start again from Asc.
       </p>
     );
   if (!request) return <ConnectionStatus />;
   if (connected) return (
     <div className="space-y-4">
-      <h1 className="text-xl font-semibold">Extension connected</h1>
+      <h1>Extension connected</h1>
       <p>You can close this tab and return to Asc in your browser.</p>
       <button className="underline" onClick={() => {
         void openExtensionConnection(getRedirectExtensionId(request.redirectUri))
@@ -48,13 +62,12 @@ export default function ConnectMain({
       </p>
     );
   if (!session) {
-    const returnTo = "/connect?" + new URLSearchParams({ ...request });
     return (
       <div className="space-y-4">
-        <p>Sign in before authorizing this extension.</p>
+        <p>Sign in before connecting {client}.</p>
         <a
           className="underline"
-          href={`/login?returnTo=${encodeURIComponent(returnTo)}`}
+          href={signInUrl}
         >
           Sign in to Asc
         </a>
@@ -63,17 +76,17 @@ export default function ConnectMain({
   }
   return (
     <div className="space-y-4">
-      <h1 className="text-xl font-semibold">Connect Asc extension</h1>
+      <h1>Connect {client}</h1>
       <p>
         Connect as <strong>{session.user.email}</strong>?
       </p>
-      <p className="text-sm text-muted-foreground">
+      <p className="text-sm opacity-80">
         This replaces the account used by this installation. Continue only if
-        you started this request in the Asc extension.
+        you started this request in {client}.
       </p>
       <button
         disabled={pending}
-        className="rounded-lg bg-blue-600 px-5 py-3 disabled:opacity-50"
+        className={styles.primary}
         onClick={() =>
           startTransition(async () => {
             setError("");
@@ -102,7 +115,7 @@ export default function ConnectMain({
             } catch (error) {
               setError(
                 error instanceof RpcClientError
-                  ? `${error.message} (${error.code}). Start again from the extension.`
+                  ? `${error.message} (${error.code}). Start again from Asc.`
                   : "Could not authorize this connection. Please try again.",
               );
             }
@@ -112,7 +125,7 @@ export default function ConnectMain({
         {pending ? "Authorizing…" : "Authorize connection"}
       </button>
       {error && (
-        <p role="alert" className="text-red-400">
+        <p role="alert" className="text-red-300">
           {error}
         </p>
       )}

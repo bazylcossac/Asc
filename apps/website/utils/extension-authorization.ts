@@ -1,6 +1,6 @@
 import {
   parsePairingRequest,
-  getRedirectExtensionId,
+  isAllowedRedirect,
   isExtensionId,
   parseWebOrigin,
   type PairingRequest,
@@ -29,7 +29,7 @@ export async function authorizeExtension(
   const failure: AuthorizationResult = {
     ok: false,
     error:
-      "Could not authorize this connection. Sign in and start again from the extension.",
+      "Could not authorize this connection. Sign in and start again from Asc.",
   };
   try {
     const origin = parseWebOrigin(
@@ -42,10 +42,7 @@ export async function authorizeExtension(
       .split(",")
       .map((id) => id.trim())
       .filter(isExtensionId);
-    if (
-      !request ||
-      !allowedIds.includes(getRedirectExtensionId(request.redirectUri)!)
-    )
+    if (!request || !isAllowedRedirect(request.redirectUri, allowedIds))
       return failure;
     const user = await dependencies.getUser();
     if (!user?.id) return failure;

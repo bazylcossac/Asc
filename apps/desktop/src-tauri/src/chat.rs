@@ -161,7 +161,9 @@ pub fn path_dirs() -> Vec<PathBuf> {
             directories.push(PathBuf::from(path).join("npm"));
         }
         if let Some(path) = env::var_os("LOCALAPPDATA") {
-            directories.push(PathBuf::from(path).join("Microsoft/WindowsApps"));
+            let path = PathBuf::from(path);
+            directories.push(path.join("Programs/OpenAI/Codex/bin"));
+            directories.push(path.join("Microsoft/WindowsApps"));
         }
     }
     directories.retain(|path| path.is_absolute());
@@ -255,7 +257,7 @@ impl Connection {
     }
 }
 
-fn program(provider: Provider) -> Option<PathBuf> {
+pub fn program(provider: Provider) -> Option<PathBuf> {
     match provider {
         Provider::Codex => codex::find_program(),
         Provider::Claude => claude::find_program(),

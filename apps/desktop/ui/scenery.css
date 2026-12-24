@@ -1,0 +1,61 @@
+/* Styles for scenery.js. Colors come from the theme of the page around it. */
+.scenery { position: relative; overflow: hidden; background: var(--background) center / cover; color: #fff; user-select: none; }
+.scenery-canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.scenery-demo { position: absolute; inset: 0; pointer-events: none; transition: opacity .45s ease; }
+.scenery-demo[data-step=away] { opacity: 0; }
+
+/* The frame grows from its top left corner, like a real selection. */
+.scenery-target { position: absolute; left: 0; top: 0; width: var(--w); height: var(--h); transform: translate(var(--x), var(--y)); }
+.scenery-marks { position: absolute; inset: 0; opacity: 0; }
+.scenery-marks::before { content: ""; position: absolute; inset: 0; border-radius: 10px; box-shadow: 0 0 0 200vmax #0000; clip-path: inset(-200vmax); transition: box-shadow .5s ease; }
+.scenery-marks i { position: absolute; width: 20px; height: 20px; border: solid var(--accent); border-width: 2.5px 0 0 2.5px; border-radius: 10px 0 0; filter: drop-shadow(0 1px 4px #0006); transition: transform .85s cubic-bezier(.45, 0, .15, 1); }
+.scenery-marks i:nth-child(1) { left: 0; top: 0; }
+.scenery-marks i:nth-child(2) { right: 0; top: 0; border-width: 2.5px 2.5px 0 0; border-radius: 0 10px 0 0; }
+.scenery-marks i:nth-child(3) { left: 0; bottom: 0; border-width: 0 0 2.5px 2.5px; border-radius: 0 0 0 10px; }
+.scenery-marks i:nth-child(4) { right: 0; bottom: 0; border-width: 0 2.5px 2.5px 0; border-radius: 0 0 10px; }
+.scenery-demo:is([data-step=away], [data-step=point]) .scenery-marks i:nth-child(2) { transform: translateX(calc(20px - var(--w))); }
+.scenery-demo:is([data-step=away], [data-step=point]) .scenery-marks i:nth-child(3) { transform: translateY(calc(20px - var(--h))); }
+.scenery-demo:is([data-step=away], [data-step=point]) .scenery-marks i:nth-child(4) { transform: translate(calc(20px - var(--w)), calc(20px - var(--h))); }
+.scenery-demo:is([data-step=drag], [data-step=ask], [data-step=answer]) .scenery-marks { opacity: 1; transition: opacity .12s; }
+.scenery-demo[data-step=drag] .scenery-marks::before { box-shadow: 0 0 0 200vmax #0005; }
+
+.scenery-pointer { position: absolute; left: 0; top: 0; width: 26px; transform: translate(calc(var(--w) + 90px), calc(var(--h) + 70px)); opacity: 0; transition: transform .8s cubic-bezier(.45, 0, .15, 1), opacity .3s ease; }
+.scenery-pointer svg { display: block; fill: #fff; stroke: #0009; stroke-width: 1.8; stroke-linejoin: round; filter: drop-shadow(0 2px 5px #0007); }
+[data-step=point] .scenery-pointer { transform: translate(-3px, -2px); opacity: 1; }
+[data-step=drag] .scenery-pointer { transform: translate(calc(var(--w) - 3px), calc(var(--h) - 3px)); opacity: 1; transition-duration: .85s, .3s; }
+:is([data-step=ask], [data-step=answer]) .scenery-pointer { transform: translate(calc(var(--w) + 14px), calc(var(--h) + 12px)); opacity: 0; transition: transform .6s ease, opacity .4s ease; }
+
+.scenery-chat { position: absolute; left: 50%; top: max(60px, 11%); width: min(330px, calc(100% - 40px)); transform: translate(-50%, 0); display: grid; gap: 10px; font-size: 13.5px; line-height: 1.5; text-align: left; }
+[data-low=true] .scenery-chat { top: min(50%, 100% - 286px); }
+.scenery-chat p { margin: 0; }
+.scenery-question { justify-self: end; display: flex; align-items: center; gap: 11px; max-width: 100%; padding: 8px; border-radius: 16px 16px 5px; opacity: 0; }
+.scenery-question, .scenery-answer { color: var(--foreground); background: color-mix(in srgb, var(--background) 74%, transparent); border: 1px solid #ffffff1f; -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%); box-shadow: 0 10px 34px #0004; }
+.scenery-shot { flex: none; border-radius: 9px; box-shadow: 0 0 0 1px #ffffff2b; }
+.scenery-ask { padding-right: 7px; font-weight: 550; }
+.scenery-answer { padding: 11px 14px; border-radius: 16px 16px 16px 5px; opacity: 0; transform: translateY(8px); min-height: 84px; }
+:is([data-step=ask], [data-step=answer]) .scenery-question { opacity: 1; }
+[data-step=answer] .scenery-answer { opacity: 1; transform: none; transition: opacity .3s ease, transform .5s cubic-bezier(.22, 1, .36, 1); }
+.scenery-chat span { animation: scenery-word .4s ease backwards; }
+@keyframes scenery-word { from { opacity: 0; } }
+
+.scenery-bar { position: absolute; inset: auto 0 0; display: grid; gap: 4px; padding: 14px 20px 12px; }
+.scenery-caption { display: flex; align-items: center; gap: 10px; font-size: 12.5px; min-height: 26px; text-shadow: 0 1px 6px #0008; }
+.scenery-caption strong { font-weight: 600; }
+.scenery-bar button { display: grid; place-items: center; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.scenery-bar button[hidden] { display: none; }
+.scenery-bar .scenery-use { padding: 3px 10px; border-radius: 20px; background: #ffffff24; font-size: 12px; font-weight: 500; -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); transition: background-color .15s; }
+.scenery-bar .scenery-use:hover { background: #ffffff3d; }
+.scenery-bar .scenery-pause { width: 26px; height: 26px; margin-left: auto; border-radius: 50%; opacity: .8; }
+.scenery-bar .scenery-pause:hover { opacity: 1; background: #ffffff24; }
+.scenery-pause svg { width: 15px; fill: currentColor; }
+.scenery-steps { display: flex; gap: 5px; }
+.scenery-bar .scenery-step { flex: 1; height: 18px; }
+.scenery-step i { position: relative; width: 100%; height: 3px; border-radius: 3px; overflow: hidden; background: #ffffff40; transition: height .15s ease; }
+.scenery-step:hover i { height: 5px; }
+.scenery-step i::before { content: ""; position: absolute; inset: 0; border-radius: inherit; background: #fff; transform: scaleX(0); transform-origin: left; }
+.scenery-step[data-state=past] i::before { transform: none; }
+.scenery-step[data-state=now] i::before { transform: scaleX(var(--progress, 0)); }
+.scenery-bar :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  .scenery-demo, .scenery-demo * { transition: none !important; animation: none !important; }
+}

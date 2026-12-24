@@ -274,7 +274,7 @@ function updateNotice(key) {
     ? `${providerName(key)} is out of usage` + (spent.reset ? ` · resets ${spent.reset}` : "")
     : `${providerName(key)} · ${planName(key)}`;
   const button = notice.querySelector("button");
-  button.textContent = other ? `Use ${providerName(other)}` : spent ? "View limits" : "Manage account";
+  button.textContent = other ? `Use ${providerName(other)}` : spent ? "View limits" : state === "missing" ? `Install ${providerName(key)}` : "Manage account";
   button.onclick = () => {
     if (!other) return openSettings("limits");
     Object.assign(draft(), { provider: other, model: null, effort: null, ...savedChoice(other) });

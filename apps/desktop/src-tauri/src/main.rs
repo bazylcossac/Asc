@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod account;
 mod app_icon;
 mod bridge;
 mod capture;
@@ -9,6 +10,7 @@ mod codex;
 mod dictation;
 mod glass;
 mod hold;
+mod install;
 mod overlay;
 mod questions;
 #[cfg(target_os = "macos")]
@@ -39,7 +41,7 @@ fn wayland() -> bool {
             || std::env::var_os("WAYLAND_DISPLAY").is_some())
 }
 
-fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
+pub fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
     if let Some(window) = app.get_webview_window("main") {
         window.unminimize()?;
         window.show()?;
@@ -330,7 +332,9 @@ fn main() {
         .manage(chat::RunState::default())
         .manage(overlay::Overlay::default())
         .manage(questions::Secrets::default())
-        .manage(suggestions::Suggesting::default());
+        .manage(suggestions::Suggesting::default())
+        .manage(account::AccountState::default())
+        .manage(install::InstallState::default());
     let builder = if wayland() {
         builder
     } else {
@@ -399,6 +403,13 @@ fn main() {
             chat::delete_thread,
             chat::provider_status,
             chat::sign_in,
+            install::install_command,
+            install::install_cli,
+            account::asc_account,
+            account::asc_sign_in,
+            account::asc_sign_in_methods,
+            account::cancel_asc_sign_in,
+            account::asc_sign_out,
             questions::answer_question,
             questions::fill_secrets,
             suggestions::suggest_questions,

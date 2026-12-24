@@ -1,0 +1,19 @@
+/* The colors of the eight scenes, shared with the website. */
+[data-theme=meadow] { --background: #06120e; --sidebar: #0a1a15; --panel: #0e211a; --message: #163127; --foreground: #eef7f1; --secondary: #c6d8ce; --muted: #8ea99b; --accent: #a9e8bb; --primary: #a9e8bb; --primary-text: #0b2e1d; --focus: #55b383; }
+[data-theme=fireflies] { --background: #03111a; --sidebar: #071a25; --panel: #0a212d; --message: #11313f; --foreground: #ecf6f8; --secondary: #c2d5db; --muted: #87a3ad; --accent: #cdeb8b; --primary: #cdeb8b; --primary-text: #22320a; --focus: #7fae4e; }
+[data-theme=sunset] { --background: #170711; --sidebar: #210c19; --panel: #2a1020; --message: #3d1b2d; --foreground: #fbf0ee; --secondary: #e2c8cc; --muted: #b59199; --accent: #ffb27a; --primary: #ffad72; --primary-text: #3d1508; --focus: #e0784f; }
+[data-theme=aurora] { --background: #0d0820; --sidebar: #140d2d; --panel: #1a1138; --message: #281c4e; --foreground: #f3effd; --secondary: #cfc6e6; --muted: #9d91bd; --accent: #cbb5ff; --primary: #c4adff; --primary-text: #220e4d; --focus: #8f6fe0; }
+[data-theme=canyon] { --background: #170606; --sidebar: #210a09; --panel: #2a0e0b; --message: #3e1914; --foreground: #fbf1ea; --secondary: #e3cabe; --muted: #b5938a; --accent: #ffcf6b; --primary: #ffc65c; --primary-text: #401b02; --focus: #d97a35; }
+[data-theme=glacier] { --background: #07111f; --sidebar: #0c1a2d; --panel: #10213a; --message: #1a3151; --foreground: #eef4fb; --secondary: #c6d3e4; --muted: #8c9fb8; --accent: #b0d8ff; --primary: #b0d8ff; --primary-text: #0a2746; --focus: #5a98d8; }
+[data-theme=sakura] { --background: #150716; --sidebar: #1f0c20; --panel: #281029; --message: #3b1a3b; --foreground: #fbeff7; --secondary: #e0c6da; --muted: #b18fab; --accent: #ffb1e0; --primary: #ffaadc; --primary-text: #451034; --focus: #d867a8; }
+[data-theme=coast] { --background: #030d20; --sidebar: #07142c; --panel: #0b1b38; --message: #142b51; --foreground: #ecf4fb; --secondary: #c0d0e4; --muted: #859bb9; --accent: #86eedb; --primary: #86eedb; --primary-text: #043334; --focus: #2fa5b5; }
+
+/* Typed colors can fade when a scene changes. Without support they change at once. */
+@property --background { syntax: "<color>"; inherits: true; initial-value: #808080; }
+@property --panel { syntax: "<color>"; inherits: true; initial-value: #808080; }
+@property --foreground { syntax: "<color>"; inherits: true; initial-value: #808080; }
+@property --secondary { syntax: "<color>"; inherits: true; initial-value: #808080; }
+@property --muted { syntax: "<color>"; inherits: true; initial-value: #808080; }
+@property --accent { syntax: "<color>"; inherits: true; initial-value: #808080; }
+@property --primary { syntax: "<color>"; inherits: true; initial-value: #808080; }
+@property --primary-text { syntax: "<color>"; inherits: true; initial-value: #808080; }

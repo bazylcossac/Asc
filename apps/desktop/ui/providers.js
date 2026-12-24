@@ -1,18 +1,19 @@
-const { core } = window.__TAURI__;
+const { core, event } = window.__TAURI__;
 const find = (selector) => document.querySelector(selector);
 const names = { codex: "Codex", claude: "Claude Code" };
 const accountNames = { codex: "ChatGPT", claude: "Claude" };
-const commands = {
-  codex: { login: "codex login", install: "npm install -g @openai/codex" },
-  claude: { login: "claude auth login", install: "npm install -g @anthropic-ai/claude-code" },
-};
+const loginCommands = { codex: "codex login", claude: "claude auth login" };
+/** The official installer for this system, the same text that Asc runs. */
+const installCommands = {};
 const labels = {
-  missing: "Not installed", signedOut: "Signed out", otherAuth: "Other login",
+  missing: "Not detected", signedOut: "Signed out", otherAuth: "Other login",
   unavailable: "Unavailable", checking: "Checking…", connected: "Signed in",
 };
 const status = new Map();
 const checking = new Set();
 const signingIn = new Set();
+/** The latest installer output for each CLI being installed. */
+const installing = new Map();
 const notices = new Map();
 const shownEmails = new Set();
 const expandedAccounts = new Set();
@@ -162,9 +163,40 @@ function accountDetails(key, line) {
   return details;
 }
 
+/** What the installer or the sign-in reports right now. */
+const progress = (key) => installing.get(key) || (signingIn.has(key) ? "Finish signing in in your browser." : notices.get(key));
+
+/** The one action that makes a CLI usable: installing it or signing in. */
+function setupButtons(key, look = "primary") {
+  const { state } = info(key);
+  if (!["missing", "signedOut", "otherAuth", "unavailable"].includes(state)) return [];
+  const missing = state === "missing";
+  const busy = (missing ? installing : signingIn).has(key);
+  const text = missing ? busy ? "Installing…" : "Install" : busy ? "Waiting…" : "Sign in";
+  const button = node("button", "button " + look, text);
+  button.type = "button";
+  if (!missing) button.dataset.login = key;
+  button.setAttribute("aria-label", missing ? `${text} ${names[key]}` : `${text} to ${names[key]}`);
+  button.disabled = busy;
+  button.onclick = () => missing ? install(key) : signIn(key);
+  return [button];
+}
+
+/** The short form of an account card, for the sign-in screen. */
+export function setupRow(key) {
+  const { state } = info(key);
+  const plan = planName(key);
+  const ready = plan === labels.connected ? "Ready" : `Ready · ${plan}`;
+  const note = node("p", "note", progress(key) || (state === "connected" ? ready : plan));
+  note.setAttribute("role", "status");
+  const row = node("div", "setup-row", logo(key), node("div", "", node("strong", "", names[key]), note), ...setupButtons(key, "secondary"));
+  row.dataset.provider = key;
+  row.dataset.state = state;
+  return row;
+}
+
 function accountCard(key) {
   const { state, version, plan, limits } = info(key);
-  const pending = signingIn.has(key);
   const card = node("section", "card account-card");
   card.dataset.provider = key;
   card.dataset.state = state;
@@ -175,26 +207,26 @@ function accountCard(key) {
     checking: "Checking the local CLI…",
     signedOut: `Sign in with your ${accountNames[key]} account.`,
     otherAuth: `The CLI uses another login, such as an API key. Sign in with ${accountNames[key]} to use your plan.`,
-    missing: `Install the official ${names[key]} CLI, then check again.`,
+    missing: `${names[key]} was not detected on this computer.`,
     unavailable: `Could not check ${names[key]}. Update the CLI and check again.`,
     connected: `Signed in with ${accountNames[key]}`,
   }[state]);
   const identity = node("div", "", title);
   if (state !== "connected") identity.append(line);
   const head = node("div", "account-head", logo(key), identity);
-  if (["signedOut", "otherAuth", "unavailable"].includes(state)) {
-    const login = node("button", "button primary", pending ? "Waiting…" : "Sign in");
-    login.type = "button";
-    login.dataset.login = key;
-    login.disabled = pending;
-    login.onclick = () => signIn(key);
-    head.append(login);
-  }
+  head.append(...setupButtons(key));
   card.append(head);
-  const note = pending ? "Finish signing in in your browser." : notices.get(key);
-  if (note) card.append(node("p", "muted small", note));
-  if (["missing", "signedOut", "otherAuth", "unavailable"].includes(state)) {
-    card.append(node("p", "command muted small", state === "missing" ? "Run " : "Or run ", node("code", "", commands[key][state === "missing" ? "install" : "login"])));
+  const note = progress(key);
+  if (note) {
+    const text = node("p", "muted small note", note);
+    text.setAttribute("role", "status");
+    card.append(text);
+  }
+  if (state === "missing" && installCommands[key]) {
+    card.append(node("p", "command muted small", "Runs the official installer ", node("code", "", installCommands[key])));
+  }
+  if (["signedOut", "otherAuth", "unavailable"].includes(state)) {
+    card.append(node("p", "command muted small", "Or run ", node("code", "", loginCommands[key])));
   }
   if (state === "connected") {
     card.append(limits?.length
@@ -265,6 +297,31 @@ async function signIn(key) {
   }
 }
 
+async function install(key) {
+  installing.set(key, "Downloading the installer…");
+  notices.delete(key);
+  render();
+  try {
+    await core.invoke("install_cli", { provider: key });
+  } catch (error) {
+    notices.set(key, String(error));
+  } finally {
+    installing.delete(key);
+    await check(key);
+  }
+}
+
+for (const key of providers) {
+  core.invoke("install_command", { provider: key }).then((command) => {
+    installCommands[key] = command;
+    renderAccounts();
+  });
+}
+void event.listen("asc:install", ({ payload: { provider, line } }) => {
+  if (!installing.has(provider)) return;
+  installing.set(provider, line);
+  for (const note of document.querySelectorAll(`[data-provider=${provider}] .note`)) note.textContent = line;
+});
 find("#refresh").addEventListener("click", () => refreshProviders());
 // Limits change outside Asc too. Returning to the window picks that up.
 window.addEventListener("focus", () => {

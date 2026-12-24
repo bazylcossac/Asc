@@ -21,11 +21,11 @@ export default function SignInComplete({ returnTo }: { returnTo: string }) {
       .finally(() => window.location.replace(returnTo));
   }, [returnTo]);
   return (
-    <main className="min-h-screen flex flex-col items-center justify-center gap-4 p-6">
+    <div className="space-y-4">
       <p role="status">{status}</p>
-      <a href={returnTo} className="underline">
+      <a href={returnTo} className="underline underline-offset-2">
         Continue to Asc
       </a>
-    </main>
+    </div>
   );
 }

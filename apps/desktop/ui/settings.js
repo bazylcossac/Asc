@@ -1,3 +1,4 @@
+import { refreshAccount } from "./account.js";
 import { scenes, showScene, titled } from "./appearance.js";
 import { setupLanguages } from "./dictation.js";
 import { markdown } from "./markdown.js";
@@ -29,6 +30,7 @@ export function openSettings(panel = "general") {
   result.textContent = "";
   iconResult.textContent = "";
   if (panel === "limits") renderAccounts();
+  if (panel === "account") void refreshAccount();
   for (const item of document.querySelectorAll("[data-panel]")) item.hidden = item.dataset.panel !== panel;
   for (const link of document.querySelectorAll("[data-open]")) {
     if (link.dataset.open === panel) link.setAttribute("aria-current", "page");
