@@ -13,7 +13,9 @@ import openRouterRoute from "./routes/openRouter";
 
 const app = new Hono();
 const webOrigin = parseWebOrigin(
-  process.env.ASC_WEB_ORIGIN ?? "http://localhost:3000",
+  process.env.ASC_WEB_ORIGIN ??
+    process.env.NEXT_PUBLIC_BASE_URL ??
+    "http://localhost:3000",
   process.env.NODE_ENV !== "production",
 );
 const extensionOrigins = (process.env.ASC_EXTENSION_IDS ?? "")

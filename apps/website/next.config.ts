@@ -4,7 +4,7 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   reactStrictMode: false,
-  transpilePackages: ["@asc/contracts", "@asc/auth"],
+  transpilePackages: ["@asc/contracts", "@asc/auth", "@asc/proxy"],
   async headers() {
     return ["/connect", "/login", "/auth/complete", "/dashboard/:path*"].map(
       (source) => ({

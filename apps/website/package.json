@@ -12,6 +12,7 @@
   "dependencies": {
     "server-only": "0.0.1",
     "@asc/auth": "workspace:*",
+    "@asc/proxy": "workspace:*",
     "@hookform/resolvers": "6.0.0",
     "@polar-sh/better-auth": "2.1.0",
     "@polar-sh/sdk": "1.0.2",

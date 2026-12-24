@@ -56,7 +56,7 @@ Weryfikacja wariantu kartowego (2026-10-29): `bun test` — 100 testów / 0 bł�
 | Aplikacja | Ustawienia |
 | --- | --- |
 | extension | `VITE_ASC_WEB_ORIGIN`, `VITE_PROXY_BASE_URL` — same originy, bez ścieżek i credentials |
-| website | `NEXT_PUBLIC_BASE_URL`, zgodny `BETTER_AUTH_URL`, `NEXT_PUBLIC_ASC_EXTENSION_ID` do wykrywania, `ASC_EXTENSION_IDS` jako serwerowa lista ID do parowania |
+| website | `NEXT_PUBLIC_BASE_URL`, zgodny `BETTER_AUTH_URL`, `NEXT_PUBLIC_ASC_EXTENSION_ID` do wykrywania, `ASC_EXTENSION_IDS` jako serwerowa lista ID do parowania, `EXTENSION_ACCESS_SECRET`, bo website obsługuje też `/user` i `/settings` z proxy |
 | proxy | `ASC_WEB_ORIGIN`, `ASC_EXTENSION_IDS` do CORS, `EXTENSION_ACCESS_SECRET` zawierający co najmniej 32 losowe bajty |
 | oba serwery | ta sama baza w `DATABASE_URL` lub, z pierwszeństwem, w `ASC_DATABASE_DATABASE_URL` (tę dodaje Neon w Vercelu), zweryfikowane TLS, opcjonalnie `DATABASE_CA_CERT` |
 

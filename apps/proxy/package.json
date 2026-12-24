@@ -2,6 +2,7 @@
   "name": "@asc/proxy",
   "type": "module",
   "private": true,
+  "exports": "./proxy.ts",
   "scripts": {
     "dev": "bun --watch proxy.ts",
     "start": "bun proxy.ts",
