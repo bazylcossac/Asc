@@ -1,7 +1,11 @@
 import { Pool } from "pg";
 
+/** Neon adds the first name to the Vercel project. Local servers use the second. */
+export const databaseUrl = () =>
+  process.env.ASC_DATABASE_DATABASE_URL || process.env.DATABASE_URL;
+
 export function createAuthDatabase(
-  connectionString: string | undefined = process.env.DATABASE_URL,
+  connectionString: string | undefined = databaseUrl(),
 ): Pool {
   if (!connectionString) throw new Error("DATABASE_URL is required");
   const url = new URL(connectionString);

@@ -58,7 +58,7 @@ Weryfikacja wariantu kartowego (2026-10-29): `bun test` — 100 testów / 0 bł�
 | extension | `VITE_ASC_WEB_ORIGIN`, `VITE_PROXY_BASE_URL` — same originy, bez ścieżek i credentials |
 | website | `NEXT_PUBLIC_BASE_URL`, zgodny `BETTER_AUTH_URL`, `NEXT_PUBLIC_ASC_EXTENSION_ID` do wykrywania, `ASC_EXTENSION_IDS` jako serwerowa lista ID do parowania |
 | proxy | `ASC_WEB_ORIGIN`, `ASC_EXTENSION_IDS` do CORS, `EXTENSION_ACCESS_SECRET` zawierający co najmniej 32 losowe bajty |
-| oba serwery | ta sama `DATABASE_URL`, zweryfikowane TLS, opcjonalnie `DATABASE_CA_CERT` |
+| oba serwery | ta sama baza w `DATABASE_URL` lub, z pierwszeństwem, w `ASC_DATABASE_DATABASE_URL` (tę dodaje Neon w Vercelu), zweryfikowane TLS, opcjonalnie `DATABASE_CA_CERT` |
 
 ID rozszerzenia jest publiczne. Dla unpacked odczytaj je w `chrome://extensions`, dla Store użyj docelowego ID i przebuduj website. Redirect URI generuje samo `chrome.identity.getRedirectURL('callback')`; nie konfiguruj alternatywnych callbacków.
 

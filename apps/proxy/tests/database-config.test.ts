@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createAuthDatabase } from "@asc/auth/database";
+import { createAuthDatabase, databaseUrl } from "@asc/auth/database";
 import { Client } from "pg";
 
 test("TLS verification cannot be disabled through a PostgreSQL URL", async () => {
@@ -25,4 +25,19 @@ test("a URL query cannot redirect a loopback database exception to another host"
       "postgresql://user:password@localhost/asc?host=remote.example&ssl=0",
     ),
   ).toThrow("Database host");
+});
+
+test("the address that Neon adds in Vercel wins over DATABASE_URL", () => {
+  const { ASC_DATABASE_DATABASE_URL: neon, DATABASE_URL: local } = process.env;
+  try {
+    process.env.DATABASE_URL = "postgresql://local/asc";
+    delete process.env.ASC_DATABASE_DATABASE_URL;
+    expect(databaseUrl()).toBe("postgresql://local/asc");
+    process.env.ASC_DATABASE_DATABASE_URL = "postgresql://neon/asc";
+    expect(databaseUrl()).toBe("postgresql://neon/asc");
+  } finally {
+    for (const [name, value] of Object.entries({ ASC_DATABASE_DATABASE_URL: neon, DATABASE_URL: local }))
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+  }
 });
