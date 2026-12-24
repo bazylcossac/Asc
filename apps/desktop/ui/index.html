@@ -106,6 +106,7 @@
           <button id="pin" class="icon-button" type="button" aria-label="Pin thread" title="Pin thread"><svg class="icon" aria-hidden="true"><use href="#i-pin"/></svg></button>
         </div>
         <div class="drag-space" data-tauri-drag-region></div>
+        <button id="restart-update" class="button secondary" type="button" aria-label="Restart to update" hidden><svg class="icon" aria-hidden="true"><use href="#i-refresh"/></svg> Restart to update</button>
         <button id="capture" class="button secondary" type="button" aria-label="Capture region" title="Capture region"><svg class="icon" aria-hidden="true"><use href="#i-capture"/></svg> Capture <kbd id="binding">Ctrl+Shift+9</kbd></button>
         <button id="toggle-shots" class="icon-button chat-only" type="button" aria-label="Screenshots in this thread" title="Screenshots in this thread" hidden><svg class="icon" aria-hidden="true"><use href="#i-picture"/></svg></button>
         <div class="overlay-buttons">
@@ -264,13 +265,15 @@
           <h2>Updates</h2>
           <div class="card">
             <div class="setting">
-              <span><strong>Asc Desktop <span id="version"></span></strong><span id="update-status" role="status">Compares this version with GitHub Releases.</span></span>
+              <span><strong>Asc Desktop <span id="version"></span></strong><span id="update-status" role="status">Asc looks for new versions by itself.</span></span>
               <button id="check-update" class="button secondary" type="button">Check for updates</button>
             </div>
+            <div id="update-progress" class="track" aria-hidden="true" hidden><span></span></div>
             <div id="update" class="update" hidden></div>
           </div>
         </section>
       </main>
+      <div id="update-card" role="status"></div>
     </div>
     <div id="model-popup" class="popup model-popup" popover role="dialog" aria-label="Choose model">
       <div id="model-rail" class="rail"></div>
@@ -354,6 +357,16 @@
         <div class="actions">
           <button type="button" class="button" id="keep-thread" autofocus>Cancel</button>
           <button type="button" class="button danger" id="delete-thread">Delete</button>
+        </div>
+      </div>
+    </dialog>
+    <dialog id="restart-dialog" aria-labelledby="restart-title" aria-describedby="restart-note">
+      <div class="rename-form">
+        <h2 id="restart-title">Restart now?</h2>
+        <p id="restart-note" class="muted">A message you have not sent yet will be lost.</p>
+        <div class="actions">
+          <button type="button" class="button" id="keep-working" autofocus>Cancel</button>
+          <button type="button" class="button danger" id="restart-anyway">Restart</button>
         </div>
       </div>
     </dialog>

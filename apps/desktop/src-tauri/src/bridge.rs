@@ -182,8 +182,8 @@ fn program() -> std::io::Result<PathBuf> {
     env::var_os("APPIMAGE").map_or_else(env::current_exe, |path| Ok(path.into()))
 }
 
-/// Same folder as Tauri's `app_local_data_dir`, for the relay that has no app.
-fn data_dir() -> std::io::Result<PathBuf> {
+/// Same folder as Tauri's `app_local_data_dir`, for code that runs without an app.
+pub fn data_dir() -> std::io::Result<PathBuf> {
     let base = if cfg!(target_os = "windows") {
         env::var_os("LOCALAPPDATA").map(PathBuf::from)
     } else {

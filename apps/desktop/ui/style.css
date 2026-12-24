@@ -99,7 +99,8 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); font-weight: 4
 h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 550; margin-right: 6px; }
 .drag-space { flex: 1; min-width: 14px; align-self: stretch; }
 #thread-actions, .window-buttons { display: flex; }
-#capture { font-size: 12px; min-height: 28px; margin-right: 10px; color: var(--secondary); padding: 3px 9px; }
+:is(#capture, #restart-update) { font-size: 12px; min-height: 28px; margin-right: 10px; color: var(--secondary); padding: 3px 9px; }
+#restart-update { margin-right: 6px; color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 .window-buttons { align-self: stretch; }
 .window-buttons button:active { transform: none !important; }
 .window-buttons button { border-radius: 0; width: 44px; color: var(--secondary); min-height: 100%; }
@@ -521,6 +522,15 @@ dialog[open]::backdrop { opacity: 1; }
 .totals { display: flex; flex-wrap: wrap; gap: 4px 16px; color: var(--secondary); font-variant-numeric: tabular-nums; }
 .totals span:first-child { margin-right: auto; color: var(--muted); }
 .update { display: grid; gap: 12px; padding: 16px; border-top: 1px solid var(--border); }
+/* The page and the card already offer the update. */
+#restart-update.later,
+.in-settings:has([data-panel=updates]:not([hidden])) #restart-update { display: none; }
+.has-update::after { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+#update-card { position: fixed; z-index: 3; top: calc(var(--title-height) + 4px); right: 12px; }
+.update-card { display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 24px); padding: 8px 8px 8px 14px; border: 1px solid var(--edge); border-radius: 12px; background: var(--panel); box-shadow: var(--shadow); animation: rise .24s var(--ease-out) backwards; }
+.update-card span { margin-right: 6px; font-weight: 550; }
+#update-progress { margin: 0 16px 14px; }
+#update-progress span { background: var(--accent); transition: width .2s linear; }
 .update .markdown { max-height: 260px; overflow-y: auto; color: var(--secondary); }
 
 dialog { position: fixed; inset: 0; height: fit-content; margin: auto; width: min(400px, calc(100vw - 40px)); padding: 0; border: 1px solid var(--edge); border-radius: 16px; background: var(--panel); box-shadow: var(--shadow); }
@@ -660,7 +670,7 @@ dialog::backdrop { background: #0007; }
 }
 @media (max-width: 710px) {
   .shell { --width: 204px; }
-  #capture { font-size: 0; gap: 0; padding: 5px; margin-right: 6px; }
+  :is(#capture, #restart-update) { font-size: 0; gap: 0; padding: 5px; margin-right: 6px; }
   .option-note { display: none; }
 }
 /* Only a zoomed view gets this narrow. The sidebar then covers the content. */

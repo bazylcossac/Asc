@@ -1,7 +1,6 @@
 import { refreshAccount } from "./account.js";
 import { scenes, showScene, titled } from "./appearance.js";
 import { setupLanguages } from "./dictation.js";
-import { markdown } from "./markdown.js";
 import { handOff, overlay } from "./overlay.js";
 import { node, renderAccounts } from "./providers.js";
 import { setSuggesting, suggesting } from "./suggestions.js";
@@ -37,6 +36,7 @@ export function openSettings(panel = "general") {
     else link.removeAttribute("aria-current");
   }
   find("#settings-view").scrollTop = 0;
+  document.dispatchEvent(new CustomEvent("settings-opened", { detail: panel }));
 }
 
 export function closeSettings() {
@@ -212,38 +212,3 @@ find("#glass").addEventListener("change", (event) => localStorage.setItem("glass
 
 find("#suggest").checked = suggesting();
 find("#suggest").addEventListener("change", (event) => setSuggesting(event.target.checked));
-
-const checkButton = find("#check-update");
-checkButton.addEventListener("click", async () => {
-  const status = find("#update-status");
-  const details = find("#update");
-  checkButton.disabled = true;
-  details.hidden = true;
-  status.textContent = "Checking GitHub Releases…";
-  try {
-    const update = await ask("check_update");
-    status.textContent = {
-      current: "You have the latest version.",
-      unpublished: "No public releases found. The Asc repository on GitHub is private or has no releases yet.",
-      available: `Version ${update.version} is available.`,
-    }[update.state];
-    if (update.state === "available") {
-      const open = (label, url, style) => {
-        const button = node("button", "button " + style, label);
-        button.type = "button";
-        button.onclick = () => ask("open_link", { url }).catch((error) => { status.textContent = String(error); });
-        return button;
-      };
-      const actions = node("div", "actions");
-      if (update.downloadUrl) actions.append(open("Download installer", update.downloadUrl, "primary"));
-      actions.append(open("View on GitHub", update.pageUrl, "secondary"));
-      const notes = node("div", "markdown", ...markdown(update.notes || "This release has no notes."));
-      details.replaceChildren(node("strong", "", `What’s new in ${update.version}`), notes, actions);
-      details.hidden = false;
-    }
-  } catch (error) {
-    status.textContent = String(error);
-  } finally {
-    checkButton.disabled = false;
-  }
-});

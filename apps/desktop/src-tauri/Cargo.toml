@@ -19,6 +19,8 @@ tauri-plugin-autostart = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
+# Without its own TLS features it uses the ones of the reqwest above.
+tauri-plugin-updater = { version = "2.14", default-features = false }
 tempfile = "3"
 tokio = { version = "1", features = ["io-std", "io-util", "macros", "net", "process", "rt", "sync", "time"] }
 uuid = { version = "1", features = ["v4", "serde"] }

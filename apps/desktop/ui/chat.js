@@ -10,6 +10,7 @@ import { answeredList, showQuestion } from "./questions.js";
 import { closeSettings, openSettings, settingsOpen, settingsRevision, showSettings } from "./settings.js";
 import { showSuggestions } from "./suggestions.js";
 import { loadImage, renderTimeline, view } from "./timeline.js";
+import { noteDraft, setAnswering } from "./updates.js";
 
 const { core, event } = window.__TAURI__;
 const ask = (name, args) => core.invoke(name, args);
@@ -247,6 +248,8 @@ const ready = (key) => canSend(key) || info(key).state === "checking";
 function updateSend() {
   const key = currentProvider();
   const running = conversations.find((thread) => thread.id === streaming?.id);
+  setAnswering(!!streaming);
+  noteDraft([...drafts.values()].some(({ text, images }) => text.trim() || images.length));
   showStatus({ running: !!streaming, asking: !!asking, name: providerName(running?.provider || key), title: currentThread()?.title || "New thread" });
   renderTriggers();
   updateNotice(key);
@@ -771,10 +774,9 @@ async function addImage(file) {
   reader.onload = () => {
     if (target === active) showError();
     attach(reader.result, target);
-    if (target === active) {
-      updateComposer();
-      prompt.focus();
-    }
+    if (target !== active) return updateSend();
+    updateComposer();
+    prompt.focus();
   };
   reader.onerror = () => showError("Asc could not open this image.");
   reader.readAsDataURL(file);

@@ -34,11 +34,34 @@ struct ActiveRun {
 }
 
 #[derive(Default)]
-pub struct RunState(Mutex<Option<ActiveRun>>);
+struct Runs {
+    active: Option<ActiveRun>,
+    /// Asc is about to restart, so no reply may start.
+    closed: bool,
+}
+
+#[derive(Default)]
+pub struct RunState(Mutex<Runs>);
 
 impl RunState {
+    /// Refuses new replies until `open`. Fails while one is running.
+    pub fn close(&self) -> Result<(), String> {
+        let mut runs = self.0.lock().map_err(|error| error.to_string())?;
+        if runs.active.is_some() {
+            return Err("Asc is still answering. Restart after the reply.".into());
+        }
+        runs.closed = true;
+        Ok(())
+    }
+
+    pub fn open(&self) {
+        if let Ok(mut runs) = self.0.lock() {
+            runs.closed = false;
+        }
+    }
+
     pub fn thread(&self) -> Option<Uuid> {
-        self.0.lock().ok()?.as_ref().map(|run| run.thread)
+        self.0.lock().ok()?.active.as_ref().map(|run| run.thread)
     }
 
     /// The part of the reply received so far, for a window opened in the middle of it.
@@ -46,17 +69,20 @@ impl RunState {
         self.0
             .lock()
             .ok()
-            .and_then(|current| Some(current.as_ref()?.text.clone()))
+            .and_then(|runs| Some(runs.active.as_ref()?.text.clone()))
             .unwrap_or_default()
     }
 
     fn begin(&self, thread: Uuid) -> Result<(RunGuard<'_>, oneshot::Receiver<()>), String> {
-        let mut current = self.0.lock().map_err(|error| error.to_string())?;
-        if current.is_some() {
+        let mut runs = self.0.lock().map_err(|error| error.to_string())?;
+        if runs.closed {
+            return Err("Asc is restarting to update. Try again in a moment.".into());
+        }
+        if runs.active.is_some() {
             return Err("A response is already running.".into());
         }
         let (sender, receiver) = oneshot::channel();
-        *current = Some(ActiveRun {
+        runs.active = Some(ActiveRun {
             thread,
             cancel: Some(sender),
             question: None,
@@ -71,8 +97,8 @@ impl RunState {
         self.0
             .lock()
             .ok()
-            .and_then(|current| {
-                let run = current.as_ref()?;
+            .and_then(|runs| {
+                let run = runs.active.as_ref()?;
                 let question = run.question.as_ref().map(|(question, _)| question.clone());
                 Some((question, run.answered.clone()))
             })
@@ -80,8 +106,8 @@ impl RunState {
     }
 
     pub fn ask(&self, questions: Vec<Question>) -> Result<oneshot::Receiver<Answers>, String> {
-        let mut current = self.0.lock().map_err(|error| error.to_string())?;
-        let run = current.as_mut().ok_or("The reply has ended.")?;
+        let mut runs = self.0.lock().map_err(|error| error.to_string())?;
+        let run = runs.active.as_mut().ok_or("The reply has ended.")?;
         let (sender, receiver) = oneshot::channel();
         let question = Pending {
             id: Uuid::new_v4(),
@@ -93,8 +119,8 @@ impl RunState {
     }
 
     pub fn answer(&self, id: Uuid, answers: Answers) -> Result<(), String> {
-        let mut current = self.0.lock().map_err(|error| error.to_string())?;
-        let run = current.as_mut().ok_or("This question has expired.")?;
+        let mut runs = self.0.lock().map_err(|error| error.to_string())?;
+        let run = runs.active.as_mut().ok_or("This question has expired.")?;
         let (question, sender) = run
             .question
             .take_if(|(question, _)| {
@@ -122,8 +148,8 @@ impl RunState {
     }
 
     pub fn cancel(&self) {
-        if let Ok(mut current) = self.0.lock() {
-            if let Some(sender) = current.as_mut().and_then(|run| run.cancel.take()) {
+        if let Ok(mut runs) = self.0.lock() {
+            if let Some(sender) = runs.active.as_mut().and_then(|run| run.cancel.take()) {
                 let _ = sender.send(());
             }
         }
@@ -134,8 +160,8 @@ struct RunGuard<'a>(&'a RunState);
 
 impl Drop for RunGuard<'_> {
     fn drop(&mut self) {
-        if let Ok(mut current) = self.0 .0.lock() {
-            current.take();
+        if let Ok(mut runs) = self.0 .0.lock() {
+            runs.active.take();
         }
     }
 }
@@ -179,8 +205,8 @@ struct Delta<'a> {
 
 /// Sends the next part of a reply to every open chat.
 pub fn stream(app: &AppHandle, conversation_id: Uuid, text: &str) {
-    if let Ok(mut current) = app.state::<RunState>().0.lock() {
-        if let Some(run) = current.as_mut() {
+    if let Ok(mut runs) = app.state::<RunState>().0.lock() {
+        if let Some(run) = runs.active.as_mut() {
             run.text.push_str(text);
         }
     }
@@ -606,6 +632,18 @@ mod tests {
         assert!(state.begin(Uuid::new_v4()).is_err());
         drop(guard);
         assert!(state.thread().is_none());
+    }
+
+    #[test]
+    fn a_restart_waits_for_the_reply_and_then_blocks_new_ones() {
+        let state = RunState::default();
+        let (guard, _cancel) = state.begin(Uuid::new_v4()).unwrap();
+        assert!(state.close().is_err());
+        drop(guard);
+        state.close().unwrap();
+        assert!(state.begin(Uuid::new_v4()).is_err());
+        state.open();
+        assert!(state.begin(Uuid::new_v4()).is_ok());
     }
 
     #[test]

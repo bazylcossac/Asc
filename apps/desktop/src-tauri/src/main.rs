@@ -227,7 +227,7 @@ fn set_shortcut(app: AppHandle, shortcut: String) -> Result<Settings, String> {
     result
 }
 
-fn setup(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
+fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
     let store = Store::load(app.path().app_local_data_dir()?).map_err(std::io::Error::other)?;
     let settings = store.settings().map_err(std::io::Error::other)?;
     app.manage(store);
@@ -296,9 +296,10 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn Error>> {
 
     bridge::start(app.handle());
     let handle = app.handle().clone();
-    if std::env::args().any(|arg| arg == "--capture") {
+    updates::start(&handle);
+    if !updated && std::env::args().any(|arg| arg == "--capture") {
         capture::start(handle);
-    } else if !std::env::args().any(|arg| arg == "--background") {
+    } else if updated || !std::env::args().any(|arg| arg == "--background") {
         open_chat(&handle)?;
     }
     // The first shortcut then opens the chat as fast as every later one.
@@ -310,11 +311,13 @@ fn main() {
     if bridge::started_by_browser() {
         bridge::relay();
     }
+    // An update restarts Asc with the old arguments, but the user clicked in the window.
+    let updated = updates::just_installed();
     let builder = tauri::Builder::default();
     // A start in the background must not take the keyboard from the app in use.
     #[cfg(target_os = "macos")]
     let builder = builder.activate_ignoring_other_apps(
-        !std::env::args().any(|arg| arg == "--background" || arg == "--capture"),
+        updated || !std::env::args().any(|arg| arg == "--background" || arg == "--capture"),
     );
     let builder = builder
         .plugin(tauri_plugin_single_instance::init(|app, args, _| {
@@ -328,13 +331,15 @@ fn main() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--background"]),
         ))
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(capture::Selection::default())
         .manage(chat::RunState::default())
         .manage(overlay::Overlay::default())
         .manage(questions::Secrets::default())
         .manage(suggestions::Suggesting::default())
         .manage(account::AccountState::default())
-        .manage(install::InstallState::default());
+        .manage(install::InstallState::default())
+        .manage(updates::Updates::default());
     let builder = if wayland() {
         builder
     } else {
@@ -355,10 +360,11 @@ fn main() {
         }
     });
     let app = builder
-        .setup(setup)
+        .setup(move |app| setup(app, updated))
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Destroyed => {
                 dictation::leave(window.app_handle(), window.label());
+                updates::forget_draft(window.app_handle(), window.label());
             }
             _ if !overlay::is_card(window.label()) => {}
             // The page stays loaded, so the next capture opens at once.
@@ -416,7 +422,10 @@ fn main() {
             dictation::start_dictation,
             dictation::stop_dictation,
             dictation::dictation_languages,
+            updates::update_status,
             updates::check_update,
+            updates::install_update,
+            updates::note_draft,
             updates::open_link,
         ])
         .build(tauri::generate_context!())

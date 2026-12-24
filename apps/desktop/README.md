@@ -47,7 +47,9 @@ Historia jest w pliku `conversations.json`. Okna dostają krótki opis każdego 
 
 **Ctrl/Cmd+N** wraca do szkicu nowego wątku, a **Ctrl/Cmd+,** otwiera ustawienia.
 
-Lista modeli pochodzi z zainstalowanego CLI. Gwiazdka dodaje model do ulubionych, a obok wybierasz poziom rozumowania. W rozpoczętym wątku możesz zmienić model tego samego dostawcy. Pierścień przy przycisku wysyłania otwiera zajętość kontekstu, tokeny i szacowany koszt wątku. Zakładka **Limits** pokazuje konta, plan, pozostałe limity i czas ich odnowienia. Kreska na pasku oznacza równomierne tempo zużycia. **Settings → Updates** sprawdza na żądanie nowe wydania w GitHub Releases i otwiera pobieranie instalatora w przeglądarce.
+Lista modeli pochodzi z zainstalowanego CLI. Gwiazdka dodaje model do ulubionych, a obok wybierasz poziom rozumowania. W rozpoczętym wątku możesz zmienić model tego samego dostawcy. Pierścień przy przycisku wysyłania otwiera zajętość kontekstu, tokeny i szacowany koszt wątku. Zakładka **Limits** pokazuje konta, plan, pozostałe limity i czas ich odnowienia. Kreska na pasku oznacza równomierne tempo zużycia.
+
+Asc sam szuka nowej wersji w GitHub Releases, 10 sekund po starcie i potem co 4 godziny, i pobiera ją w tle. O każdej nowej wersji raz informuje mała karta w oknie, a jej przycisk **Update** otwiera **Settings → Updates**. Gdy wersja jest gotowa, w oknie jest też przycisk **Restart to update**. Kliknięcie podmienia aplikację i uruchamia ją ponownie. Przycisk jest nieaktywny, dopóki trwa odpowiedź, a przed utratą niewysłanej wiadomości Asc pyta o zgodę. **Settings → Updates** pokazuje wersję, opis zmian, postęp pobierania i błędy. Instalacja z `.deb` oraz wersje bez pliku `latest.json` (do 0.4.0) wymagają ręcznego pobrania instalatora.
 
 Motyw, ikonę aplikacji i powiększenie zmienisz w **Settings → Appearance**. Domyślny motyw jest ciemny. Do wyboru jest też jasny i osiem motywów w kolorach ikon. **Ctrl/Cmd i +** powiększa widok, **Ctrl/Cmd i −** pomniejsza, a **Ctrl/Cmd+0** wraca do 100%. Działa też Ctrl z kółkiem myszy.
 
@@ -108,7 +110,11 @@ Budowanie bez `--target` używa architektury aktualnej maszyny. Pliki trafiają 
 
 ## Paczki z GitHuba
 
-Workflow **Asc downloads** dołącza paczki desktopowe do artefaktów w zakładce **Actions**. Wysłanie taga `v*` publikuje komplet po udanych buildach jako prerelease w **Releases**. Przed tagiem podnieś wersję w `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` i `src-tauri/tauri.conf.json`. Workflow odrzuci tag niezgodny z wersją. **Check for updates** porównuje ją z tagami i czyta API GitHuba bez logowania, dlatego widzi wydania tylko z publicznego repozytorium. Ten sam workflow buduje ZIP rozszerzenia Chrome.
+Workflow **Asc downloads** dołącza paczki desktopowe do artefaktów w zakładce **Actions**. Wysłanie taga `v*` publikuje komplet po udanych buildach jako prerelease w **Releases**. Przed tagiem podnieś wersję w `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` i `src-tauri/tauri.conf.json`. Workflow odrzuci tag niezgodny z wersją. Asc czyta API GitHuba bez logowania, dlatego widzi wydania tylko z publicznego repozytorium. Ten sam workflow buduje ZIP rozszerzenia Chrome.
+
+Build z taga podpisuje paczki aktualizacji i dołącza do wydania `latest.json` (tworzy go `latest-json.sh`). Asc przyjmuje tylko paczki z podpisem pasującym do klucza publicznego w `tauri.conf.json` i do ogłoszonej wersji. Klucz prywatny i hasło są w sekretach repozytorium `TAURI_SIGNING_PRIVATE_KEY` i `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Bez nich build z taga się nie uda, a zwykłe buildy i pull requesty działają bez klucza. Utrata klucza oznacza, że zainstalowane kopie nie przyjmą kolejnych aktualizacji, więc trzymaj jego kopię zapasową poza repozytorium.
+
+Na macOS paczki nie mają certyfikatu Apple, dlatego po aktualizacji system może ponownie poprosić o zgodę na nagrywanie ekranu i mikrofon.
 
 - Paczki desktopowe mają logowanie do Asc, jeśli w repozytorium są zmienne `ASC_WEB_ORIGIN` i `ASC_PROXY_ORIGIN`.
 - `asc-extension-local.zip` łączy się z lokalnym webem i proxy Asc. Uruchom je przed parowaniem.
