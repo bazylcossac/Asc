@@ -1,4 +1,4 @@
-use crate::{app_icon::AppIcon, questions::Answered, usage::Usage};
+use crate::{app_icon::AppIcon, questions::Answered, synced::Synced, usage::Usage};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{
     fs,
@@ -67,6 +67,8 @@ pub struct Settings {
     /// Autostart was turned on once. Later the choice belongs to the user.
     #[serde(default)]
     pub autostart_offered: bool,
+    #[serde(default)]
+    pub synced: Synced,
 }
 
 impl Default for Settings {
@@ -77,6 +79,7 @@ impl Default for Settings {
             next_capture: NextCapture::default(),
             app_icon: AppIcon::default(),
             autostart_offered: false,
+            synced: Synced::default(),
         }
     }
 }

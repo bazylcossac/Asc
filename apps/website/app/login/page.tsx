@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import AuthScreen from "@/components/AuthScreen/AuthScreen";
 import LoginForm from "@/features/Connect/components/LoginForm";
+import { isDesktopSignIn, safeReturnTo } from "@/utils/extension-client";
 import { readProvider, signInError, signInMethods } from "@/utils/sign-in-methods";
 
 async function LoginContent({
@@ -11,8 +12,12 @@ async function LoginContent({
   const params = await searchParams;
   const methods = signInMethods();
   const chosen = readProvider(params.provider);
+  const returnTo = safeReturnTo(
+    typeof params.returnTo === "string" ? params.returnTo : null,
+  );
   return (
     <LoginForm
+      desktop={isDesktopSignIn(returnTo)}
       githubEnabled={methods.includes("github")}
       chosen={
         chosen && methods.includes(chosen) && !params.error ? chosen : undefined

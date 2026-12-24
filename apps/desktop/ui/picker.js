@@ -1,12 +1,14 @@
 import { cardBottom, fit, overlay } from "./overlay.js";
 import { canSend, effortName, formatCost, formatTokens, icon, info, limitRows, logo, meter, modelName, modelOf, node, planName, providerName, providers } from "./providers.js";
+import { onSynced, saveSetting } from "./synced.js";
 
 const find = (selector) => document.querySelector(selector);
 const popup = find("#model-popup");
 const list = find("#model-list");
 const search = find("#model-search");
 const rail = find("#model-rail");
-const favorites = new Set(JSON.parse(localStorage.getItem("favorites") || "[]"));
+const savedFavorites = () => JSON.parse(localStorage.getItem("favorites") || "[]");
+const favorites = new Set(savedFavorites());
 let tab = "codex";
 let showOlder = false;
 let host;
@@ -96,7 +98,7 @@ function modelRow(provider, model) {
   star.setAttribute("aria-pressed", String(starred));
   star.onclick = () => {
     starred ? favorites.delete(key) : favorites.add(key);
-    localStorage.setItem("favorites", JSON.stringify([...favorites]));
+    saveSetting("favorites", [...favorites]);
     renderModels();
   };
   row.append(pick, star);
@@ -142,11 +144,11 @@ export function renderModels() {
       : tab === "favorites" ? "Star a model to keep it here."
       : disconnected ? `${providerName(tab)} · ${planName(tab)}` : "The provider did not list any models. The default is used.");
     if (disconnected) {
-      const open = node("button", "button secondary", "Open limits");
+      const open = node("button", "button secondary", "Connect");
       open.type = "button";
       open.onclick = () => {
         popup.hidePopover();
-        document.dispatchEvent(new CustomEvent("open-settings", { detail: "limits" }));
+        document.dispatchEvent(new CustomEvent("open-settings", { detail: "providers" }));
       };
       empty.append(open);
     }
@@ -250,3 +252,9 @@ export function renderTriggers() {
   ring.setAttribute("aria-label", label);
   if (popup.matches(":popover-open")) renderModels();
 }
+
+onSynced(["favorites"], () => {
+  favorites.clear();
+  for (const key of savedFavorites()) favorites.add(key);
+  if (popup.matches(":popover-open")) renderModels();
+});

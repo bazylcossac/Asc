@@ -5,22 +5,31 @@ import {
   isRequestId,
   isProof,
   parsePreferences,
+  DASHBOARD_PORT,
   DEFAULT_PREFERENCES,
   DESKTOP_HOST,
   DESKTOP_PORT,
   type Preferences,
+  parseAccountSettings,
 } from "@asc/contracts";
 import { BASE_URL } from "../lib/constants";
 import { createAccountController } from "./account";
 import {
   createMessageRouter,
   isContentScript,
+  isDashboard,
   type MessageSender,
 } from "./router";
 import { createDesktop } from "./desktop";
 import { createCapture } from "./capture";
+import { createTheme } from "./theme";
 import { createIdentityAuthorization, identityRedirectUri } from "./identity";
 import { createTabPairing } from "./tab-pairing";
+
+const WEB_ORIGIN = parseWebOrigin(
+  import.meta.env.VITE_ASC_WEB_ORIGIN || "http://localhost:3000",
+  true,
+);
 
 const ready = (async () => {
   await chrome.storage.local.setAccessLevel({
@@ -52,13 +61,13 @@ async function notifyAccountChange() {
 
 const account = createAccountController({
   deviceLabel: `${navigator.userAgent.includes("Edg/") ? "Edge" : "Chrome"} on ${navigator.userAgent.includes("Windows") ? "Windows" : navigator.userAgent.includes("Mac") ? "macOS" : "Linux"}`,
-  webOrigin: parseWebOrigin(
-    import.meta.env.VITE_ASC_WEB_ORIGIN || "http://localhost:3000",
-    true,
-  ),
+  webOrigin: WEB_ORIGIN,
   apiOrigin: BASE_URL,
   redirectUri: identityRedirectUri(chrome.runtime.id, chrome.identity.getRedirectURL("callback")),
-  accountChanged: notifyAccountChange,
+  accountChanged: async () => {
+    await theme.forget();
+    await notifyAccountChange();
+  },
   authorize: createIdentityAuthorization(
     (options, callback) => chrome.identity.launchWebAuthFlow(options, callback),
     () => chrome.runtime.lastError?.message,
@@ -135,13 +144,14 @@ const account = createAccountController({
     await Promise.all([
       chrome.storage.local.remove("account"),
       chrome.storage.session.remove("access"),
+      theme.forget(),
     ]);
     void notifyAccountChange().catch(() => undefined);
   },
 });
 
 const tabPairing = createTabPairing({
-  webOrigin: parseWebOrigin(import.meta.env.VITE_ASC_WEB_ORIGIN || "http://localhost:3000", true),
+  webOrigin: WEB_ORIGIN,
   redirectUri: identityRedirectUri(chrome.runtime.id, chrome.identity.getRedirectURL("callback")),
   read: async () => (await chrome.storage.session.get("pairingAttempt")).pairingAttempt,
   write: async (attempt) => { await chrome.storage.session.set({ pairingAttempt: attempt }); },
@@ -208,6 +218,10 @@ async function readPreferences(): Promise<Preferences> {
 
 const desktop = createDesktop({
   enabled: async () => (await readPreferences()).desktop,
+  dashboardEnabled: async () => {
+    await ready;
+    return (await readPreferences()).dashboard;
+  },
   connect: () =>
     typeof chrome.runtime.connectNative === "function"
       ? () => chrome.runtime.connectNative(DESKTOP_HOST)
@@ -215,13 +229,21 @@ const desktop = createDesktop({
   lastError: () => chrome.runtime.lastError?.message,
 });
 
+const theme = createTheme({
+  load: async () => {
+    const response = await account.authenticatedRequest("/user/settings");
+    if (!response.ok) throw new Error("Request failed");
+    return parseAccountSettings((await response.json())?.settings)?.theme;
+  },
+  read: async () => (await chrome.storage.local.get("theme")).theme,
+  write: (saved) => chrome.storage.local.set({ theme: saved }),
+  clear: () => chrome.storage.local.remove("theme"),
+});
+
 const router = createMessageRouter(
   {
     extensionId: chrome.runtime.id,
-    webOrigin: parseWebOrigin(
-      import.meta.env.VITE_ASC_WEB_ORIGIN || "http://localhost:3000",
-      true,
-    ),
+    webOrigin: WEB_ORIGIN,
     version: chrome.runtime.getManifest().version,
   },
   {
@@ -267,11 +289,16 @@ const router = createMessageRouter(
     preferences: readPreferences,
     setPreferences: async (change) => {
       const next = { ...(await readPreferences()), ...change };
-      if (!next.desktop) next.provider = "asc";
+      if (!next.desktop) {
+        next.provider = "asc";
+        next.dashboard = false;
+      }
       await chrome.storage.local.set({ preferences: next });
+      if (!next.dashboard) desktop.closeDashboards();
       return readPreferences();
     },
     desktopStatus: desktop.status,
+    theme: theme.read,
     maintenance: async () => {
       const response = await fetch(`${BASE_URL}/settings/maintenance`, {
         cache: "no-store",
@@ -307,6 +334,14 @@ chrome.runtime.onConnect.addListener((port) => {
   if (!isContentScript(port.sender as MessageSender, chrome.runtime.id))
     return port.disconnect();
   desktop.answer(port);
+});
+chrome.runtime.onConnectExternal.addListener((port) => {
+  if (
+    port.name !== DASHBOARD_PORT ||
+    !isDashboard(port.sender as MessageSender, WEB_ORIGIN)
+  )
+    return port.disconnect();
+  desktop.dashboard(port);
 });
 // Chrome owns these shortcuts, so users can change them and conflicts stay unassigned.
 chrome.commands.onCommand.addListener((command, tab) => {

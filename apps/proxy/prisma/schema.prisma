@@ -38,6 +38,15 @@ model user {
   extensionSessions extensionSession[]
   pairingGrants     extensionPairingGrant[]
   devices           device[]
+  settings          accountSettings?
+}
+
+/// Settings that follow the account, see AccountSettings in packages/contracts.
+model accountSettings {
+  userId    String   @id
+  user      user     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  values    Json     @default("{}")
+  updatedAt DateTime @default(now())
 }
 
 model account {

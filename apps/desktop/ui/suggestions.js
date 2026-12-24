@@ -1,4 +1,5 @@
 import { canSend, info, node, outOfUsage } from "./providers.js";
+import { saveSetting } from "./synced.js";
 
 const { core } = window.__TAURI__;
 const fold = document.querySelector("#suggestions");
@@ -15,7 +16,7 @@ let shown;
 let current;
 
 export const suggesting = () => localStorage.getItem("suggestions") !== "off";
-export const setSuggesting = (on) => localStorage.setItem("suggestions", on ? "on" : "off");
+export const setSuggesting = (on) => saveSetting("suggestions", on);
 
 async function request(provider) {
   const asked = shot;

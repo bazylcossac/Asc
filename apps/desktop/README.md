@@ -4,7 +4,7 @@ Z ikony w pasku menu macOS lub zasobniku systemowym otworzysz rozmowy, uruchomis
 
 ## Pierwsze uruchomienie
 
-1. Otwórz zakładkę **Limits**. Jeśli Asc nie wykryje Codexa lub Claude Code, wybierz **Install** przy dostawcy, a potem **Sign in**. Możesz też uruchomić w terminalu `codex login` dla konta ChatGPT lub `claude auth login` dla konta Claude, a następnie odświeżyć status.
+1. Otwórz **Settings → Providers**. Jeśli Asc nie wykryje Codexa lub Claude Code, wybierz **Install** przy dostawcy, a potem **Sign in**. Oficjalny instalator trafia do katalogu użytkownika, bez hasła administratora i bez npm. Możesz też uruchomić w terminalu `codex login` dla konta ChatGPT lub `claude auth login` dla konta Claude, a następnie odświeżyć status.
 2. Otwórz Asc. Przytrzymaj przez sekundę sam **Cmd** na macOS albo **Ctrl** na Windows. Działa też **Cmd+Shift+9** na macOS i **Ctrl+Shift+9** na Windows lub Linux/X11.
 3. Przeciągnij kursor po fragmencie ekranu. Po zwolnieniu przycisku obok zaznaczenia pojawi się nakładka z czatem i miniaturą zrzutu. Esc anuluje zaznaczanie. Na macOS przytrzymana spacja przesuwa zaznaczony fragment. Rogi ramki są zaokrąglone, ale zrzut obejmuje cały prostokąt.
 4. Wybierz model, napisz pytanie i wyślij. Możesz też wkleić obraz lub dołączyć PNG/JPEG z pliku. **Add to thread** przenosi szkic ze zrzutem do wybranej rozmowy i używa jej dostawcy. Pod nowym zrzutem pojawiają się trzy propozycje pytań dobrane do jego treści. W nakładce kliknięcie wysyła pytanie, a w oknie aplikacji wypełnia pole.
@@ -47,7 +47,7 @@ Historia jest w pliku `conversations.json`. Okna dostają krótki opis każdego 
 
 **Ctrl/Cmd+N** wraca do szkicu nowego wątku, a **Ctrl/Cmd+,** otwiera ustawienia.
 
-Lista modeli pochodzi z zainstalowanego CLI. Gwiazdka dodaje model do ulubionych, a obok wybierasz poziom rozumowania. W rozpoczętym wątku możesz zmienić model tego samego dostawcy. Pierścień przy przycisku wysyłania otwiera zajętość kontekstu, tokeny i szacowany koszt wątku. Zakładka **Limits** pokazuje konta, plan, pozostałe limity i czas ich odnowienia. Kreska na pasku oznacza równomierne tempo zużycia.
+Lista modeli pochodzi z zainstalowanego CLI. Gwiazdka dodaje model do ulubionych, a obok wybierasz poziom rozumowania. W rozpoczętym wątku możesz zmienić model tego samego dostawcy. Pierścień przy przycisku wysyłania otwiera zajętość kontekstu, tokeny i szacowany koszt wątku. W **Settings → General → Default models** ustawisz osobno dla Codexa i Claude Code model i poziom rozumowania, od których zaczynają się nowe wątki. Bez tego Asc bierze ostatnio używany model. Nowy wątek zaczyna się u ostatnio używanego dostawcy. Wybór modelu w wątku nie zmienia ustawień domyślnych. **Settings → Providers** pokazuje połączenie z Codexem i Claude Code. OpenRouter i Kilo Code są tam na razie tylko makietą bez działającego połączenia. Zakładka **Limits** pokazuje konta, plan, pozostałe limity i czas ich odnowienia. Kreska na pasku oznacza równomierne tempo zużycia.
 
 Asc sam szuka nowej wersji w GitHub Releases, 10 sekund po starcie i potem co 4 godziny, i pobiera ją w tle. O każdej nowej wersji raz informuje mała karta w oknie, a jej przycisk **Update** otwiera **Settings → Updates**. Gdy wersja jest gotowa, w oknie jest też przycisk **Restart to update**. Kliknięcie podmienia aplikację i uruchamia ją ponownie. Przycisk jest nieaktywny, dopóki trwa odpowiedź, a przed utratą niewysłanej wiadomości Asc pyta o zgodę. **Settings → Updates** pokazuje wersję, opis zmian, postęp pobierania i błędy. Instalacja z `.deb` oraz wersje bez pliku `latest.json` (do 0.4.0) wymagają ręcznego pobrania instalatora.
 
@@ -73,6 +73,10 @@ Przy pierwszym uruchomieniu Asc pokazuje ekran logowania, który można pominą�
 
 Sesja leży w pliku `account.json` w danych aplikacji, na macOS i Linuksie z prawami tylko dla właściciela. Kod jest w `src-tauri/src/account.rs`.
 
+Logowanie otwiera przeglądarkę tylko na czas wyboru konta i wraca do Asc. [Dashboard na stronie](../website/README.md#dashboard) ma własne logowanie i nie zmienia konta w aplikacji.
+
+Po zalogowaniu modele domyślne, motyw, ulubione modele i propozycje pytań są takie same na wszystkich komputerach i w [dashboardzie](../website/README.md#dashboard). Wygrywa ostatnia zmiana każdego ustawienia, a zmiany bez internetu czekają na następną synchronizację. Asc synchronizuje je po starcie, po zmianie i po powrocie do okna, jeśli minęło 5 minut. Skrót, autostart, powiększenie, ikona i język dyktowania dotyczą tylko danego komputera. Kod jest w `src-tauri/src/synced.rs` i `ui/synced.js`.
+
 Adresy serwerów są wbudowywane podczas kompilacji ze zmiennych `ASC_WEB_ORIGIN` i `ASC_PROXY_ORIGIN`. Wersja deweloperska domyślnie używa `http://localhost:3000` i `http://localhost:3002`. Wersja release bez obu zmiennych nie ma logowania.
 
 ## Pytania modelu i prywatne wartości
@@ -86,6 +90,8 @@ Wątki Codexa rozpoczęte przed dodaniem tych narzędzi nie mają ich. Nowe pyta
 ## Pytania z rozszerzenia Chrome
 
 Przy starcie Asc rejestruje się w Chrome, Chromium i Edge bieżącego użytkownika jako odbiorca wiadomości od rozszerzenia Asc. Rozszerzenie łączy się dopiero po włączeniu przełącznika w [jego ustawieniach](../extension/README.md). Chrome uruchamia wtedy drugą kopię programu, która tylko przekazuje wiadomości do działającej aplikacji. Pytanie uruchamia Asc w tle, jeśli jest zamknięte. Kod jest w `src-tauri/src/bridge.rs`.
+
+Tym samym połączeniem działa [dashboard na stronie Asc](../website/README.md#dashboard), po włączeniu osobnego przełącznika w rozszerzeniu. Używa on plików z `ui`, więc zmiana w nich zmienia też dashboard. `src-tauri/src/dashboard.rs` zawiera zamkniętą listę poleceń, które przyjmujemy z przeglądarki. Samo otwarcie strony nie uruchamia Asc, robi to dopiero przycisk **Open Asc Desktop**. Odpowiedź powstaje dalej po zamknięciu karty.
 
 ## Budowanie lokalne
 
@@ -110,7 +116,7 @@ Budowanie bez `--target` używa architektury aktualnej maszyny. Pliki trafiają 
 
 ## Paczki z GitHuba
 
-Workflow **Asc downloads** dołącza paczki desktopowe do artefaktów w zakładce **Actions**. Wysłanie taga `v*` publikuje komplet po udanych buildach jako prerelease w **Releases**. Przed tagiem podnieś wersję w `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` i `src-tauri/tauri.conf.json`. Workflow odrzuci tag niezgodny z wersją. Asc czyta API GitHuba bez logowania, dlatego widzi wydania tylko z publicznego repozytorium. Ten sam workflow buduje ZIP rozszerzenia Chrome.
+Workflow **Asc downloads** dołącza paczki desktopowe do artefaktów w zakładce **Actions**. Wysłanie taga `v*` publikuje komplet po udanych buildach w **Releases** jako najnowsze wydanie. Przed tagiem podnieś wersję w `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` i `src-tauri/tauri.conf.json`. Workflow odrzuci tag niezgodny z wersją. Asc czyta API GitHuba bez logowania, dlatego widzi wydania tylko z publicznego repozytorium. Ten sam workflow buduje ZIP rozszerzenia Chrome.
 
 Build z taga podpisuje paczki aktualizacji i dołącza do wydania `latest.json` (tworzy go `latest-json.sh`). Asc przyjmuje tylko paczki z podpisem pasującym do klucza publicznego w `tauri.conf.json` i do ogłoszonej wersji. Klucz prywatny i hasło są w sekretach repozytorium `TAURI_SIGNING_PRIVATE_KEY` i `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Bez nich build z taga się nie uda, a zwykłe buildy i pull requesty działają bez klucza. Utrata klucza oznacza, że zainstalowane kopie nie przyjmą kolejnych aktualizacji, więc trzymaj jego kopię zapasową poza repozytorium.
 

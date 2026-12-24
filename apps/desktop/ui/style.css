@@ -442,7 +442,23 @@ dialog[open]::backdrop { opacity: 1; }
 .panel-head { display: flex; align-items: center; gap: 6px; }
 .panel-head h2 { margin-right: auto; }
 .card { border: 1px solid var(--border); border-radius: 14px; background: var(--panel); }
-#accounts { display: grid; gap: 12px; }
+.accounts { display: grid; gap: 12px; }
+.settings-view h3 { margin: 6px 0 -6px; font-weight: 500; }
+.setting.provider { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px; }
+.provider .logo { width: 21px; height: 21px; }
+.setting + details { border-top: 1px solid var(--border); }
+summary { list-style: none; cursor: pointer; border-radius: 0 0 14px 14px; }
+summary::-webkit-details-marker { display: none; }
+summary .icon { color: var(--muted); transition: transform .16s var(--ease-out); }
+details[open] summary .icon { transform: rotate(180deg); }
+#provider-defaults .setting { padding: 7px 16px; border: 0; }
+#provider-defaults .setting:last-child { padding-bottom: 14px; }
+#provider-defaults strong { font-weight: 450; color: var(--secondary); }
+.model-select { display: flex; align-items: center; gap: 9px; width: 270px; max-width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--soft); text-align: left; }
+.model-select .logo { width: 15px; height: 15px; }
+.model-select .option-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.model-effort { font-size: 12px; color: var(--muted); }
+.model-select > .icon:last-child { width: 12px; height: 12px; color: var(--muted); }
 .setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 20px; margin: 0; padding: 14px 16px; border: 0; min-width: 0; }
 .setting + .setting { border-top: 1px solid var(--border); }
 .setting strong, .setting legend { font-weight: 550; }
@@ -461,8 +477,12 @@ dialog[open]::backdrop { opacity: 1; }
 .theme-options { clear: both; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
 .theme-option { display: grid; gap: 6px; padding: 5px 5px 6px; font-size: 12px; border: 1px solid transparent; border-radius: 13px; color: var(--secondary); }
 .theme-option[aria-pressed=true] { border-color: var(--focus); background: var(--active); color: var(--foreground); }
-.menu { width: max-content; min-width: 168px; transform-origin: top left; outline: none; }
+.menu { max-height: calc(100vh - 16px); width: max-content; min-width: 168px; transform-origin: top left; outline: none; }
 .menu .option-main > .icon { width: 15px; height: 15px; color: var(--muted); }
+.menu .option-main > .logo.claude { color: #d97757; }
+.menu .option-main > .logo.codex { color: var(--foreground); }
+.menu .option-main > .option-check { margin-left: auto; color: var(--accent); }
+.menu .option-note + .option-check, .menu .option-check + .icon:last-child { margin-left: 0; }
 .menu .option-note { display: inline; margin-left: auto; padding-left: 18px; font-variant-numeric: tabular-nums; }
 .menu .option-main[aria-expanded=true] { background: var(--active); }
 .menu .danger, .menu .danger > .icon { color: var(--error); }
@@ -508,6 +528,9 @@ dialog[open]::backdrop { opacity: 1; }
 .account-details .status { flex-wrap: wrap; }
 .email { font-size: 12px; color: var(--secondary); padding-inline: 4px; border-radius: 4px; overflow-wrap: anywhere; }
 .hidden-email { text-decoration: underline dotted; text-underline-offset: 3px; }
+.command { display: flex; align-items: center; gap: 6px; }
+.command > .button { font-size: 12px; }
+.command > :not(.button) + .button { margin-left: auto; }
 .command code { padding: 3px 7px; border-radius: 6px; background: var(--active); color: var(--foreground); user-select: all; overflow-wrap: anywhere; }
 .limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 16px 32px; align-items: start; }
 .limits .meter { grid-template-columns: minmax(0, 1fr) auto; gap: 7px 10px; font-size: 13px; align-items: baseline; }
@@ -678,7 +701,7 @@ dialog::backdrop { background: #0007; }
   .shell { --width: 240px; --side: 0px; }
   .shell:not(.collapsed) .sidebar { box-shadow: var(--shadow); }
   .setting { grid-template-columns: minmax(0, 1fr); }
-  .setting:has(.switch, .stepper) { grid-template-columns: minmax(0, 1fr) auto; }
+  .setting:has(.switch, .stepper), summary.setting { grid-template-columns: minmax(0, 1fr) auto; }
 }
 @media (max-height: 570px) {
   .side-head { --landscape-height: 30px; }

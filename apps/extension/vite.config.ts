@@ -3,7 +3,7 @@ import react, { reactCompilerPreset } from "@vitejs/plugin-react";
 import babel from "@rolldown/plugin-babel";
 import path, { resolve } from "path";
 import tailwindcss from "@tailwindcss/vite";
-import { extensionBuildSettings } from "./build-settings.ts";
+import { desktopParts, extensionBuildSettings } from "./build-settings.ts";
 
 export default defineConfig(({ mode }) => {
   const settings = extensionBuildSettings(mode);
@@ -13,6 +13,7 @@ export default defineConfig(({ mode }) => {
       react(),
       babel({ presets: [reactCompilerPreset()] }),
       tailwindcss(),
+      desktopParts,
       settings.manifest,
     ],
 

@@ -79,8 +79,7 @@ Dark, light, and eight landscapes, each with its own app icon.
 
 ## Install Asc Desktop
 
-1. Install the [Codex CLI](https://github.com/openai/codex) or [Claude Code](https://code.claude.com/docs/en/overview).
-2. Download Asc from [Releases](https://github.com/bazylcossac/Asc/releases).
+1. Download Asc from [Releases](https://github.com/bazylcossac/Asc/releases).
 
    | System | File |
    | --- | --- |
@@ -88,7 +87,7 @@ Dark, light, and eight landscapes, each with its own app icon.
    | Windows 10 or 11, x64 | `-setup.exe` |
    | Linux x64 | `.deb` or `.AppImage` |
 
-3. Open Asc, go to **Limits**, and choose **Sign in** next to your provider.
+2. Open Asc, go to **Settings → Providers**, and choose **Sign in** next to Codex or Claude Code. **Install** adds the official CLI if you do not have it yet.
 
 The packages have no Apple or Microsoft certificate yet, so your system may warn you when you first open one. On macOS, close the warning, then choose **System Settings → Privacy & Security → Open Anyway**. On Windows, choose **More info → Run anyway**.
 
@@ -101,6 +100,8 @@ The packages have no Apple or Microsoft certificate yet, so your system may warn
 ## Chrome extension
 
 Press <kbd>Alt</kbd>+<kbd>V</kbd>, select part of a web page, and ask about it without leaving the tab. The extension uses an Asc account, or Asc Desktop on the same computer with no Asc account. [More about the extension](apps/extension/README.md)
+
+The dashboard on the Asc website can show the same threads and ask Codex or Claude Code through the extension and Asc Desktop. This is off until you turn on **Use Asc Desktop in the dashboard** in the extension. [More about the dashboard](apps/website/README.md#dashboard)
 
 ## Development
 

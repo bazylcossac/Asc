@@ -7,6 +7,7 @@ mod capture;
 mod chat;
 mod claude;
 mod codex;
+mod dashboard;
 mod dictation;
 mod glass;
 mod hold;
@@ -17,6 +18,7 @@ mod questions;
 mod region;
 mod store;
 mod suggestions;
+mod synced;
 mod threads;
 mod updates;
 mod usage;
@@ -90,12 +92,18 @@ struct Snapshot {
     can_dictate: bool,
     /// This system can draw the overlay as Liquid Glass.
     glass: bool,
+    /// The app exchanges the synced settings with its own account. Otherwise an open
+    /// dashboard does it with the account of the website.
+    account_syncs: bool,
 }
 
 // Commands that touch the disk or a long history run outside the main thread.
 #[tauri::command(async)]
 fn snapshot(window: WebviewWindow, thread: Option<uuid::Uuid>) -> Result<Snapshot, String> {
-    let app = window.app_handle();
+    state_for(window.app_handle(), window.label(), thread)
+}
+
+fn state_for(app: &AppHandle, label: &str, thread: Option<uuid::Uuid>) -> Result<Snapshot, String> {
     let store = app.state::<Store>();
     let (data, messages) = store.view(|data| {
         let open = data
@@ -111,9 +119,7 @@ fn snapshot(window: WebviewWindow, thread: Option<uuid::Uuid>) -> Result<Snapsho
         data,
         messages,
         // The overlay is too small for it and can stay hidden.
-        notice: (window.label() == "main")
-            .then(|| store.take_notice())
-            .flatten(),
+        notice: (label == "main").then(|| store.take_notice()).flatten(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         running_thread: run.thread(),
         running_text: run.text(),
@@ -128,6 +134,7 @@ fn snapshot(window: WebviewWindow, thread: Option<uuid::Uuid>) -> Result<Snapsho
         can_hold: hold::SUPPORTED,
         can_dictate: dictation::SUPPORTED,
         glass: glass::supported(),
+        account_syncs: account::signed_in(app),
     })
 }
 
@@ -295,6 +302,7 @@ fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
     }
 
     bridge::start(app.handle());
+    account::sync(app.handle());
     let handle = app.handle().clone();
     updates::start(&handle);
     if !updated && std::env::args().any(|arg| arg == "--capture") {
@@ -337,6 +345,7 @@ fn main() {
         .manage(overlay::Overlay::default())
         .manage(questions::Secrets::default())
         .manage(suggestions::Suggesting::default())
+        .manage(dashboard::Pages::default())
         .manage(account::AccountState::default())
         .manage(install::InstallState::default())
         .manage(updates::Updates::default());
@@ -365,6 +374,9 @@ fn main() {
             tauri::WindowEvent::Destroyed => {
                 dictation::leave(window.app_handle(), window.label());
                 updates::forget_draft(window.app_handle(), window.label());
+            }
+            tauri::WindowEvent::Focused(true) if window.label() == "main" => {
+                account::sync_if_old(window.app_handle());
             }
             _ if !overlay::is_card(window.label()) => {}
             // The page stays loaded, so the next capture opens at once.
@@ -409,6 +421,7 @@ fn main() {
             chat::delete_thread,
             chat::provider_status,
             chat::sign_in,
+            synced::save_settings,
             install::install_command,
             install::install_cli,
             account::asc_account,

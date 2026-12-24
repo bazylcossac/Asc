@@ -63,6 +63,7 @@ function setup(overrides: Partial<RouterDependencies> = {}) {
       ...change,
     })),
     desktopStatus: mock(async () => ({ running: false })),
+    theme: mock(async () => "glacier"),
     ...overrides,
   };
   return {

@@ -4,6 +4,7 @@ import {
   RPC,
   pairingCallbackCode,
   getRedirectExtensionId,
+  isDesktopRedirect,
   type PairingRequest,
   type RpcRequest,
 } from "@asc/contracts";
@@ -78,4 +79,16 @@ export function safeReturnTo(value: string | null): string {
       url.pathname.startsWith("/dashboard/"))
     ? url.pathname + url.search
     : "/dashboard";
+}
+
+/**
+ * Asc Desktop and the dashboard are separate apps with one kind of account. A sign-in that
+ * the app started ends in the app, so the dashboard and the extension have no part in it.
+ */
+export function isDesktopSignIn(returnTo: string): boolean {
+  const url = new URL(returnTo, "https://asc.invalid");
+  return (
+    url.pathname === "/connect" &&
+    isDesktopRedirect(url.searchParams.get("redirectUri"))
+  );
 }

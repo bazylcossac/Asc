@@ -5,6 +5,10 @@
 //! works once and only together with the PKCE verifier kept here (RFC 8252).
 //! Google's own tokens never leave the website.
 
+use crate::{
+    store::Store,
+    synced::{self, Synced, Values},
+};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,9 +18,9 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::Mutex,
-    time::{Duration, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::{Manager, Url, WebviewWindow};
+use tauri::{AppHandle, Manager, Url, WebviewWindow};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -25,6 +29,8 @@ use tokio::{
 };
 use uuid::Uuid;
 
+/// Another computer can change a setting while this app stays open.
+const SYNC_AGE: Duration = Duration::from_secs(5 * 60);
 const SIGN_IN_TIME: Duration = Duration::from_secs(300);
 const OFFLINE: &str = "Could not reach Asc. Check your connection and try again.";
 
@@ -225,6 +231,27 @@ impl Client {
         }
     }
 
+    /// Reads the account's settings and sends what `outgoing` picks for them. Returns the
+    /// settings that the account has now, and what was sent.
+    async fn exchange_settings(
+        &self,
+        outgoing: impl FnOnce(&Values) -> Result<Values, Failure>,
+    ) -> Result<(Values, Values), Failure> {
+        let settings = |mut reply: Value| {
+            serde_json::from_value(reply["settings"].take()).map_err(|_| Failure::Unreachable)
+        };
+        let token = self.access_token().await?;
+        let path = "/user/settings";
+        let account = settings(self.send(path, None, Some(&token)).await?)?;
+        let sent = outgoing(&account)?;
+        if sent.is_empty() {
+            return Ok((account, sent));
+        }
+        let body = json!({"settings": sent});
+        let account = settings(self.send(path, Some(body), Some(&token)).await?)?;
+        Ok((account, sent))
+    }
+
     async fn sign_out(&self) -> Result<(), String> {
         let revoke = async {
             let token = self.access_token().await?;
@@ -400,13 +427,18 @@ pub struct AccountState {
     /// Dropping the sender ends the sign-in that waits for the browser.
     pending: Mutex<Option<oneshot::Sender<()>>>,
     access: tokio::sync::Mutex<()>,
+    synced_at: Mutex<Option<Instant>>,
 }
 
 fn client(window: &WebviewWindow) -> Result<Option<Client>, String> {
     if window.label() != "main" {
         return Err("Chat window required.".into());
     }
-    let root = window
+    client_of(window.app_handle())
+}
+
+fn client_of(app: &AppHandle) -> Result<Option<Client>, String> {
+    let root = app
         .path()
         .app_local_data_dir()
         .map_err(|error| error.to_string())?;
@@ -464,6 +496,7 @@ pub async fn asc_sign_in(window: WebviewWindow, provider: String) -> Result<bool
             result.map_err(|_| "Sign-in took too long. Try again.")??;
         }
     }
+    sync(&app);
     let _ = crate::open_chat(&app);
     Ok(true)
 }
@@ -482,7 +515,56 @@ pub async fn asc_sign_out(window: WebviewWindow) -> Result<(), String> {
     };
     let state = window.state::<AccountState>();
     let _access = state.access.lock().await;
-    client.sign_out().await
+    client.sign_out().await?;
+    synced::update(window.app_handle(), Synced::forget_changes).map(drop)
+}
+
+pub fn signed_in(app: &AppHandle) -> bool {
+    matches!(client_of(app), Ok(Some(client)) if client.read().credentials.is_some())
+}
+
+/// Exchanges the synced settings with the account. Without a connection the changes wait
+/// for the next time.
+pub fn sync(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let Ok(Some(client)) = client_of(&app) else {
+            return;
+        };
+        let state = app.state::<AccountState>();
+        // Signing in to another account has to wait, or it would receive these settings.
+        let _access = state.access.lock().await;
+        if client.read().credentials.is_none() {
+            return;
+        }
+        if let Ok(mut time) = state.synced_at.lock() {
+            time.replace(Instant::now());
+        }
+        let store = app.state::<Store>();
+        let outgoing = |account: &Values| {
+            let settings = store.settings().map_err(|_| Failure::Unreachable)?;
+            Ok(settings.synced.outgoing(account))
+        };
+        match client.exchange_settings(outgoing).await {
+            Ok((account, sent)) => {
+                if let Err(error) = synced::update(&app, |synced| synced.merge(account, &sent)) {
+                    eprintln!("Asc could not save the settings of the account: {error}");
+                }
+            }
+            Err(_) => eprintln!("Asc could not sync the settings with the account."),
+        }
+    });
+}
+
+pub fn sync_if_old(app: &AppHandle) {
+    let state = app.state::<AccountState>();
+    let recent = state
+        .synced_at
+        .lock()
+        .is_ok_and(|time| time.is_some_and(|time| time.elapsed() < SYNC_AGE));
+    if !recent {
+        sync(app);
+    }
 }
 
 #[cfg(test)]
@@ -653,6 +735,39 @@ mod tests {
         let requests = requests.await.unwrap();
         assert!(requests[0].contains(r#"{"refreshToken":"old"}"#));
         assert!(requests[1].contains("Bearer access-for-new"));
+    }
+
+    #[tokio::test]
+    async fn settings_are_read_first_and_only_changes_are_sent() {
+        let root = tempfile::tempdir().unwrap();
+        let reply = |settings: Value| (200, json!({"settings": settings}));
+        let (proxy, requests) = server(vec![
+            reply(json!({"theme": "dark"})),
+            reply(json!({"theme": "dark", "suggestions": false})),
+            reply(json!({"theme": "dark"})),
+        ])
+        .await;
+        let client = client_for(proxy, root.path());
+        save(&client, now() + 600_000);
+        let change: Values = serde_json::from_value(json!({"suggestions": false})).unwrap();
+        let exchange = client.exchange_settings(|account| {
+            assert_eq!(account["theme"], "dark");
+            Ok(change.clone())
+        });
+        let Ok((account, sent)) = exchange.await else {
+            panic!("the exchange failed");
+        };
+        assert_eq!(account["suggestions"], false);
+        assert_eq!(sent, change);
+        assert!(client
+            .exchange_settings(|_| Ok(Values::new()))
+            .await
+            .is_ok());
+        let requests = requests.await.unwrap();
+        assert!(requests[0].starts_with("GET /user/settings "));
+        assert!(requests[1].starts_with("POST /user/settings "));
+        assert!(requests[1].ends_with(r#"{"settings":{"suggestions":false}}"#));
+        assert_eq!(requests.len(), 3);
     }
 
     #[tokio::test]

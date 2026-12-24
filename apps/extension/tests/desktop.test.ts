@@ -181,6 +181,7 @@ describe("preferences", () => {
   test("only the private extension page can turn the bridge on", async () => {
     const setPreferences = mock(async () => ({
       desktop: true,
+      dashboard: false,
       provider: "codex" as const,
     }));
     const router = createMessageRouter(
@@ -189,6 +190,9 @@ describe("preferences", () => {
     );
     expect(
       await router.internal(request({ desktop: true }), content),
+    ).toMatchObject({ ok: false, error: "FORBIDDEN" });
+    expect(
+      await router.internal(request({ dashboard: true }), content),
     ).toMatchObject({ ok: false, error: "FORBIDDEN" });
     expect(setPreferences).not.toHaveBeenCalled();
     expect(
@@ -200,7 +204,19 @@ describe("preferences", () => {
   });
 
   test("default to the browser-only service", () => {
-    expect(DEFAULT_PREFERENCES).toEqual({ desktop: false, provider: "asc" });
+    expect(DEFAULT_PREFERENCES).toEqual({
+      desktop: false,
+      dashboard: false,
+      provider: "asc",
+    });
+    expect(parsePreferences({ desktop: true, provider: "codex" })).toEqual({
+      desktop: true,
+      dashboard: false,
+      provider: "codex",
+    });
+    expect(
+      parsePreferences({ desktop: false, dashboard: true, provider: "asc" }),
+    ).toBeUndefined();
     expect(
       parsePreferences({ desktop: false, provider: "codex" }),
     ).toBeUndefined();

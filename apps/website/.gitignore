@@ -20,6 +20,7 @@
 # production
 /build
 /public/downloads/
+/public/dashboard-ui/
 
 # misc
 .DS_Store

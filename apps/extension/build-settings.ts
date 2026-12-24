@@ -1,7 +1,38 @@
 import { loadEnv, type Plugin } from "vite";
 import { readFile, writeFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseWebOrigin } from "@asc/contracts";
+
+const desktopUi = resolve(import.meta.dirname, "../desktop/ui");
+const ICONS = "attach capture check claude close codex copy down min new settings up".split(" ");
+
+/** Lets the window on a page use the styles, Markdown and icons of Asc Desktop. */
+export const desktopParts = {
+  name: "asc-desktop-ui",
+  config: () => ({ resolve: { alias: { "@desktop": desktopUi } } }),
+  resolveId: (id) => (id === "virtual:asc-icons" ? `\0${id}` : undefined),
+  load(id) {
+    if (id !== "\0virtual:asc-icons") return;
+    const file = resolve(desktopUi, "index.html");
+    this.addWatchFile(file);
+    const page = readFileSync(file, "utf8");
+    // A silent miss would leave an empty button.
+    const find = (pattern: RegExp) => {
+      const [text, part] = pattern.exec(page) ?? [];
+      if (!text) throw new Error(`apps/desktop/ui/index.html has no ${pattern}`);
+      return part ?? text;
+    };
+    const brand = find(/<svg class="brand"[^>]*>(.*?)<\/svg>/s);
+    const symbols = [
+      ...ICONS.map((name) =>
+        find(new RegExp(`<symbol id="i-${name}".*?</symbol>`, "s")),
+      ),
+      `<symbol id="i-asc" viewBox="0 0 224 108">${brand}</symbol>`,
+    ];
+    return `export default ${JSON.stringify(symbols.join(""))}`;
+  },
+} satisfies Plugin;
 
 export function extensionBuildSettings(mode: string) {
   const environment = loadEnv(mode, import.meta.dirname, "VITE_");

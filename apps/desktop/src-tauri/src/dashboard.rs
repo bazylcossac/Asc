@@ -1,0 +1,356 @@
+//! Lets the Asc dashboard in the browser work with this app.
+//!
+//! The dashboard is the page of the desktop window with another way to reach this code.
+//! Its calls come through the extension over one connection. `Command` is the full list of
+//! what a page may do. It leaves out what installs programs, changes the system or reads
+//! private values.
+
+use crate::{
+    account,
+    bridge::{read_frame, write_frame, MAX_REPLY},
+    capture,
+    chat::{self, RunState},
+    questions::Answers,
+    state_for,
+    store::Provider,
+    suggestions::{self, Suggesting},
+    synced::{self, Values},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::{collections::HashMap, sync::Mutex};
+use tauri::{AppHandle, Listener, Manager};
+use tokio::{
+    io::{AsyncRead, AsyncWrite},
+    sync::mpsc,
+};
+use uuid::Uuid;
+
+const PREFIX: &str = "dashboard-";
+/// Quotes and backslashes can double a part when it becomes a JSON string.
+const PART: usize = MAX_REPLY / 2 - 1024;
+/// An event is a part of no call.
+const EVENT: u32 = 0;
+const EVENTS: [&str; 5] = [
+    "asc:delta",
+    "asc:conversations-changed",
+    "asc:capture-ready",
+    "asc:capture-error",
+    "asc:settings",
+];
+
+pub fn is_page(label: &str) -> bool {
+    label.starts_with(PREFIX)
+}
+
+/// The open pages, each with the thread it asked in last.
+#[derive(Default)]
+pub struct Pages(Mutex<HashMap<String, Option<Uuid>>>);
+
+impl Pages {
+    fn set(&self, label: &str, thread: Option<Uuid>) {
+        if let Ok(mut pages) = self.0.lock() {
+            pages.insert(label.to_owned(), thread);
+        }
+    }
+
+    fn close(&self, label: &str) {
+        if let Ok(mut pages) = self.0.lock() {
+            pages.remove(label);
+        }
+    }
+
+    /// True while the page that asked in this thread is still open.
+    pub fn asked(&self, thread: Uuid) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|pages| pages.values().any(|asked| *asked == Some(thread)))
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(
+    tag = "command",
+    content = "args",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+enum Command {
+    Snapshot {
+        thread: Option<Uuid>,
+    },
+    ReadThread {
+        id: Uuid,
+    },
+    SearchThreads {
+        query: String,
+    },
+    ReadImage {
+        id: Uuid,
+    },
+    EditThread {
+        id: Uuid,
+        title: Option<String>,
+        pinned: Option<bool>,
+        snooze_hours: Option<u64>,
+    },
+    DeleteThread {
+        id: Uuid,
+    },
+    ProviderStatus {
+        provider: Provider,
+    },
+    SignIn {
+        provider: Provider,
+    },
+    SendMessage {
+        conversation_id: Uuid,
+        request: chat::Request,
+    },
+    CancelMessage,
+    AnswerQuestion {
+        id: Uuid,
+        answers: Answers,
+    },
+    SuggestQuestions {
+        provider: Provider,
+        image: String,
+        language: String,
+    },
+    SaveSettings {
+        values: Values,
+        adopted: bool,
+    },
+    /// The page exchanged the settings with the website's account. See `account_syncs`.
+    MergeSettings {
+        values: Values,
+        sent: Values,
+    },
+    BeginCapture,
+    TakeCapture,
+    TakeCaptureError,
+}
+
+#[derive(Deserialize)]
+struct Call {
+    id: u32,
+    #[serde(flatten)]
+    command: Value,
+}
+
+fn value(result: Result<impl Serialize, String>) -> Result<Value, String> {
+    serde_json::to_value(result?).map_err(|error| error.to_string())
+}
+
+async fn run(app: &AppHandle, label: &str, command: Command) -> Result<Value, String> {
+    match command {
+        Command::Snapshot { thread } => value(state_for(app, label, thread)),
+        Command::ReadThread { id } => value(chat::messages(app, id)),
+        Command::SearchThreads { query } => value(chat::search(app, &query)),
+        Command::ReadImage { id } => value(chat::image(app, id)),
+        Command::EditThread {
+            id,
+            title,
+            pinned,
+            snooze_hours,
+        } => value(chat::change(app, id, title, pinned, snooze_hours)),
+        Command::DeleteThread { id } => value(chat::remove(app, id)),
+        Command::ProviderStatus { provider } => value(chat::check(app, provider).await),
+        Command::SignIn { provider } => value(chat::log_in(app, provider).await),
+        Command::SendMessage {
+            conversation_id,
+            request,
+        } => {
+            app.state::<Pages>().set(label, Some(conversation_id));
+            app.state::<Suggesting>().stop(label);
+            value(
+                chat::ask(app, conversation_id, request)
+                    .await
+                    .map(|_| Value::Null),
+            )
+        }
+        Command::CancelMessage => {
+            app.state::<RunState>().cancel();
+            Ok(Value::Null)
+        }
+        Command::AnswerQuestion { id, answers } => {
+            value(app.state::<RunState>().answer(id, answers))
+        }
+        Command::SuggestQuestions {
+            provider,
+            image,
+            language,
+        } => value(suggestions::suggest(app, label, provider, image, language).await),
+        Command::SaveSettings { values, adopted } => value(synced::save(app, values, adopted)),
+        Command::MergeSettings { values, sent } => {
+            // The app's own account may have come in between.
+            if account::signed_in(app) {
+                return Ok(Value::Null);
+            }
+            value(synced::update(app, |synced| synced.merge(values, &sent)))
+        }
+        Command::BeginCapture => {
+            capture::start_for(app.clone(), label.to_owned());
+            Ok(Value::Null)
+        }
+        Command::TakeCapture => value(Ok(capture::take(app, label))),
+        Command::TakeCaptureError => value(Ok(capture::take_error(app, label))),
+    }
+}
+
+/// Cuts a reply into frames that Chrome accepts. The page joins the text and reads it as JSON.
+fn parts(id: u32, text: &str) -> Vec<Vec<u8>> {
+    let mut rest = text;
+    let mut frames = Vec::new();
+    loop {
+        let (part, next) = rest.split_at(rest.floor_char_boundary(PART));
+        rest = next;
+        let last = rest.is_empty();
+        let frame = json!({"type": "part", "id": id, "text": part, "last": last});
+        frames.push(frame.to_string().into_bytes());
+        if last {
+            return frames;
+        }
+    }
+}
+
+/// Serves one open page until it closes. Replies already started go on without it.
+pub async fn serve(
+    app: &AppHandle,
+    mut from: impl AsyncRead + Unpin,
+    to: &mut (impl AsyncWrite + Unpin),
+) -> std::io::Result<()> {
+    let label = format!("{PREFIX}{}", Uuid::new_v4());
+    let (sender, mut replies) = mpsc::unbounded_channel::<(u32, String)>();
+    app.state::<Pages>().set(&label, None);
+    account::sync_if_old(app);
+    let listeners = EVENTS.map(|name| {
+        let sender = sender.clone();
+        app.listen_any(name, move |event| {
+            let payload = event.payload();
+            let text = format!(r#"{{"event":"{name}","payload":{payload}}}"#);
+            let _ = sender.send((EVENT, text));
+        })
+    });
+    let write = async {
+        let ready = json!({"type": "ready", "version": env!("CARGO_PKG_VERSION")});
+        write_frame(to, ready.to_string().as_bytes()).await?;
+        while let Some((id, text)) = replies.recv().await {
+            for frame in parts(id, &text) {
+                write_frame(to, &frame).await?;
+            }
+        }
+        Ok(())
+    };
+    let read = async {
+        loop {
+            let frame = read_frame(&mut from).await?;
+            let call: Call = serde_json::from_slice(&frame)?;
+            let (app, label, sender) = (app.clone(), label.clone(), sender.clone());
+            tauri::async_runtime::spawn(async move {
+                let result = match serde_json::from_value(call.command) {
+                    Ok(command) => run(&app, &label, command).await,
+                    Err(_) => Err("This version of Asc Desktop cannot do that.".into()),
+                };
+                let text = match result {
+                    Ok(result) => json!({"ok": true, "result": result}),
+                    Err(error) => json!({"ok": false, "error": error}),
+                };
+                let _ = sender.send((call.id, text.to_string()));
+            });
+        }
+    };
+    let result = tokio::select! {
+        result = write => result,
+        result = read => result,
+    };
+    for listener in listeners {
+        app.unlisten(listener);
+    }
+    app.state::<Pages>().close(&label);
+    app.state::<Suggesting>().stop(&label);
+    result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn command(value: Value) -> Option<Command> {
+        let call: Call = serde_json::from_value(value).unwrap();
+        assert_eq!(call.id, 7);
+        serde_json::from_value(call.command).ok()
+    }
+
+    #[test]
+    fn a_long_reply_arrives_whole_in_frames_that_chrome_accepts() {
+        for text in [
+            String::new(),
+            "short".into(),
+            "\"\\".repeat(PART),
+            "żółć".repeat(PART / 3),
+        ] {
+            let frames = parts(7, &text);
+            let mut joined = String::new();
+            for (index, frame) in frames.iter().enumerate() {
+                assert!(frame.len() <= MAX_REPLY);
+                let frame: Value = serde_json::from_slice(frame).unwrap();
+                assert_eq!(frame["id"], 7);
+                assert_eq!(frame["last"], index == frames.len() - 1);
+                joined.push_str(frame["text"].as_str().unwrap());
+            }
+            assert!(joined == text);
+        }
+    }
+
+    #[test]
+    fn reads_the_calls_of_the_page() {
+        let id = Uuid::new_v4();
+        let snooze =
+            json!({"id": 7, "command": "edit_thread", "args": {"id": id, "snoozeHours": 3}});
+        assert!(matches!(
+            command(snooze),
+            Some(Command::EditThread {
+                snooze_hours: Some(3),
+                title: None,
+                ..
+            })
+        ));
+        let send = json!({"id": 7, "command": "send_message", "args": {
+            "conversationId": id,
+            "request": {"provider": "claude", "text": "Hi", "images": [], "model": null, "effort": null}
+        }});
+        assert!(matches!(command(send), Some(Command::SendMessage { .. })));
+        let stop = json!({"id": 7, "command": "cancel_message"});
+        assert!(matches!(command(stop), Some(Command::CancelMessage)));
+    }
+
+    #[test]
+    fn a_page_cannot_install_change_the_system_or_read_private_values() {
+        for name in [
+            "install_cli",
+            "asc_account",
+            "asc_sign_out",
+            "fill_secrets",
+            "set_shortcut",
+            "set_autostart",
+            "open_link",
+            "open_in_app",
+        ] {
+            let args = json!({"provider": "claude", "text": "", "url": "https://asc.example"});
+            assert!(command(json!({"id": 7, "command": name, "args": args})).is_none());
+        }
+    }
+
+    #[test]
+    fn a_question_stays_on_the_page_only_while_it_is_open() {
+        let pages = Pages::default();
+        let thread = Uuid::new_v4();
+        pages.set("dashboard-1", None);
+        assert!(!pages.asked(thread));
+        pages.set("dashboard-1", Some(thread));
+        assert!(pages.asked(thread));
+        pages.close("dashboard-1");
+        assert!(!pages.asked(thread));
+    }
+}

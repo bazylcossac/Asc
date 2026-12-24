@@ -1,0 +1,227 @@
+//! Settings that follow the Asc account: default models, theme, suggestions and favorites.
+//!
+//! This is their one copy on the computer. The window, the dashboard and questions from the
+//! browser extension all use it, also without an account. `account.rs` exchanges it with the
+//! server. The last change of each setting wins. Shortcuts and the like stay on the computer.
+
+use crate::{
+    account,
+    store::{Provider, Store},
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Mutex,
+};
+use tauri::{AppHandle, Emitter, Manager};
+
+pub type Values = BTreeMap<String, Value>;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Synced {
+    values: Values,
+    /// Changed here, and not yet in the account.
+    pending: BTreeSet<String>,
+}
+
+fn name(value: &Value, length: usize) -> bool {
+    value
+        .as_str()
+        .is_some_and(|text| !text.is_empty() && text.len() <= length)
+}
+
+/// The same list as `parseAccountSettings` in `packages/contracts`.
+fn valid(key: &str, value: &Value) -> bool {
+    match key {
+        "model:codex" | "model:claude" => {
+            value.is_null()
+                || value.as_object().is_some_and(|choice| {
+                    choice.len() == 2
+                        && name(&value["model"], 120)
+                        && choice
+                            .get("effort")
+                            .is_some_and(|effort| effort.is_null() || name(effort, 40))
+                })
+        }
+        "theme" => name(value, 40),
+        "suggestions" => value.is_boolean(),
+        "favorites" => value
+            .as_array()
+            .is_some_and(|list| list.len() <= 50 && list.iter().all(|item| name(item, 140))),
+        _ => false,
+    }
+}
+
+impl Synced {
+    /// `adopted` values come from an older version of the app. The account's win over them.
+    fn change(&mut self, values: Values, adopted: bool) -> Result<(), String> {
+        if !values.iter().all(|(key, value)| valid(key, value)) {
+            return Err("Asc cannot save this setting.".into());
+        }
+        if adopted {
+            for (key, value) in values {
+                self.values.entry(key).or_insert(value);
+            }
+        } else {
+            self.pending.extend(values.keys().cloned());
+            self.values.extend(values);
+        }
+        Ok(())
+    }
+
+    /// What the account has to learn: changes made here, and settings it never had.
+    pub fn outgoing(&self, account: &Values) -> Values {
+        let new = |key: &String| self.pending.contains(key) || !account.contains_key(key);
+        let values = self.values.iter().filter(|(key, _)| new(key));
+        values
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    }
+
+    /// Takes the account's settings over after it received `sent`.
+    pub fn merge(&mut self, account: Values, sent: &Values) {
+        // The user can change a setting again while the earlier value is on its way.
+        self.pending
+            .retain(|key| sent.get(key) != self.values.get(key));
+        for (key, value) in account {
+            // A newer version of Asc can keep settings that this one does not know.
+            if !self.pending.contains(&key) && valid(&key, &value) {
+                self.values.insert(key, value);
+            }
+        }
+    }
+
+    /// The changes belong to the account that was signed in.
+    pub fn forget_changes(&mut self) {
+        self.pending.clear();
+    }
+
+    /// The model and effort that every new thread of this provider starts with.
+    pub fn default_model(&self, provider: Provider) -> Option<(String, Option<String>)> {
+        let choice = self.values.get(match provider {
+            Provider::Codex => "model:codex",
+            Provider::Claude => "model:claude",
+        })?;
+        let effort = choice["effort"].as_str().map(str::to_owned);
+        Some((choice["model"].as_str()?.to_owned(), effort))
+    }
+}
+
+/// Saves a change of these settings and shows it in every window and open dashboard.
+pub fn update(app: &AppHandle, change: impl FnOnce(&mut Synced)) -> Result<Synced, String> {
+    // A window and the account can change different settings at the same moment.
+    static CHANGING: Mutex<()> = Mutex::new(());
+    let _changing = CHANGING.lock().map_err(|error| error.to_string())?;
+    let store = app.state::<Store>();
+    let before = store.settings()?.synced;
+    let mut after = before.clone();
+    change(&mut after);
+    // Every save writes the whole history.
+    if after != before {
+        store.update(|data| {
+            data.settings.synced = after.clone();
+            Ok(())
+        })?;
+    }
+    if after.values != before.values {
+        let _ = app.emit("asc:settings", &after.values);
+    }
+    Ok(after)
+}
+
+pub fn save(app: &AppHandle, values: Values, adopted: bool) -> Result<Synced, String> {
+    let mut result = Ok(());
+    let saved = update(app, |synced| result = synced.change(values, adopted))?;
+    result?;
+    account::sync(app);
+    Ok(saved)
+}
+
+#[tauri::command(async)]
+pub fn save_settings(app: AppHandle, values: Values, adopted: bool) -> Result<Synced, String> {
+    save(&app, values, adopted)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn values(value: Value) -> Values {
+        serde_json::from_value(value).unwrap()
+    }
+
+    fn saved(value: Value) -> Synced {
+        let mut synced = Synced::default();
+        synced.change(values(value), false).unwrap();
+        synced
+    }
+
+    #[test]
+    fn the_last_change_of_each_setting_wins() {
+        let model = json!({"model": "gpt-6.1-sol", "effort": "high"});
+        let mut here = saved(json!({"theme": "light"}));
+        let account = values(json!({"theme": "dark", "model:codex": model}));
+        let sent = here.outgoing(&account);
+        assert_eq!(sent, values(json!({"theme": "light"})));
+        here.merge(
+            values(json!({"theme": "light", "model:codex": model})),
+            &sent,
+        );
+        assert!(here.pending.is_empty());
+        assert_eq!(
+            here.default_model(Provider::Codex),
+            Some(("gpt-6.1-sol".into(), Some("high".into())))
+        );
+        // Another computer changes both, and this one follows.
+        let later = values(json!({"theme": "sakura", "model:codex": null}));
+        assert!(here.outgoing(&later).is_empty());
+        here.merge(later, &Values::new());
+        assert_eq!(here.values["theme"], "sakura");
+        assert_eq!(here.default_model(Provider::Codex), None);
+    }
+
+    #[test]
+    fn a_change_during_the_exchange_is_kept_for_the_next_one() {
+        let mut here = saved(json!({"theme": "light"}));
+        let sent = here.outgoing(&Values::new());
+        here.change(values(json!({"theme": "aurora"})), false)
+            .unwrap();
+        here.merge(sent.clone(), &sent);
+        assert_eq!(here.values["theme"], "aurora");
+        assert_eq!(here.outgoing(&sent), values(json!({"theme": "aurora"})));
+    }
+
+    #[test]
+    fn values_of_an_older_version_fill_only_what_the_account_lacks() {
+        let mut here = Synced::default();
+        let old = json!({"theme": "light", "suggestions": false});
+        here.change(values(old), true).unwrap();
+        let account = values(json!({"theme": "dark"}));
+        assert_eq!(
+            here.outgoing(&account),
+            values(json!({"suggestions": false}))
+        );
+    }
+
+    #[test]
+    fn unknown_or_damaged_settings_are_refused() {
+        for wrong in [
+            json!({"shortcut": "CommandOrControl+9"}),
+            json!({"model:codex": {"model": "x"}}),
+            json!({"model:codex": {"model": "x", "effort": null, "more": 1}}),
+            json!({"suggestions": "off"}),
+            json!({"favorites": vec!["x"; 51]}),
+        ] {
+            assert!(Synced::default().change(values(wrong), false).is_err());
+        }
+        let mut here = Synced::default();
+        here.merge(
+            values(json!({"from the future": 1, "theme": 5})),
+            &Values::new(),
+        );
+        assert!(here.values.is_empty());
+    }
+}

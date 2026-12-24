@@ -31,6 +31,8 @@ Rozszerzenie powinno działać bez zainstalowanego desktopu. Po zaznaczeniu frag
 
 Dashboard ma powtarzać układ i zachowanie głównego okna desktopowego. Wspólne elementy to lista wątków, skróty w obrębie aplikacji, wyszukiwanie, podgląd załącznika, rozmowa i pole wiadomości. Po stronie przeglądarki odpadają przyciski systemowe okna, autostart i obsługa lokalnego CLI. Link do konkretnego wątku otwiera od razu tę rozmowę. Dostępne modele wynikają z uprawnień konta i połączeń obsługiwanych na danej platformie.
 
+Wdrożono wariant lokalny: dashboard używa interfejsu desktopu i przez rozszerzenie pokazuje wątki zapisane na tym samym komputerze. [Opis i wymagania](../apps/website/README.md#dashboard). Dashboard bez Asc Desktop oraz linki do konkretnego wątku pozostają planem.
+
 ## Proponowana synchronizacja
 
 1. **Rozszerzenie i dashboard.** Panel przekazuje zatwierdzoną wiadomość przez proces tła rozszerzenia do Asc Proxy. Serwer przyjmuje ją raz, zapisuje stan i obsługuje odpowiedź niezależnie od czasu życia karty. Dashboard korzysta z tej samej historii konta. Zamknięcie karty i ponowne połączenie powinny odtwarzać wynik bez ponownego naliczenia zapytania.
@@ -38,4 +40,4 @@ Dashboard ma powtarzać układ i zachowanie głównego okna desktopowego. Wspól
 3. **Wspólny kontrakt.** Stałe identyfikatory wątku, wiadomości i operacji wysłania, źródło wiadomości, dostawca, czas aktualizacji i stan odpowiedzi. Powtórzenie operacji po zerwaniu połączenia zwraca istniejący wynik. Zmiana nazwy lub przypięcie są osobnymi operacjami. Przed synchronizacją trzeba ustalić rozwiązywanie konfliktów, okres przechowywania obrazów i usuwanie kopii na urządzeniach.
 4. **Opcjonalny most lokalny.** Dopiero gdy użytkownik wybierze połączenie z desktopem, rozszerzenie może zlecić wysyłkę lokalnemu procesowi przez Native Messaging. Dla tej wiadomości działa tylko jedna ścieżka. Gdy desktop jest niedostępny, użytkownik może świadomie wybrać innego dostawcę.
 
-W tej iteracji zmienia się wyłącznie desktop. Panel rozszerzenia, dashboard, synchronizacja, most i serwerowa obsługa historii pozostają planem.
+Most lokalny działa dla pytań z rozszerzenia i dla dashboardu. Synchronizacja i serwerowa obsługa historii pozostają planem.

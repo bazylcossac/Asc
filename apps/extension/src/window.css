@@ -1,0 +1,18 @@
+/* What a web page needs on top of the styles of Asc Desktop from apps/desktop/ui. */
+.asc-root { color: var(--foreground); }
+.asc-root .capture-surface { position: fixed; inset: 0; pointer-events: auto; }
+.asc-root .card-place { position: fixed; z-index: 0; overflow: visible; pointer-events: auto; }
+.asc-root .shell { max-width: calc(100vw - 28px); max-height: min(620px, 72vh); }
+.asc-root :is(.titlebar, .pill) { cursor: default; touch-action: none; }
+.asc-root .titlebar .brand { flex: none; width: 24px; margin: 0 9px 0 6px; color: var(--foreground); }
+.asc-root .pill .brand { width: 24px; color: var(--foreground); }
+.asc-root .messages:has(+ #preview[hidden]) .transcript { padding-top: 6px; }
+.asc-root .attached { min-width: 0; }
+.asc-root .page-address { max-width: 160px; margin-left: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.asc-root .icon.asc { stroke: none; }
+.asc-root .icon-button[aria-pressed=true] { background: var(--active); }
+.asc-root .centered { inset: 0; display: grid; place-content: center; pointer-events: none; }
+.asc-root .centered .shell { pointer-events: auto; }
+.asc-root .settings-body { display: grid; gap: 8px; padding: 4px 8px 8px; }
+/* A page can forbid the picture that the app uses for this arrow. */
+.asc-root .setting select { background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(-45deg, transparent 50%, var(--muted) 50%); background-position: right 14px center, right 10px center; background-size: 4px 4px; }

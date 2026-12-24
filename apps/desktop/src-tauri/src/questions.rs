@@ -2,7 +2,7 @@
 
 use crate::{
     chat::{self, RunState},
-    overlay,
+    dashboard, overlay,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -194,7 +194,12 @@ pub async fn ask(app: &AppHandle, questions: Vec<Question>) -> Result<Answers, S
     let _ = app.emit("asc:conversations-changed", ());
     // The chat may be closed to the tray or behind the browser.
     let label = card.as_deref().unwrap_or("main");
+    let in_browser = run
+        .thread()
+        .is_some_and(|thread| app.state::<dashboard::Pages>().asked(thread));
     match app.get_webview_window(label) {
+        // The user sees the question on the page they asked from.
+        _ if in_browser => {}
         Some(window) if card.is_some() && !window.is_visible().unwrap_or(false) => {
             let _ = overlay::request(app, label);
         }

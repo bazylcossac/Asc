@@ -123,7 +123,7 @@ fn replaces_itself() -> bool {
     }
 }
 
-// The workflow publishes prereleases, which GitHub's /releases/latest skips.
+// Releases up to 0.5.0 are prereleases, which GitHub's /releases/latest skips.
 fn newest(releases: Vec<Release>, current: &Version, endings: &[&str]) -> Option<Found> {
     let (version, release) = releases
         .into_iter()

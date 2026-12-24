@@ -25,6 +25,7 @@ export const RPC = {
   PREFERENCES: "asc.preferences",
   SET_PREFERENCES: "asc.preferences.set",
   DESKTOP_STATUS: "asc.desktop.status",
+  THEME: "asc.theme",
 } as const;
 export type RpcType = (typeof RPC)[keyof typeof RPC];
 export type RpcErrorCode =
@@ -45,6 +46,7 @@ export type RpcErrorCode =
   | "DESKTOP_NOT_INSTALLED"
   | "DESKTOP_PENDING"
   | "DESKTOP_UNAVAILABLE"
+  | "DASHBOARD_OFF"
   | "SERVICE_UNAVAILABLE";
 export const RPC_ERRORS: Record<RpcErrorCode, string> = {
   INVALID_REQUEST:
@@ -69,6 +71,8 @@ export const RPC_ERRORS: Record<RpcErrorCode, string> = {
     "Chrome is still turning on the connection to Asc Desktop. Try again in half a minute.",
   DESKTOP_UNAVAILABLE:
     "Asc Desktop did not respond. Open the app and try again.",
+  DASHBOARD_OFF:
+    "The dashboard is not allowed to use Asc Desktop. Turn it on in the extension's settings.",
   SERVICE_UNAVAILABLE: "Asc is unavailable. Please try again later.",
 };
 export interface ConnectionStatus {
@@ -91,6 +95,8 @@ export interface RpcResults {
   [RPC.PREFERENCES]: Preferences;
   [RPC.SET_PREFERENCES]: Preferences;
   [RPC.DESKTOP_STATUS]: DesktopStatus;
+  /** The theme of the account, or null when there is none. */
+  [RPC.THEME]: { theme: string | null };
 }
 export interface RpcRequest {
   protocolVersion: typeof PROTOCOL_VERSION;
@@ -255,6 +261,12 @@ function validResult(type: RpcType, value: unknown): boolean {
       return !!parsePreferences(value);
     case RPC.DESKTOP_STATUS:
       return !!parseDesktopStatus(value);
+    case RPC.THEME:
+      return (
+        hasOnlyKeys(value, ["theme"]) &&
+        (value.theme === null ||
+          (typeof value.theme === "string" && value.theme.length <= 40))
+      );
   }
 }
 

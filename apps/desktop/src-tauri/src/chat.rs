@@ -293,10 +293,14 @@ pub fn program(provider: Provider) -> Option<PathBuf> {
 #[tauri::command]
 pub async fn provider_status(window: WebviewWindow, provider: Provider) -> Result<Status, String> {
     require_chat(&window)?;
+    check(window.app_handle(), provider).await
+}
+
+pub async fn check(app: &AppHandle, provider: Provider) -> Result<Status, String> {
     if program(provider).is_none() {
         return Ok(Connection::Missing.into());
     }
-    let workspace = window.state::<Store>().workspace();
+    let workspace = app.state::<Store>().workspace();
     fs::create_dir_all(&workspace).map_err(|error| error.to_string())?;
     let check = async {
         match provider {
@@ -316,7 +320,11 @@ pub async fn sign_in(window: WebviewWindow, provider: Provider) -> Result<(), St
     if window.label() != "main" {
         return Err("Chat window required.".into());
     }
-    let workspace = window.state::<Store>().workspace();
+    log_in(window.app_handle(), provider).await
+}
+
+pub async fn log_in(app: &AppHandle, provider: Provider) -> Result<(), String> {
+    let workspace = app.state::<Store>().workspace();
     fs::create_dir_all(&workspace).map_err(|error| error.to_string())?;
     let mut command = Command::new(program(provider).ok_or("Install the official CLI first.")?);
     #[cfg(target_os = "windows")]
@@ -349,22 +357,35 @@ pub fn edit_thread(
     snooze_hours: Option<u64>,
 ) -> Result<(), String> {
     require_chat(&window)?;
-    window
-        .state::<Store>()
+    change(window.app_handle(), id, title, pinned, snooze_hours)
+}
+
+pub fn change(
+    app: &AppHandle,
+    id: Uuid,
+    title: Option<String>,
+    pinned: Option<bool>,
+    snooze_hours: Option<u64>,
+) -> Result<(), String> {
+    app.state::<Store>()
         .edit_thread(id, title, pinned, snooze_hours)?;
-    // The desktop window and the overlay list the same threads.
-    let _ = window.app_handle().emit("asc:conversations-changed", ());
+    // The desktop window, the overlay and the dashboard list the same threads.
+    let _ = app.emit("asc:conversations-changed", ());
     Ok(())
 }
 
 #[tauri::command(async)]
 pub fn delete_thread(window: WebviewWindow, id: Uuid) -> Result<(), String> {
     require_chat(&window)?;
-    if window.state::<RunState>().thread() == Some(id) {
+    remove(window.app_handle(), id)
+}
+
+pub fn remove(app: &AppHandle, id: Uuid) -> Result<(), String> {
+    if app.state::<RunState>().thread() == Some(id) {
         return Err("Stop the reply before you delete this thread.".into());
     }
-    let deleted = window.state::<Store>().delete_thread(id);
-    let _ = window.app_handle().emit("asc:conversations-changed", ());
+    let deleted = app.state::<Store>().delete_thread(id);
+    let _ = app.emit("asc:conversations-changed", ());
     deleted
 }
 
@@ -387,7 +408,7 @@ pub async fn send_message(
         .map(|_| ())
 }
 
-/// Answers one question from the chat window or the browser extension.
+/// Answers one question from the chat window, the browser extension or the dashboard.
 pub async fn ask(
     app: &AppHandle,
     conversation_id: Uuid,
@@ -594,7 +615,11 @@ pub fn cancel_message(state: tauri::State<'_, RunState>) {
 #[tauri::command(async)]
 pub fn read_thread(window: WebviewWindow, id: Uuid) -> Result<Vec<Message>, String> {
     require_chat(&window)?;
-    let messages = window.state::<Store>().view(|data| {
+    messages(window.app_handle(), id)
+}
+
+pub fn messages(app: &AppHandle, id: Uuid) -> Result<Vec<Message>, String> {
+    let messages = app.state::<Store>().view(|data| {
         let thread = data.conversations.iter().find(|item| item.id == id);
         thread.map(|thread| thread.messages.clone())
     })?;
@@ -604,15 +629,22 @@ pub fn read_thread(window: WebviewWindow, id: Uuid) -> Result<Vec<Message>, Stri
 #[tauri::command(async)]
 pub fn search_threads(window: WebviewWindow, query: String) -> Result<Vec<threads::Hit>, String> {
     require_chat(&window)?;
-    window
-        .state::<Store>()
-        .view(|data| threads::search(data, &query))
+    search(window.app_handle(), &query)
+}
+
+pub fn search(app: &AppHandle, query: &str) -> Result<Vec<threads::Hit>, String> {
+    app.state::<Store>()
+        .view(|data| threads::search(data, query))
 }
 
 #[tauri::command(async)]
 pub fn read_image(window: WebviewWindow, id: Uuid) -> Result<String, String> {
     require_chat(&window)?;
-    let store = window.state::<Store>();
+    image(window.app_handle(), id)
+}
+
+pub fn image(app: &AppHandle, id: Uuid) -> Result<String, String> {
+    let store = app.state::<Store>();
     let bytes = fs::read(store.image_path(id)).map_err(|_| "Image is no longer available.")?;
     Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
 }

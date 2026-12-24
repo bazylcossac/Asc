@@ -1,0 +1,32 @@
+/* What the browser or its window already does, and what only the desktop app can change. */
+.web :is(.window-buttons, #binding, #new kbd, #icon-picker, #icon-result, #theme-menu, [data-open=updates]),
+.web .setting:has(> #shortcut, > #next-capture, > #autostart, > .stepper) { display: none; }
+.web .setting:has(> #suggest) { border-top: 0; }
+/* The account of the desktop app. The dashboard shows its own in #account. */
+.web [data-panel=account] > :not(h2, #account) { display: none; }
+/* Without Asc Desktop there is nothing to list from its CLIs. */
+.web:not(.no-app) .needs-app,
+.web.no-app :is(#provider-defaults, #connections, #accounts, #refresh) { display: none; }
+#default-models .needs-app { padding: 12px 16px; }
+/* The page has no traffic lights of macOS. */
+.web .apple .shell { --title-height: 44px; }
+.web .apple .side-head { padding-left: 14px; }
+.web .apple .collapsed .titlebar { padding-left: 10px; }
+.web .shell { height: 100dvh; }
+/* Nothing in the empty chat may show above the connection card. */
+.web #messages { isolation: isolate; }
+
+.bridge { position: absolute; z-index: 1; inset: 0; display: grid; align-content: center; justify-items: center; gap: 8px; padding: 24px; background: var(--background); text-align: center; }
+.bridge[hidden] { display: none; }
+.bridge h2 { font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
+.bridge p { max-width: 46ch; }
+.bridge .actions { margin-top: 10px; }
+/* A connection usually takes a moment, so its text appears only when it takes longer. */
+.bridge[data-state=connecting] { animation: bridge-wait .2s .4s backwards; background: transparent; }
+@keyframes bridge-wait { from { opacity: 0; } }
+
+#account .setting > span { min-width: 0; overflow-wrap: anywhere; }
+#account h3 { margin: 10px 0 -4px; }
+
+.install { display: grid; gap: 6px; max-width: 46ch; margin: 6px 0 0; padding-left: 20px; text-align: left; }
+#account .install { max-width: none; margin: 0; padding: 0 16px 14px 34px; }

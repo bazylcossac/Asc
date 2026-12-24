@@ -1,4 +1,5 @@
 import { icon, node } from "./providers.js";
+import { onSynced, saveSetting } from "./synced.js";
 
 const find = (selector) => document.querySelector(selector);
 const root = document.documentElement;
@@ -55,7 +56,7 @@ function showTheme() {
 export function setTheme(theme) {
   if (theme === root.dataset.theme && !localStorage.getItem("iconSceneTheme")) return;
   localStorage.removeItem("iconSceneTheme");
-  localStorage.setItem("theme", theme);
+  saveSetting("theme", theme);
   const apply = () => {
     root.dataset.theme = theme;
     showTheme();
@@ -94,6 +95,11 @@ export function syncLook() {
   window.__TAURI__.webview.getCurrentWebview().setZoom(zoom).catch(() => {});
   showZoom();
 }
+
+onSynced(["theme"], () => {
+  root.dataset.theme = localStorage.getItem("theme");
+  showTheme();
+});
 
 const levels = [.5, .67, .75, .8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 const bar = find("#zoom-bar");

@@ -1,4 +1,5 @@
 import { canMove, setupSidebarResize, slide, syncLook } from "./appearance.js";
+import { newChoice, rememberChoice } from "./defaults.js";
 import { copyButton, growingMarkdown, markdown } from "./markdown.js";
 import { dictating, finishDictation, leaveDictation, setupDictation, toggleDictation } from "./dictation.js";
 import { closeMenu, openMenu } from "./menu.js";
@@ -25,9 +26,6 @@ let active = pending;
 let imagesOnly = false;
 /** Asc refuses a message with more. */
 const MAX_IMAGES = 8;
-// The two windows share the last choice.
-const defaultProvider = () => localStorage.getItem("provider") === "claude" ? "claude" : "codex";
-const savedChoice = (key) => JSON.parse(localStorage.getItem("choice:" + key) || "{}");
 /** Entries of the list. They have no messages. */
 let conversations = [];
 /** The messages of the open thread. */
@@ -89,11 +87,20 @@ document.addEventListener("pointerdown", (event) => {
 
 function draft(id = active) {
   if (!drafts.has(id)) {
-    const { provider, model, effort } = conversations.find((thread) => thread.id === id) || { provider: defaultProvider(), ...savedChoice(defaultProvider()) };
+    const { provider, model, effort } = conversations.find((thread) => thread.id === id) || newChoice();
     drafts.set(id, { text: "", images: [], provider, model: model || null, effort: effort || null });
   }
   return drafts.get(id);
 }
+
+/** An unsent thread follows the defaults until the user picks a model in it. */
+function followDefaults() {
+  if (!draft(pending).picked && streaming?.id !== pending) Object.assign(draft(pending), newChoice());
+}
+document.addEventListener("defaults-changed", () => {
+  followDefaults();
+  updateSend();
+});
 
 // Two answers can come in the wrong order, and the older one must not win.
 let reads = 0;
@@ -126,9 +133,8 @@ setupPicker({
   locked: lockedProvider,
   messages: savedMessages,
   choose({ provider, model, effort }) {
-    Object.assign(draft(), { provider, model, effort });
-    localStorage.setItem("provider", provider);
-    localStorage.setItem("choice:" + provider, JSON.stringify({ model, effort }));
+    Object.assign(draft(), { provider, model, effort, picked: true });
+    rememberChoice({ provider, model, effort });
     showError();
     updateSend();
     prompt.focus();
@@ -279,8 +285,8 @@ function updateNotice(key) {
   const button = notice.querySelector("button");
   button.textContent = other ? `Use ${providerName(other)}` : spent ? "View limits" : state === "missing" ? `Install ${providerName(key)}` : "Manage account";
   button.onclick = () => {
-    if (!other) return openSettings("limits");
-    Object.assign(draft(), { provider: other, model: null, effort: null, ...savedChoice(other) });
+    if (!other) return openSettings(spent ? "limits" : "providers");
+    Object.assign(draft(), newChoice(other), { picked: true });
     localStorage.setItem("provider", other);
     updateSend();
     prompt.focus();
@@ -301,6 +307,7 @@ function choose(id, match = -1) {
   if (narrow.matches) setSidebar(false);
   find(".found")?.classList.remove("found");
   active = id;
+  if (id === pending) followDefaults();
   if (active !== streaming?.id) showError();
   renderThreads();
   const show = () => {
@@ -816,7 +823,7 @@ async function takeHandoff() {
   if (handoff.settings) return openSettings(handoff.settings);
   await refresh();
   const id = conversations.some((thread) => thread.id === handoff.id) ? handoff.id : pending;
-  if (handoff.draft.text || handoff.draft.images.length) drafts.set(id, handoff.draft);
+  if (handoff.draft.text || handoff.draft.images.length) drafts.set(id, { ...handoff.draft, picked: true });
   choose(id);
 }
 
@@ -840,8 +847,8 @@ async function send(event) {
   const id = active;
   const { text, images } = current;
   const key = currentProvider();
-  const { model, effort } = current;
-  drafts.set(id, { text: "", images: [], provider: key, model, effort });
+  const { model, effort, picked } = current;
+  drafts.set(id, { text: "", images: [], provider: key, model, effort, picked });
   showError();
   streaming = { id, text: "", sending: true };
   updateComposer();

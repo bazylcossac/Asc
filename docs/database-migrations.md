@@ -67,6 +67,10 @@ Jeśli wynik nie jest pusty, uzgodnij poprawne powiązanie tożsamości; migracj
 
 Better Auth ma wyłączony cookie cache i brak secondaryStorage, dlatego usunięcie rekordu sesji website blokuje kolejne użycie. Zmiana tej konfiguracji wymaga dostosowania usługi revoke do nowego magazynu. Szyfrowanie OAuth tokenów obowiązuje dla nowych zapisów; dawne tokeny providerów wymagają przeglądu/ponownego logowania przed użyciem funkcji dostępu do Google/GitHub API. Asc obecnie nie używa ich do inference.
 
+## Ustawienia konta — 20261224120000_account_settings
+
+Dodaje tabelę `accountSettings` z ustawieniami synchronizowanymi między dashboardem i Asc Desktop. Nie zmienia istniejących danych. Zastosuj ją przed wdrożeniem website i proxy. Bez tej tabeli odczyt i zapis ustawień zwraca błąd 503, a reszta działa bez zmian.
+
 ## Migracja bezpiecznego parowania
 
 `20261025200000_secure_extension_pairing` dodaje jednorazowe granty PKCE, metadane sesji i historię zużytych refresh tokenów. Unieważnia wszystkie wcześniejsze sesje rozszerzenia (`connected=false`), zachowując rekordy i konta. Po migracji użytkownik musi połączyć rozszerzenie ponownie. Nie oznaczaj tej migracji jako wykonaną bez rzeczywistego zastosowania jej SQL. Wymagane jest wspólne wdrożenie nowego website, proxy i rozszerzenia; szczegóły w [opisie komunikacji](web-extension-security.md).

@@ -6,7 +6,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./database": "./src/database.ts",
-    "./management": "./src/management.ts"
+    "./management": "./src/management.ts",
+    "./settings": "./src/settings.ts"
   },
   "dependencies": {
     "@asc/contracts": "workspace:*",

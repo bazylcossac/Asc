@@ -16,7 +16,15 @@ Załaduj `apps/extension/dist` w `chrome://extensions` jako rozpakowane rozszerz
 - **Asc** działa w całości w przeglądarce i wymaga konta Asc. To ustawienie domyślne, także na komputerach z zablokowaną instalacją programów.
 - **Asc Desktop** odpowiada przez Codex lub Claude Code na tym samym komputerze i nie wymaga konta Asc. Uruchom raz Asc Desktop, kliknij ikonę rozszerzenia i włącz **Send questions to Asc Desktop**. Chrome zapyta o zgodę na komunikację z aplikacją. Pierwsze połączenie trwa około pół minuty, bo Chrome musi ponownie uruchomić proces rozszerzenia.
 
-W trybie Asc Desktop pytanie może zawierać jeden obraz PNG lub JPEG. Kolejne pytania trafiają do tej samej rozmowy i pojawiają się w historii aplikacji. Rozszerzenie używa modelu ostatnio wybranego w Asc Desktop dla danego dostawcy.
+W trybie Asc Desktop pytanie może zawierać jeden obraz PNG lub JPEG. Kolejne pytania trafiają do tej samej rozmowy i pojawiają się w historii aplikacji. Nowa rozmowa zaczyna się od modelu domyślnego ustawionego w Asc Desktop lub w dashboardzie, a bez niego od ostatnio używanego. W trybie **Asc** model wybiera serwer.
+
+Drugi przełącznik, **Use Asc Desktop in the dashboard**, pozwala [dashboardowi na stronie Asc](../website/README.md#dashboard) czytać i zmieniać wątki zapisane na tym komputerze oraz pytać Codexa i Claude Code. Jest domyślnie wyłączony i wymaga pierwszego. Wyłączenie od razu rozłącza otwarte strony.
+
+## Okienko na stronie
+
+Okienko wygląda i działa jak nakładka Asc Desktop. Otwiera się obok zaznaczenia, można je przeciągnąć za górny pasek i zwinąć do małego paska. Esc zamyka je, a w trakcie odpowiedzi zwija. Strona pod spodem pozostaje dostępna. Kolejne użycie **Alt+V** dodaje następny fragment do tej samej rozmowy.
+
+Style, ikony i Markdown pochodzą wprost z `apps/desktop/ui`. Dołącza je `desktopParts` w `build-settings.ts`, więc po zmianie wyglądu apki wystarczy zbudować rozszerzenie. Różnice potrzebne na stronie są w `src/window.css`. Motyw pochodzi z konta Asc, a bez zalogowanego rozszerzenia jest ciemny.
 
 ## Skróty
 

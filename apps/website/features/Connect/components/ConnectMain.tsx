@@ -76,9 +76,9 @@ export default function ConnectMain({
   }
   return (
     <div className="space-y-4">
-      <h1>Connect {client}</h1>
+      <h1>{desktop ? "Sign in to Asc Desktop" : `Connect ${client}`}</h1>
       <p>
-        Connect as <strong>{session.user.email}</strong>?
+        {desktop ? "Continue as" : "Connect as"} <strong>{session.user.email}</strong>?
       </p>
       <p className="text-sm opacity-80">
         This replaces the account used by this installation. Continue only if
@@ -122,7 +122,11 @@ export default function ConnectMain({
           })
         }
       >
-        {pending ? "Authorizing…" : "Authorize connection"}
+        {pending
+          ? "Authorizing…"
+          : desktop
+            ? "Continue to Asc Desktop"
+            : "Authorize connection"}
       </button>
       {error && (
         <p role="alert" className="text-red-300">

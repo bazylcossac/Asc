@@ -1,55 +1,26 @@
-// import { object, enum as zodEnum } from "zod/mini";
-
-export type SelectedArea = {
+export interface Area {
   x: number;
   y: number;
   width: number;
   height: number;
-};
+}
 
-export type CapturedImage = {
+/** A selected region or an attached file. */
+export interface Picture {
+  id: string;
+  name: string;
   dataUrl: string;
-  blob: Blob;
-  fileName: string;
-};
+}
 
-export type SelectionBox = {
-  startX: number;
-  startY: number;
-  currentX: number;
-  currentY: number;
-};
-
-export type Message = {
+export interface Message {
   id: string;
   role: "user" | "assistant";
-  content: string;
-  timestamp: number;
-  image?: string;
-  isPending?: boolean;
-};
-
-export type AttachmentType = "file" | "link";
-
-export type Attachment = {
-  type: AttachmentType;
-  attachment: FileAttachmentTypes | LinkAttachment;
-};
-
-export type LinkAttachment = { link: string; id: string };
-
-export type FileAttachmentTypes = {
-  dataUrl: string;
-  fileName: string;
-  id: string;
-};
-
-export type AttachmentsType = Attachment[];
-
-// schema dla zalcznikow
-// const AttachmentType = zodEnum(["IMAGE", "", "OTHER"]);
-// const Attachment = object({
-//   id: object().string(),
-//   fileName: object().string(),
-//   url: object().string().url(),
-// });
+  text: string;
+  images?: Picture[];
+  /** The page that the user attached. */
+  link?: string;
+  /** Who answers. */
+  name?: string;
+  live?: boolean;
+  error?: string;
+}

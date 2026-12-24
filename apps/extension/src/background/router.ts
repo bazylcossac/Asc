@@ -37,6 +37,7 @@ export interface RouterDependencies {
   preferences: () => Promise<Preferences>;
   setPreferences: (change: Partial<Preferences>) => Promise<Preferences>;
   desktopStatus: () => Promise<DesktopStatus>;
+  theme: () => Promise<string | null>;
 }
 
 export class OperationError extends Error {
@@ -108,6 +109,14 @@ export function isTrustedWebsite(
   );
 }
 
+/** Only the dashboard itself, not every page of the website, may reach Asc Desktop. */
+export function isDashboard(sender: MessageSender, webOrigin: string): boolean {
+  return (
+    isTrustedWebsite(sender, webOrigin) &&
+    /^\/dashboard(\/|$)/.test(urlOf(sender.url)?.pathname ?? "")
+  );
+}
+
 export function createMessageRouter(
   configuration: { extensionId: string; webOrigin: string; version: string },
   dependencies: RouterDependencies,
@@ -139,6 +148,7 @@ export function createMessageRouter(
             RPC.AUTH_STATUS,
             RPC.PREFERENCES,
             RPC.SET_PREFERENCES,
+            RPC.THEME,
           ].some((type) => type === request.type));
     if (!allowed) return rpcError(request, "FORBIDDEN");
     try {
@@ -192,12 +202,17 @@ export function createMessageRouter(
         case RPC.SET_PREFERENCES: {
           const change = parsePreferencesChange(request.payload)!;
           // A visited page's renderer may pick a provider, never open the desktop bridge.
-          if (!privatePage && change.desktop !== undefined)
+          if (
+            !privatePage &&
+            (change.desktop !== undefined || change.dashboard !== undefined)
+          )
             return rpcError(request, "FORBIDDEN");
           return rpcResponse(request, await dependencies.setPreferences(change));
         }
         case RPC.DESKTOP_STATUS:
           return rpcResponse(request, await dependencies.desktopStatus());
+        case RPC.THEME:
+          return rpcResponse(request, { theme: await dependencies.theme() });
       }
     } catch (error) {
       return rpcError(

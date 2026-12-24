@@ -1,9 +1,13 @@
 import {
   PROTOCOL_VERSION,
   RPC_ERRORS,
+  parseDashboardCall,
+  parseDashboardFrame,
+  parseDashboardOpening,
   parseDesktopEvent,
   parseDesktopQuestion,
   parseDesktopStatus,
+  type DashboardFrame,
   type DesktopEvent,
   type DesktopStatus,
   type RpcErrorCode,
@@ -20,6 +24,7 @@ export interface MessagePort {
 
 export function createDesktop(dependencies: {
   enabled: () => Promise<boolean>;
+  dashboardEnabled?: () => Promise<boolean>;
   /** Missing in a worker that started before the user granted the permission. */
   connect: () => (() => MessagePort) | undefined;
   /** chrome.runtime.lastError, which is only readable inside onDisconnect. */
@@ -104,5 +109,72 @@ export function createDesktop(dependencies: {
         .catch(() => fail("DESKTOP_UNAVAILABLE"));
     });
   }
-  return { status, answer };
+
+  const dashboards = new Set<() => void>();
+
+  /**
+   * Connects one open dashboard to the app. The connection to the native host keeps this
+   * worker alive, so a long answer does not end with it.
+   */
+  function dashboard(page: MessagePort) {
+    let native: MessagePort | undefined;
+    let started = false;
+    let closed = false;
+    const finish = (frame?: DashboardFrame) => {
+      if (closed) return;
+      closed = true;
+      dashboards.delete(turnOff);
+      if (frame) page.postMessage(frame);
+      native?.disconnect();
+      page.disconnect();
+    };
+    const refuse = (code: RpcErrorCode) => finish({ type: "refused", code });
+    const turnOff = () => refuse("DASHBOARD_OFF");
+
+    page.onDisconnect.addListener(() => {
+      if (closed) return;
+      closed = true;
+      dashboards.delete(turnOff);
+      native?.disconnect();
+    });
+    page.onMessage.addListener((message) => {
+      if (closed) return;
+      if (started) {
+        const call = parseDashboardCall(message);
+        if (!call || !native) return refuse("INVALID_REQUEST");
+        return native.postMessage(call);
+      }
+      started = true;
+      const opening = parseDashboardOpening(message);
+      if (!opening) return refuse("INVALID_REQUEST");
+      dashboards.add(turnOff);
+      void (dependencies.dashboardEnabled?.() ?? Promise.resolve(false))
+        .then((enabled) => {
+          if (closed) return;
+          if (!enabled) return turnOff();
+          const connect = dependencies.connect();
+          if (!connect) return refuse("DESKTOP_PENDING");
+          native = connect();
+          native.onMessage.addListener((reply) => {
+            if (closed) return;
+            const frame = parseDashboardFrame(reply);
+            if (!frame) return refuse("DESKTOP_UNAVAILABLE");
+            if (frame.type === "ready" || frame.type === "part")
+              page.postMessage(frame);
+            else finish(frame);
+          });
+          native.onDisconnect.addListener(() => refuse(failure()));
+          native.postMessage({
+            protocolVersion: PROTOCOL_VERSION,
+            type: "dashboard",
+            launch: opening.launch,
+          });
+        })
+        .catch(() => refuse("DESKTOP_UNAVAILABLE"));
+    });
+  }
+  /** Open pages lose the connection as soon as the user turns the switch off. */
+  const closeDashboards = () => [...dashboards].forEach((close) => close());
+
+  return { status, answer, dashboard, closeDashboards };
 }

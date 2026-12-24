@@ -2,7 +2,7 @@ import { Suspense } from "react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { auth } from "@/utils/auth-server";
-import { safeReturnTo } from "@/utils/extension-client";
+import { isDesktopSignIn, safeReturnTo } from "@/utils/extension-client";
 import AuthScreen from "@/components/AuthScreen/AuthScreen";
 import SignInComplete from "@/features/Connect/components/SignInComplete";
 
@@ -30,6 +30,8 @@ async function Completion({
     );
   }
   if (!session) redirect(`/login?returnTo=${encodeURIComponent(returnTo)}`);
+  // The extension would open its own account page, which means nothing to a user of the app.
+  if (isDesktopSignIn(returnTo)) redirect(returnTo);
   return <SignInComplete returnTo={returnTo} />;
 }
 

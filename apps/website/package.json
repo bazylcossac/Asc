@@ -3,11 +3,12 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev --port 3000",
-    "build": "next build",
+    "dashboard": "bun scripts/build-dashboard.ts",
+    "dev": "bun run dashboard && next dev --port 3000",
+    "build": "bun run dashboard && next build",
     "start": "next start",
     "lint": "eslint",
-    "typecheck": "next typegen && tsc --noEmit"
+    "typecheck": "bun run dashboard && next typegen && tsc --noEmit"
   },
   "dependencies": {
     "server-only": "0.0.1",

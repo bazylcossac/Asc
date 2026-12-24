@@ -1,4 +1,5 @@
 use crate::{
+    dashboard,
     overlay::{self, Area},
     store::{NextCapture, Store},
 };
@@ -177,11 +178,12 @@ pub fn start(app: AppHandle) {
     start_for(app, origin);
 }
 
-fn start_for(app: AppHandle, origin: String) {
+pub fn start_for(app: AppHandle, origin: String) {
     let state = app.state::<Selection>();
     if state.busy.swap(true, Ordering::AcqRel) {
         return;
     }
+    // The dashboard is a page in the browser, so it has no window to hide.
     let mut windows = if overlay::is_card(&origin) {
         overlay::open_cards(&app)
     } else {
@@ -232,13 +234,17 @@ fn deliver(
     let open = hidden.contains(&origin);
     *state.result.lock().map_err(|error| error.to_string())? = Some(Capture {
         image: data,
-        add: open || origin == "main",
+        add: open || origin == "main" || dashboard::is_page(&origin),
     });
     // Nothing is left to bring back when the selection closes.
     state.busy.store(false, Ordering::Release);
     if origin == "main" {
         super::open_chat(app).map_err(|error| error.to_string())?;
         let _ = app.emit_to("main", "asc:capture-ready", ());
+        return Ok(());
+    }
+    if dashboard::is_page(&origin) {
+        let _ = app.emit_to(origin, "asc:capture-ready", ());
         return Ok(());
     }
     hidden.retain(|label| *label != origin);
@@ -385,7 +391,10 @@ fn report_error(app: &AppHandle, error: String) {
     // The error needs the window even if it was closed before.
     state.busy.store(true, Ordering::Release);
     if let Ok(mut hidden) = state.hidden.lock() {
-        *hidden = vec![origin.clone()];
+        *hidden = match dashboard::is_page(&origin) {
+            true => Vec::new(),
+            false => vec![origin.clone()],
+        };
     }
     if let Ok(mut stored) = state.error.lock() {
         *stored = Some(error);
@@ -530,8 +539,12 @@ pub fn cancel_capture(window: WebviewWindow) {
 
 #[tauri::command]
 pub fn take_capture(window: WebviewWindow) -> Option<Capture> {
-    let state = window.state::<Selection>();
-    if window.label() != state.origin() {
+    take(window.app_handle(), window.label())
+}
+
+pub fn take(app: &AppHandle, label: &str) -> Option<Capture> {
+    let state = app.state::<Selection>();
+    if label != state.origin() {
         return None;
     }
     let mut result = state.result.lock().ok()?;
@@ -540,8 +553,12 @@ pub fn take_capture(window: WebviewWindow) -> Option<Capture> {
 
 #[tauri::command]
 pub fn take_capture_error(window: WebviewWindow) -> Option<String> {
-    let state = window.state::<Selection>();
-    if window.label() != state.origin() {
+    take_error(window.app_handle(), window.label())
+}
+
+pub fn take_error(app: &AppHandle, label: &str) -> Option<String> {
+    let state = app.state::<Selection>();
+    if label != state.origin() {
         return None;
     }
     let mut error = state.error.lock().ok()?;

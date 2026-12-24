@@ -5,7 +5,7 @@ use crate::{
     store::{Provider, Store},
 };
 use std::{collections::HashMap, fs, path::Path, sync::Mutex, time::Duration};
-use tauri::{Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 use tokio::sync::oneshot;
 
 const COUNT: usize = 3;
@@ -101,12 +101,30 @@ pub async fn suggest_questions(
     language: String,
 ) -> Result<Vec<String>, String> {
     require_chat(&window)?;
+    suggest(
+        window.app_handle(),
+        window.label(),
+        provider,
+        image,
+        language,
+    )
+    .await
+}
+
+/// `label` names the window or the dashboard that asks. Its next request replaces this one.
+pub async fn suggest(
+    app: &AppHandle,
+    label: &str,
+    provider: Provider,
+    image: String,
+    language: String,
+) -> Result<Vec<String>, String> {
     let is_tag = |letter: char| letter.is_ascii_alphanumeric() || letter == '-';
     if language.len() > 35 || !language.chars().all(is_tag) {
         return Err("Unknown language.".into());
     }
-    let stopped = window.state::<Suggesting>().begin(window.label())?;
-    let workspace = window.state::<Store>().workspace();
+    let stopped = app.state::<Suggesting>().begin(label)?;
+    let workspace = app.state::<Store>().workspace();
     let work = read(&workspace, provider, image, &language);
     tokio::select! {
         _ = stopped => Err("Suggestions stopped.".into()),

@@ -9,10 +9,13 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import type { SignInProvider } from "@/utils/sign-in-methods";
 
 export default function LoginForm({
+  desktop,
   githubEnabled,
   chosen,
   errorMessage = "",
 }: {
+  /** Asc Desktop started this sign-in and waits for it. */
+  desktop: boolean;
   githubEnabled: boolean;
   /** Picked in Asc Desktop already, so it starts by itself. */
   chosen?: SignInProvider;
@@ -58,9 +61,11 @@ export default function LoginForm({
 
   return (
     <div>
-      <h1>Sign in to Asc</h1>
+      <h1>Sign in to {desktop ? "Asc Desktop" : "Asc"}</h1>
       <p className="mt-2 mb-7">
-        One account for the website, the browser extension and Asc Desktop.
+        {desktop
+          ? "You will return to the app when you are done."
+          : "Your account for the dashboard and the browser extension."}
       </p>
       {error && (
         <p role="alert" className="mb-4 text-red-300">

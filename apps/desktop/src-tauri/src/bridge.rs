@@ -1,4 +1,4 @@
-//! Lets the Chrome extension ask through this app.
+//! Lets the Chrome extension and the Asc dashboard ask through this app.
 //!
 //! Chrome starts a second copy of this executable as its native messaging host.
 //! That copy only relays frames to the running app, which stays the single owner
@@ -6,8 +6,10 @@
 //! a native-endian `u32` length, then JSON.
 
 use crate::{
+    account,
     chat::{self, RunState},
-    store::{Conversation, Provider, Store},
+    dashboard,
+    store::{Conversation, Data, Provider, Store},
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -26,16 +28,23 @@ use uuid::Uuid;
 const HOST: &str = "com.asc.desktop";
 /// ID of builds made with the public key in `apps/extension/.env.example`.
 const EXTENSION: &str = "gcmebpjgfidbjbfoonndogehpaojbnmj";
-/// A question carries one image as a data URL.
-const MAX_REQUEST: usize = 16 * 1024 * 1024;
+/// A message from the dashboard can carry several images as data URLs.
+const MAX_REQUEST: usize = 48 * 1024 * 1024;
 /// Chrome drops the connection above 1 MiB.
-const MAX_REPLY: usize = 1024 * 1024;
+pub const MAX_REPLY: usize = 1024 * 1024;
 
 #[derive(Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum Message {
     Status,
-    Ask { question: Question },
+    Ask {
+        question: Question,
+    },
+    /// Keeps the connection open for the dashboard.
+    Dashboard {
+        #[serde(default)]
+        launch: bool,
+    },
 }
 
 #[derive(Deserialize)]
@@ -46,7 +55,7 @@ struct Question {
     request: chat::Request,
 }
 
-async fn read_frame(from: &mut (impl AsyncRead + Unpin)) -> std::io::Result<Vec<u8>> {
+pub async fn read_frame(from: &mut (impl AsyncRead + Unpin)) -> std::io::Result<Vec<u8>> {
     let mut length = [0; 4];
     from.read_exact(&mut length).await?;
     let length = u32::from_ne_bytes(length) as usize;
@@ -58,7 +67,7 @@ async fn read_frame(from: &mut (impl AsyncRead + Unpin)) -> std::io::Result<Vec<
     Ok(frame)
 }
 
-async fn write_frame(to: &mut (impl AsyncWrite + Unpin), frame: &[u8]) -> std::io::Result<()> {
+pub async fn write_frame(to: &mut (impl AsyncWrite + Unpin), frame: &[u8]) -> std::io::Result<()> {
     let length = u32::try_from(frame.len()).map_err(|_| std::io::ErrorKind::InvalidData)?;
     to.write_all(&length.to_ne_bytes()).await?;
     to.write_all(frame).await?;
@@ -103,8 +112,13 @@ async fn relay_connection() -> std::io::Result<()> {
     let first = read_frame(&mut stdin).await?;
     let app = match transport::connect(&data_dir()?).await {
         Ok(app) => app,
-        // Opening the settings page must not launch the app. A question may.
-        Err(_) if matches!(serde_json::from_slice(&first), Ok(Message::Status)) => {
+        // Opening a page must not launch the app. A question or a click may.
+        Err(_)
+            if matches!(
+                serde_json::from_slice(&first),
+                Ok(Message::Status | Message::Dashboard { launch: false })
+            ) =>
+        {
             return reply(&mut stdout, json!({"running": false})).await;
         }
         Err(_) => match launch().await {
@@ -239,6 +253,7 @@ async fn handle(app: AppHandle, client: impl AsyncRead + AsyncWrite + Send + 'st
             reply(&mut to, status).await
         }
         Ok(Message::Ask { question }) => answer(&app, question, from, &mut to).await,
+        Ok(Message::Dashboard { .. }) => dashboard::serve(&app, from, &mut to).await,
         Err(_) => reply(&mut to, failure("Update Asc Desktop and the extension.")).await,
     };
     let _ = to.shutdown().await;
@@ -251,10 +266,10 @@ async fn answer(
     to: &mut (impl AsyncWrite + Unpin),
 ) -> std::io::Result<()> {
     let id = question.conversation_id;
-    let choice = app.state::<Store>().view(|data| {
-        last_choice(&data.conversations, id, question.request.provider)
-            .map(|thread| (thread.model.clone(), thread.effort.clone()))
-    });
+    account::sync_if_old(app);
+    let choice = app
+        .state::<Store>()
+        .view(|data| model_choice(data, id, question.request.provider));
     if let Ok(Some((model, effort))) = choice {
         question.request.model = model;
         question.request.effort = effort;
@@ -295,16 +310,24 @@ async fn answer(
     reply(to, last).await
 }
 
-/// The extension has no model picker, so it follows the user's last choice in the app.
-/// Without one, the provider's own default applies.
-fn last_choice(threads: &[Conversation], id: Uuid, provider: Provider) -> Option<&Conversation> {
-    let mut chosen = threads
+/// The extension has no model picker, so it starts threads like the app does: with the default
+/// model, or else the last used one. Without both, the provider's own default applies.
+fn model_choice(
+    data: &Data,
+    id: Uuid,
+    provider: Provider,
+) -> Option<(Option<String>, Option<String>)> {
+    let mut chosen = data
+        .conversations
         .iter()
         .filter(|thread| thread.provider == provider && thread.model.is_some());
-    chosen
-        .clone()
-        .find(|thread| thread.id == id)
-        .or_else(|| chosen.next())
+    let of = |thread: &Conversation| (thread.model.clone(), thread.effort.clone());
+    let default = || {
+        let (model, effort) = data.settings.synced.default_model(provider)?;
+        Some((Some(model), effort))
+    };
+    let own = chosen.clone().find(|thread| thread.id == id).map(of);
+    own.or_else(default).or_else(|| chosen.next().map(of))
 }
 
 /// Another window's answer may be the active one.
@@ -501,7 +524,7 @@ mod tests {
     }
 
     #[test]
-    fn follows_the_model_chosen_in_the_app() {
+    fn starts_with_the_default_model_like_the_app() {
         let thread = |provider, model: Option<&str>| Conversation {
             id: Uuid::new_v4(),
             provider,
@@ -509,16 +532,37 @@ mod tests {
             ..Default::default()
         };
         // The store keeps the most recently used thread first.
-        let threads = [
+        let conversations = vec![
             thread(Provider::Claude, Some("opus")),
             thread(Provider::Codex, None),
             thread(Provider::Codex, Some("new")),
             thread(Provider::Codex, Some("old")),
         ];
-        let model = |id, provider| last_choice(&threads, id, provider)?.model.as_deref();
-        assert_eq!(model(Uuid::new_v4(), Provider::Codex), Some("new"));
-        assert_eq!(model(threads[3].id, Provider::Codex), Some("old"));
-        assert!(last_choice(&threads[..1], Uuid::new_v4(), Provider::Codex).is_none());
+        let (new, old) = (Uuid::new_v4(), conversations[3].id);
+        let mut data = Data {
+            conversations,
+            ..Default::default()
+        };
+        let model = |data: &Data, id| model_choice(data, id, Provider::Codex)?.0;
+        assert_eq!(model(&data, new).as_deref(), Some("new"));
+        assert_eq!(model(&data, old).as_deref(), Some("old"));
+        data.settings.synced = serde_json::from_value(json!({
+            "values": {"model:codex": {"model": "default", "effort": "high"}}
+        }))
+        .unwrap();
+        assert_eq!(
+            model_choice(&data, new, Provider::Codex),
+            Some((Some("default".into()), Some("high".into())))
+        );
+        // A follow-up stays with the model of its thread.
+        assert_eq!(model(&data, old).as_deref(), Some("old"));
+        assert_eq!(
+            model_choice(&data, new, Provider::Claude).unwrap().0,
+            Some("opus".into())
+        );
+        data.conversations.truncate(1);
+        data.settings.synced = Default::default();
+        assert_eq!(model(&data, new), None);
     }
 
     #[test]
@@ -556,6 +600,14 @@ mod tests {
         }
         server.abort();
         let _ = server.await;
-        assert!(transport::connect(directory.path()).await.is_err());
+        // A program that another test starts can hold the socket for a moment.
+        let closed = async {
+            while transport::connect(directory.path()).await.is_ok() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        assert!(tokio::time::timeout(Duration::from_secs(5), closed)
+            .await
+            .is_ok());
     }
 }

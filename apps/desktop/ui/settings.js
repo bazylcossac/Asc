@@ -4,6 +4,7 @@ import { setupLanguages } from "./dictation.js";
 import { handOff, overlay } from "./overlay.js";
 import { node, renderAccounts } from "./providers.js";
 import { setSuggesting, suggesting } from "./suggestions.js";
+import { onSynced, startSettings } from "./synced.js";
 
 const { core } = window.__TAURI__;
 const ask = (name, args) => core.invoke(name, args);
@@ -28,7 +29,7 @@ export function openSettings(panel = "general") {
   shell.classList.add("in-settings");
   result.textContent = "";
   iconResult.textContent = "";
-  if (panel === "limits") renderAccounts();
+  if (["providers", "limits"].includes(panel)) renderAccounts();
   if (panel === "account") void refreshAccount();
   for (const item of document.querySelectorAll("[data-panel]")) item.hidden = item.dataset.panel !== panel;
   for (const link of document.querySelectorAll("[data-open]")) {
@@ -55,7 +56,8 @@ document.addEventListener("open-settings", (event) => openSettings(event.detail)
 const readable = (shortcut) => shortcut.replace("CommandOrControl", apple ? "Cmd" : "Ctrl").replaceAll("+", " + ");
 
 export function showSettings(state) {
-  const { shortcut, holdDelay, nextCapture, appIcon } = state.data.settings;
+  const { shortcut, holdDelay, nextCapture, appIcon, synced } = state.data.settings;
+  startSettings(synced);
   find("#binding").textContent = readable(shortcut).replaceAll(" ", "");
   find("#binding").hidden = !!state.shortcutError;
   find("#shortcut").value = readable(shortcut);
@@ -210,5 +212,7 @@ find("#glass").checked = localStorage.getItem("glass") !== "off";
 // The overlay reads this each time it opens.
 find("#glass").addEventListener("change", (event) => localStorage.setItem("glass", event.target.checked ? "on" : "off"));
 
-find("#suggest").checked = suggesting();
+const showSuggesting = () => { find("#suggest").checked = suggesting(); };
+showSuggesting();
+onSynced(["suggestions"], showSuggesting);
 find("#suggest").addEventListener("change", (event) => setSuggesting(event.target.checked));

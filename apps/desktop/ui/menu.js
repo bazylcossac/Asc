@@ -1,5 +1,5 @@
 import { hidePeek } from "./peek.js";
-import { icon, node } from "./providers.js";
+import { icon, logo, node, providers } from "./providers.js";
 
 const find = (selector) => document.querySelector(selector);
 const menu = find("#thread-menu");
@@ -8,6 +8,8 @@ const EDGE = 8;
 let parent;
 let timer;
 let focusBack = () => {};
+/** The button that the menu belongs to, when it works as a select. */
+let opener;
 
 const isOpen = (panel) => panel.matches(":popover-open");
 const clamp = (value, size, room) => Math.max(EDGE, Math.min(value, room - size - EDGE));
@@ -27,7 +29,10 @@ function closeSubmenu() {
 export function closeMenu() {
   closeSubmenu();
   if (isOpen(menu)) menu.hidePopover();
+  opener = undefined;
 }
+
+const firstOf = (panel) => panel.querySelector("[aria-checked=true]") || panel.querySelector("button");
 
 function openSubmenu(button, items, focus) {
   clearTimeout(timer);
@@ -44,18 +49,20 @@ function openSubmenu(button, items, focus) {
     put(submenu, fits ? right : box.left - submenu.offsetWidth - 8, box.top - 6);
     submenu.style.transformOrigin = fits ? "top left" : "top right";
   }
-  if (focus) submenu.querySelector("button").focus();
+  if (focus) firstOf(submenu).focus();
 }
 
-/** An item is a line or `{ icon, label, note, danger, disabled, run, items }`, where `items` open beside it. */
+/** An item is a line or `{ icon, label, note, checked, danger, disabled, run, items }`, where `items` open beside it. */
 function row(item) {
   if (item === "line") return node("hr");
-  const button = node("button", "option-main", ...(item.icon ? [icon(item.icon)] : []), node("span", "option-name", item.label));
+  const button = node("button", "option-main", ...(item.icon ? [providers.includes(item.icon) ? logo(item.icon) : icon(item.icon)] : []), node("span", "option-name", item.label));
   button.type = "button";
-  button.setAttribute("role", "menuitem");
+  button.setAttribute("role", item.checked === undefined ? "menuitem" : "menuitemradio");
   button.disabled = !!item.disabled;
   button.classList.toggle("danger", !!item.danger);
   if (item.note) button.append(node("span", "option-note", item.note));
+  if (item.checked !== undefined) button.setAttribute("aria-checked", String(item.checked));
+  if (item.checked) button.append(icon("check", "icon option-check"));
   if (item.items) {
     if (item.disabled) return button;
     button.append(icon("next"));
@@ -78,14 +85,25 @@ function row(item) {
   return button;
 }
 
-/** Opens at the pointer, or under `anchor` when the keyboard asked for it. */
-export function openMenu(event, anchor, items, back) {
+/** Opens at the pointer, or under `anchor` when the keyboard asked for it. With a `label` it is the list of a select. */
+export function openMenu(event, anchor, items, back, label) {
   event.preventDefault();
   hidePeek();
+  const again = opener === anchor;
   closeMenu();
+  if (again) return;
   focusBack = back;
+  menu.setAttribute("aria-label", label || "Thread options");
+  menu.style.minWidth = label ? anchor.offsetWidth + "px" : "";
   menu.replaceChildren(...items.map(row));
   menu.showPopover();
+  if (label) {
+    opener = anchor;
+    const box = anchor.getBoundingClientRect();
+    put(menu, box.right - menu.offsetWidth, box.bottom + 4);
+    // A click from the keyboard has no detail.
+    return (event.detail ? menu : firstOf(menu)).focus({ preventScroll: true });
+  }
   const keyboard = event.pointerType === "" || (!event.clientX && !event.clientY);
   const box = anchor.getBoundingClientRect();
   put(menu, keyboard ? box.left + 12 : event.clientX, keyboard ? box.bottom : event.clientY);
@@ -126,8 +144,9 @@ submenu.addEventListener("pointerenter", () => clearTimeout(timer));
 
 // WebKit dismisses an automatic popover on the same right-button release that opens it.
 document.addEventListener("pointerdown", (event) => {
-  if (!menu.contains(event.target) && !submenu.contains(event.target)) closeMenu();
+  if (![menu, submenu, opener].some((part) => part?.contains(event.target))) closeMenu();
 });
 for (const panel of [menu, submenu]) panel.addEventListener("contextmenu", (event) => event.preventDefault());
-find("#threads").addEventListener("scroll", closeMenu);
+for (const list of ["#threads", "#settings-view"]) find(list).addEventListener("scroll", closeMenu);
+menu.addEventListener("scroll", closeSubmenu);
 window.addEventListener("blur", closeMenu);

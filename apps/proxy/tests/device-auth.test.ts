@@ -10,6 +10,10 @@ import {
   type SqlQuery,
 } from "@asc/auth";
 import { randomProof, hashProof, parseDeviceCredentials } from "@asc/contracts";
+import {
+  createAccountSettings,
+  type AccountSettingsStore,
+} from "@asc/auth/settings";
 import { createDeviceRouter } from "../routes/device";
 import { requireDevice } from "../lib/require-device";
 import { authorizeExtension } from "../../website/utils/extension-authorization";
@@ -27,6 +31,7 @@ const unusedByPairing = {
   preferences: async () => { throw new Error("Not used by pairing"); },
   setPreferences: async () => { throw new Error("Not used by pairing"); },
   desktopStatus: async () => { throw new Error("Not used by pairing"); },
+  theme: async () => null,
 };
 
 const extensionId = "a".repeat(32);
@@ -45,6 +50,7 @@ let database: PGlite;
 let now: number;
 let query: SqlQuery;
 let auth: ReturnType<typeof createDeviceAuth>;
+let settings: AccountSettingsStore;
 beforeEach(async () => {
   database = new PGlite();
   for (const sql of migrations) await database.exec(sql);
@@ -54,6 +60,7 @@ beforeEach(async () => {
   now = Date.now();
   query = (sql, values) => database.query(sql, values);
   auth = createDeviceAuth(query, secret, () => now);
+  settings = createAccountSettings(query);
 });
 afterEach(async () => {
   await database?.close();
@@ -82,7 +89,7 @@ async function grant(userId = "one", deviceId = crypto.randomUUID()) {
 describe("database-backed pairing and session lifecycle", () => {
   test("ordinary-tab consent survives a worker restart and exchanges through trusted external RPC", async () => {
     const origin = "https://asc.example";
-    const app = new Hono().route("/user", createDeviceRouter(() => auth));
+    const app = new Hono().route("/user", createDeviceRouter(() => auth, settings));
     let credentials: DeviceCredentials | undefined;
     let attempt: TabPairingAttempt | undefined;
     let authorizationUrl = "";
@@ -196,7 +203,7 @@ describe("database-backed pairing and session lifecycle", () => {
     const app = new Hono();
     app.route(
       "/user",
-      createDeviceRouter(() => auth),
+      createDeviceRouter(() => auth, settings),
     );
     app.use(
       "/openrouter/*",
@@ -484,7 +491,7 @@ describe("database-backed pairing and session lifecycle", () => {
     ).rejects.toBeInstanceOf(AuthenticationError);
   });
   test("HTTP endpoints remove legacy setup, require credentials and redact errors", async () => {
-    const router = createDeviceRouter(() => auth);
+    const router = createDeviceRouter(() => auth, settings);
     for (const path of [
       "/generateSetupToken",
       "/markDeviceAsConnected",
@@ -532,13 +539,58 @@ describe("database-backed pairing and session lifecycle", () => {
     });
     const broken = createDeviceRouter(() => {
       throw new Error("database secret");
-    });
+    }, settings);
     const unavailable = await broken.request("/refresh", {
       method: "POST",
       body: "{}",
     });
     expect(unavailable.status).toBe(503);
     expect(await unavailable.text()).not.toContain("database secret");
+  });
+  test("settings follow the account, and devices can change different ones", async () => {
+    const router = createDeviceRouter(() => auth, settings);
+    const device = async (userId: string) => {
+      const { accessToken } = await auth.exchange(await grant(userId));
+      return async (change?: unknown) => {
+        const response = await router.request("/settings", {
+          method: change === undefined ? "GET" : "POST",
+          headers: { Authorization: `Bearer ${accessToken}` },
+          ...(change === undefined
+            ? {}
+            : { body: JSON.stringify({ settings: change }) }),
+        });
+        return response.ok ? ((await response.json()) as { settings: unknown }).settings : response.status;
+      };
+    };
+    const [desktop, laptop, stranger] = [
+      await device("one"),
+      await device("one"),
+      await device("two"),
+    ];
+    const model = { model: "gpt-6.1-sol", effort: "high" };
+    expect(await desktop()).toEqual({});
+    await desktop({ "model:codex": model, theme: "meadow" });
+    // Only the theme changes, so the model from the other computer stays.
+    expect(await laptop({ theme: "light" })).toEqual({
+      "model:codex": model,
+      theme: "light",
+    });
+    expect(await desktop({ "model:codex": null })).toEqual({
+      "model:codex": null,
+      theme: "light",
+    });
+    expect(await stranger()).toEqual({});
+    for (const wrong of [
+      { shortcut: "Cmd+9" },
+      { "model:codex": { model: "" } },
+      { favorites: Array(51).fill("codex:x") },
+      [],
+    ])
+      expect(await desktop(wrong)).toBe(400);
+    expect(
+      await desktop({ favorites: Array(50).fill("codex:" + "x".repeat(134)) }),
+    ).toHaveProperty("favorites");
+    expect((await router.request("/settings")).status).toBe(401);
   });
   test("model middleware rejects anonymous, revoked and forged access before inference", async () => {
     const inference = mock(() => "answer");

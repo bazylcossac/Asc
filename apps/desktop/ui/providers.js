@@ -1,3 +1,5 @@
+import { copyButton } from "./markdown.js";
+
 const { core, event } = window.__TAURI__;
 const find = (selector) => document.querySelector(selector);
 const names = { codex: "Codex", claude: "Claude Code" };
@@ -11,6 +13,8 @@ const labels = {
 };
 const status = new Map();
 const checking = new Set();
+/** What to read when an installer fails. */
+const guides = { codex: "https://learn.chatgpt.com/docs/codex/cli", claude: "https://code.claude.com/docs/en/setup" };
 const signingIn = new Set();
 /** The latest installer output for each CLI being installed. */
 const installing = new Map();
@@ -163,6 +167,24 @@ function accountDetails(key, line) {
   return details;
 }
 
+/** The way around when Asc cannot connect the CLI on its own. */
+function otherWay(key, state) {
+  const again = node("button", "button", checking.has(key) ? "Checking…" : "Check again");
+  again.type = "button";
+  again.disabled = checking.has(key);
+  again.onclick = () => refreshProviders([key]);
+  if (state !== "missing") {
+    return node("div", "command muted small", node("span", "", "Or run ", node("code", "", loginCommands[key])),
+      copyButton(() => loginCommands[key], "Copy command"), again);
+  }
+  const guide = node("button", "button", "Install guide");
+  guide.type = "button";
+  guide.onclick = () => core.invoke("open_link", { url: guides[key] }).catch(console.error);
+  return node("div", "command muted small", installCommands[key]
+    ? node("span", "", "Runs the official installer ", node("code", "", installCommands[key]))
+    : node("span", "", "Already installed it?"), ...(notices.has(key) ? [guide] : []), again);
+}
+
 /** What the installer or the sign-in reports right now. */
 const progress = (key) => installing.get(key) || (signingIn.has(key) ? "Finish signing in in your browser." : notices.get(key));
 
@@ -195,7 +217,8 @@ export function setupRow(key) {
   return row;
 }
 
-function accountCard(key) {
+/** Shows how a provider is connected, and with `usage` also what is left of its plan. */
+function accountCard(key, usage) {
   const { state, version, plan, limits } = info(key);
   const card = node("section", "card account-card");
   card.dataset.provider = key;
@@ -212,7 +235,7 @@ function accountCard(key) {
     connected: `Signed in with ${accountNames[key]}`,
   }[state]);
   const identity = node("div", "", title);
-  if (state !== "connected") identity.append(line);
+  if (state !== "connected" || !usage) identity.append(line);
   const head = node("div", "account-head", logo(key), identity);
   head.append(...setupButtons(key));
   card.append(head);
@@ -222,13 +245,10 @@ function accountCard(key) {
     text.setAttribute("role", "status");
     card.append(text);
   }
-  if (state === "missing" && installCommands[key]) {
-    card.append(node("p", "command muted small", "Runs the official installer ", node("code", "", installCommands[key])));
+  if (["missing", "signedOut", "otherAuth", "unavailable"].includes(state) && !installing.has(key)) {
+    card.append(otherWay(key, state));
   }
-  if (["signedOut", "otherAuth", "unavailable"].includes(state)) {
-    card.append(node("p", "command muted small", "Or run ", node("code", "", loginCommands[key])));
-  }
-  if (state === "connected") {
+  if (state === "connected" && usage) {
     card.append(limits?.length
       ? node("div", "limits", ...limits.map(limitDetail))
       : node("p", "muted small", `${names[key]} did not report limits. Update the CLI and check again.`));
@@ -251,7 +271,8 @@ function accountCard(key) {
 }
 
 export function renderAccounts() {
-  find("#accounts").replaceChildren(...providers.map(accountCard));
+  find("#accounts").replaceChildren(...providers.map((key) => accountCard(key, true)));
+  find("#connections").replaceChildren(...providers.map((key) => accountCard(key, false)));
   const refresh = find("#refresh");
   refresh.disabled = isChecking();
   const time = checkedAt && new Date(checkedAt).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
@@ -283,19 +304,20 @@ export function refreshProviders(keys = providers) {
   for (const key of keys) void check(key);
 }
 
-async function signIn(key) {
-  signingIn.add(key);
+async function connect(key, step, command) {
+  step.add(key);
   notices.delete(key);
   render();
   try {
-    await core.invoke("sign_in", { provider: key });
+    await core.invoke(command, { provider: key });
   } catch (error) {
     notices.set(key, String(error));
   } finally {
-    signingIn.delete(key);
+    step.delete(key);
     await check(key);
   }
 }
+const signIn = (key) => connect(key, signingIn, "sign_in");
 
 async function install(key) {
   installing.set(key, "Downloading the installer…");

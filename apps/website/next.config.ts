@@ -6,17 +6,25 @@ const nextConfig: NextConfig = {
   reactStrictMode: false,
   transpilePackages: ["@asc/contracts", "@asc/auth", "@asc/proxy"],
   async headers() {
-    return ["/connect", "/login", "/auth/complete", "/dashboard/:path*"].map(
-      (source) => ({
-        source,
-        headers: [
-          { key: "X-Frame-Options", value: "DENY" },
-          { key: "Content-Security-Policy", value: "frame-ancestors 'none'" },
-          { key: "Referrer-Policy", value: "no-referrer" },
-          { key: "Cache-Control", value: "no-store" },
-        ],
-      }),
-    );
+    const strict = (source: string, policy: string) => ({
+      source,
+      headers: [
+        { key: "X-Frame-Options", value: "DENY" },
+        { key: "Content-Security-Policy", value: policy },
+        { key: "Referrer-Policy", value: "no-referrer" },
+        { key: "Cache-Control", value: "no-store" },
+      ],
+    });
+    return [
+      ...["/connect", "/login", "/auth/complete"].map((source) =>
+        strict(source, "frame-ancestors 'none'"),
+      ),
+      // The dashboard reaches threads on the user's computer, so no foreign code may run in it.
+      strict(
+        "/dashboard/:path*",
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; form-action 'self'; base-uri 'self'; frame-ancestors 'none'",
+      ),
+    ];
   },
   serverExternalPackages: ["pg", "better-sqlite3"],
   images: {

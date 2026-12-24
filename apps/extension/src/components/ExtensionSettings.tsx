@@ -15,6 +15,7 @@ const NATIVE = { permissions: ["nativeMessaging" as const] };
 /** Shown only on the private extension page, which alone may turn the bridge on. */
 export default function ExtensionSettings() {
   const [desktop, setDesktop] = useState(DEFAULT_PREFERENCES.desktop);
+  const [dashboard, setDashboard] = useState(DEFAULT_PREFERENCES.dashboard);
   const [pending, setPending] = useState(true);
   const [status, setStatus] = useState<DesktopStatus>();
   const [message, setMessage] = useState("");
@@ -51,6 +52,7 @@ export default function ExtensionSettings() {
       setCommands(all.filter((command) => command.description));
       const preferences = await extensionRequest(RPC.PREFERENCES);
       setDesktop(preferences.desktop);
+      setDashboard(preferences.dashboard);
       setPending(false);
       if (preferences.desktop) await checkDesktop();
     };
@@ -76,9 +78,24 @@ export default function ExtensionSettings() {
         desktop: enabled,
       });
       setDesktop(next.desktop);
+      setDashboard(next.dashboard);
       setStatus(undefined);
       if (next.desktop) await checkDesktop();
       else await chrome.permissions.remove(NATIVE);
+    } catch {
+      setMessage("Could not change this setting.");
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const toggleDashboard = async (enabled: boolean) => {
+    setPending(true);
+    try {
+      const next = await extensionRequest(RPC.SET_PREFERENCES, {
+        dashboard: enabled,
+      });
+      setDashboard(next.dashboard);
     } catch {
       setMessage("Could not change this setting.");
     } finally {
@@ -105,8 +122,32 @@ export default function ExtensionSettings() {
         </label>
         <p className="text-sm text-neutral-400">
           Optional. Adds Codex and Claude Code from this computer to the list
-          in the question bar. Without it, Asc works entirely in the browser.
+          in the question bar. New questions use the default models from its
+          settings. Without it, Asc works entirely in the browser.
         </p>
+        {desktop && (
+          <>
+            <label className="flex items-center justify-between gap-4 font-medium">
+              Use Asc Desktop in the dashboard
+              <input
+                type="checkbox"
+                role="switch"
+                className="h-5 w-5 accent-blue-600"
+                checked={dashboard}
+                disabled={pending}
+                onChange={(event) => {
+                  if (event.nativeEvent.isTrusted)
+                    void toggleDashboard(event.target.checked);
+                }}
+              />
+            </label>
+            <p className="text-sm text-neutral-400">
+              The dashboard on the Asc website can then read and change the
+              threads and screenshots saved on this computer, and ask Codex and
+              Claude Code. They do not go to the Asc server.
+            </p>
+          </>
+        )}
         {status && (
           <p role="status" className="text-sm text-green-300">
             {status.running
