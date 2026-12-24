@@ -71,6 +71,8 @@ button, input, textarea, select, dialog { color: inherit; font: inherit; }
 button, input, textarea { background: transparent; border: 0; min-width: 0; padding: 0; }
 button { cursor: pointer; }
 :is(.button, .icon-button, .picker, .side-row, .thread, .choice, .option-main, .option-more, .rail-button, .icon-option, .theme-option) { transition: background-color .12s ease, border-color .12s ease, color .12s ease, opacity .12s ease, transform .16s var(--ease-out); }
+/* Shown only on hover. WebKit can keep drawing a button that faded out, so these do not fade. */
+:is(.star, .thread-pin, .shot-item .icon-button) { transition-property: background-color, color; }
 :is(.button, .icon-button, .picker, .rail-button, .icon-option, .theme-option):active:not(:disabled) { transform: scale(var(--press)); }
 button:disabled { opacity: .46; cursor: default; }
 button:not(:disabled):hover, .picker:hover { background-color: var(--hover); }
