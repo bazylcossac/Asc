@@ -9,7 +9,7 @@ use crate::{
     account,
     bridge::{read_frame, write_frame, MAX_REPLY},
     capture,
-    chat::{self, RunState},
+    chat::{self, Access, RunState},
     questions::Answers,
     state_for,
     store::Provider,
@@ -164,7 +164,7 @@ async fn run(app: &AppHandle, label: &str, command: Command) -> Result<Value, St
             app.state::<Pages>().set(label, Some(conversation_id));
             app.state::<Suggesting>().stop(label);
             value(
-                chat::ask(app, conversation_id, request)
+                chat::ask(app, conversation_id, request, Access::Chat)
                     .await
                     .map(|_| Value::Null),
             )

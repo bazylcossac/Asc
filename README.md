@@ -95,7 +95,8 @@ The packages have no Apple or Microsoft certificate yet, so your system may warn
 
 - Your threads and screenshots are saved on your computer.
 - A screenshot goes to Codex or Claude Code when you attach it to a new thread, so a small model can suggest questions. Turn off **Settings → Suggest questions** to send it only with your message.
-- The model in Asc cannot run commands or read your files.
+- Codex in Asc Desktop has full access to your computer. It can run commands, read and change files, and use the network without asking you first. **Stop** ends the commands it is running, but does not undo changes.
+- Claude Code in Asc, and questions sent from the Chrome extension or the dashboard, cannot run commands or read your files.
 
 ## Chrome extension
 

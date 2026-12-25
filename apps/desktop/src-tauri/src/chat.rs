@@ -24,6 +24,18 @@ const MAX_PROMPT: usize = 32_000;
 const MAX_IMAGES: usize = 8;
 pub const CHAT_INSTRUCTIONS: &str = "Answer the question using the user's text and attached images. Do not run commands, access additional files or modify anything. When the answer depends on a choice only the user can make, ask with the ask_user tool instead of ending your reply with a question. When a command or file you write needs a password, token or key, call request_secret and write the placeholder it returns. Never ask for such a value in chat.";
 const REPLY_SECONDS: u32 = 240;
+/// Work on the computer, such as a build, takes longer than an answer.
+const WORK_SECONDS: u32 = 60 * 60;
+
+/// What the model may do while it answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// It only answers. Questions from the browser always use this, so that a page or
+    /// an extension cannot run commands on the computer.
+    Chat,
+    /// It runs commands and changes files without asking.
+    Full,
+}
 
 struct ActiveRun {
     thread: Uuid,
@@ -245,6 +257,7 @@ pub struct Turn<'a> {
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub workspace: &'a Path,
+    pub access: Access,
 }
 
 pub struct Reply {
@@ -403,7 +416,7 @@ pub async fn send_message(
     }
     window.state::<Suggesting>().stop(window.label());
     // The page reads the thread when it changes.
-    ask(window.app_handle(), conversation_id, request)
+    ask(window.app_handle(), conversation_id, request, Access::Full)
         .await
         .map(|_| ())
 }
@@ -413,6 +426,7 @@ pub async fn ask(
     app: &AppHandle,
     conversation_id: Uuid,
     mut request: Request,
+    access: Access,
 ) -> Result<Conversation, String> {
     request.text = request.text.trim().to_owned();
     if [&request.model, &request.effort]
@@ -433,7 +447,7 @@ pub async fn ask(
     }
     let state = app.state::<RunState>();
     let (active, mut cancelled) = state.begin(conversation_id)?;
-    let result = process_message(app, conversation_id, request, &mut cancelled).await;
+    let result = process_message(app, conversation_id, request, access, &mut cancelled).await;
     drop(active);
     // A window reopened during sign-in or image validation must also see an early failure.
     let _ = app.emit("asc:conversations-changed", ());
@@ -444,6 +458,7 @@ async fn process_message(
     app: &AppHandle,
     conversation_id: Uuid,
     request: Request,
+    access: Access,
     mut cancelled: &mut oneshot::Receiver<()>,
 ) -> Result<Conversation, String> {
     let Request {
@@ -454,7 +469,15 @@ async fn process_message(
         effort,
     } = request;
     let store = app.state::<Store>();
-    let workspace = store.workspace();
+    // Claude Code has no tools in Asc yet.
+    let access = match provider {
+        Provider::Codex => access,
+        Provider::Claude => Access::Chat,
+    };
+    let workspace = match access {
+        Access::Chat => store.workspace(),
+        Access::Full => app.path().home_dir().map_err(|error| error.to_string())?,
+    };
     fs::create_dir_all(&workspace).map_err(|error| error.to_string())?;
     if program(provider).is_none() {
         return Err("Install the selected CLI and sign in first.".into());
@@ -542,6 +565,7 @@ async fn process_message(
         model: model.as_deref(),
         effort: effort.as_deref(),
         workspace: &workspace,
+        access,
     };
     let turn = async {
         match provider {
@@ -554,7 +578,10 @@ async fn process_message(
     let mut waited = Duration::ZERO;
     // Time the user takes to answer a question counts neither as a timeout nor as reply time.
     let deadline = async {
-        let mut left = REPLY_SECONDS;
+        let mut left = match access {
+            Access::Chat => REPLY_SECONDS,
+            Access::Full => WORK_SECONDS,
+        };
         while left > 0 {
             let tick = Instant::now();
             tokio::time::sleep(Duration::from_secs(1)).await;

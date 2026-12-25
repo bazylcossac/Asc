@@ -79,9 +79,17 @@ Po zalogowaniu modele domyślne, motyw, ulubione modele i propozycje pytań są 
 
 Adresy serwerów są wbudowywane podczas kompilacji ze zmiennych `ASC_WEB_ORIGIN` i `ASC_PROXY_ORIGIN`. Wersja deweloperska domyślnie używa `http://localhost:3000` i `http://localhost:3002`. Wersja release bez obu zmiennych nie ma logowania.
 
+## Dostęp do komputera
+
+Codex w oknie Asc i na nakładce ma domyślnie pełny dostęp: uruchamia polecenia, zmienia pliki i korzysta z sieci bez pytania o zgodę. Zaczyna w katalogu domowym i ma do 60 minut na odpowiedź. **Stop** kończy też uruchomione przez niego polecenia, ale nie cofa zmian. Na macOS system może przy pierwszym użyciu zapytać, czy Asc może otworzyć Biurko, Dokumenty lub Pobrane.
+
+Pytania z rozszerzenia i dashboardu mają zawsze dostęp `Chat`, bez poleceń i plików, także w wątku zaczętym w aplikacji. Dzięki temu przejęta strona nie uruchomi niczego na komputerze. Tak samo działa na razie Claude Code. Tryb wybiera wywołanie `chat::ask`, a ustawienia Codexa dla obu trybów są w `Access` w `src-tauri/src/codex.rs`.
+
+Test z prawdziwym Codexem wysyła jedno krótkie zapytanie: `cargo test --locked full_access_runs_commands -- --ignored`.
+
 ## Pytania modelu i prywatne wartości
 
-Model ma w czacie dwa narzędzia z `src-tauri/src/questions.rs` i żadnego dostępu do poleceń ani plików. `ask_user` pokazuje pytanie z odpowiedziami w miejscu pola wiadomości. Wybierasz kliknięciem lub cyfrą 1–9, a gdy piszesz własną odpowiedź, cyfrą z Alt. Krzyżyk pomija pytanie. Czas oczekiwania na Ciebie nie wlicza się do limitu 240 sekund. Gdy okno jest zamknięte, Asc je otwiera, a gdy jest w tle, miga na pasku zadań.
+Model ma w czacie dwa własne narzędzia Asc z `src-tauri/src/questions.rs`. `ask_user` pokazuje pytanie z odpowiedziami w miejscu pola wiadomości. Wybierasz kliknięciem lub cyfrą 1–9, a gdy piszesz własną odpowiedź, cyfrą z Alt. Krzyżyk pomija pytanie. Czas oczekiwania na Ciebie nie wlicza się do limitu czasu odpowiedzi, czyli 240 sekund lub 60 minut przy pełnym dostępie. Gdy okno jest zamknięte, Asc je otwiera, a gdy jest w tle, miga na pasku zadań.
 
 `request_secret` prosi o hasło, token lub klucz w zasłoniętym polu. Model dostaje tylko znacznik `[[secret:nazwa-id]]`. Wartość zostaje w pamięci Asc do zakończenia programu i nie trafia do historii, logów ani dostawcy. Asc wstawia ją przy kopiowaniu bloku kodu albo po kliknięciu znacznika. Skopiowanie całej odpowiedzi zostawia znacznik. Ochrona nie obejmuje tego, co wpiszesz w zwykłej wiadomości lub pokażesz na zrzucie, ani schowka po skopiowaniu.
 

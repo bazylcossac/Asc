@@ -7,7 +7,7 @@
 
 use crate::{
     account,
-    chat::{self, RunState},
+    chat::{self, Access, RunState},
     dashboard,
     store::{Conversation, Data, Provider, Store},
 };
@@ -280,7 +280,7 @@ async fn answer(
             let _ = sender.send(text);
         }
     });
-    let ask = chat::ask(app, id, question.request);
+    let ask = chat::ask(app, id, question.request, Access::Chat);
     tokio::pin!(ask);
     let mut connected = true;
     let result = loop {
