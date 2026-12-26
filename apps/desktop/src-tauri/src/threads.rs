@@ -3,7 +3,10 @@
 //! A history can hold thousands of messages, so the pages get a short entry for each
 //! thread and the messages of the open one only.
 
-use crate::store::{Conversation, Data, Message, Provider, Settings};
+use crate::{
+    access::Access,
+    store::{Conversation, Data, Message, Provider, Settings},
+};
 use serde::Serialize;
 use uuid::Uuid;
 
@@ -21,6 +24,7 @@ pub struct Entry {
     title: String,
     pinned: bool,
     provider: Provider,
+    access: Access,
     model: Option<String>,
     effort: Option<String>,
     updated_at: Option<u64>,
@@ -51,6 +55,7 @@ impl From<&Conversation> for Entry {
             title: thread.title.clone(),
             pinned: thread.pinned,
             provider: thread.provider,
+            access: thread.access,
             model: thread.model.clone(),
             effort: thread.effort.clone(),
             updated_at: thread.updated_at,

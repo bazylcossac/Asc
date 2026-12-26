@@ -18,12 +18,23 @@ type Invoke = (
 const READ_AGAIN_MS = 300_000;
 
 /**
+ * Takes the theme that came with the page, before it shows anything. Only a new value counts:
+ * an Asc Desktop with another account has a theme of its own, which must not change at every start.
+ */
+export function startTheme(theme: string, storage: Pick<Storage, "getItem" | "setItem">) {
+  if (!theme || storage.getItem("accountTheme") === theme) return;
+  storage.setItem("accountTheme", theme);
+  storage.setItem("theme", theme);
+}
+
+/**
  * Keeps the settings in the website's account. Without Asc Desktop the page uses the account
  * directly. With a signed-out app it exchanges them, by the rules of `synced.rs`: the last
  * change of each setting wins.
  */
 export function createSettingsSync(dependencies: {
   invoke: Invoke;
+  /** Asc Desktop answers. The connector keeps no settings, so it does not count. */
   connected: () => boolean;
   /** Reads the account's settings, or changes them and returns all. */
   account: (change?: AccountSettings) => Promise<AccountSettings>;
@@ -63,6 +74,14 @@ export function createSettingsSync(dependencies: {
     async invoke(command: DashboardCommand, args?: Record<string, unknown>) {
       if (command === "save_settings" && !connected()) {
         const values = args?.values as AccountSettings;
+        if (args?.adopted) {
+          // These come from an earlier visit in this browser. The account's win over them.
+          const saved = await account();
+          const isNew = ([key]: [string, unknown]) => !(key in saved);
+          const added = Object.fromEntries(Object.entries(values).filter(isNew));
+          const all = Object.keys(added).length ? await account(added) : saved;
+          return { values: all, pending: [] } satisfies Synced;
+        }
         missed = { ...missed, ...values };
         return { values: await account(values), pending: [] } satisfies Synced;
       }

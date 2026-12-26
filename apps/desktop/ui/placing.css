@@ -1,0 +1,21 @@
+/* The stand-ins of the chats and their bar. Each window is transparent around its card, with the
+   same margin as a chat, so a stand-in stands exactly where the chat opens. */
+.placing, .placing body { height: 100%; background: transparent; overflow: hidden; }
+.placing body { position: fixed; inset: 0; padding: 14px; user-select: none; }
+.stand-in, .bar { position: relative; display: flex; flex-direction: column; height: 100%; border-radius: 18px; background: var(--background); box-shadow: 0 3px 11px #00000059; cursor: grab; }
+:is(.stand-in, .bar):active { cursor: grabbing; }
+/* Only the element with the drag attribute moves the window. */
+:is(.stand-in, .bar) > :not(button, .bar-buttons) { pointer-events: none; }
+.stand-in { border: 2px dashed var(--accent); outline: none; }
+.stand-in:focus-visible { border-style: solid; }
+.stand-in header { padding: 11px 14px; font-size: 13px; }
+.stand-in p { flex: 1; display: grid; place-content: center; padding: 0 20px; color: var(--secondary); font-size: 15px; text-align: center; }
+.stand-in-field { height: 74px; margin: 0 8px 8px; border: 1px solid var(--border); border-radius: 13px; background: var(--soft); }
+#remove { position: absolute; top: 7px; right: 8px; font-size: 19px; line-height: 1; }
+.bar { justify-content: space-between; gap: 10px; padding: 16px; border: 1px solid var(--edge); }
+.bar p { font-size: 14px; }
+.bar p:empty { display: none; }
+.bar .error { color: var(--error); font-size: 12px; }
+.bar-buttons { display: flex; justify-content: flex-end; gap: 8px; pointer-events: none; }
+.bar-buttons .button { pointer-events: auto; white-space: nowrap; }
+#add { margin-right: auto; }

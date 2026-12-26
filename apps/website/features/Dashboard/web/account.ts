@@ -1,8 +1,10 @@
 import type { AccountSession } from "@asc/auth/management";
 import type { AccountSettings } from "@asc/contracts";
-import type { BridgeState } from "./bridge";
+import { locale, t, told } from "../../../../desktop/ui/i18n.js";
+import { signedInRecently } from "@/utils/account-deletion-check";
+import { askToDeleteAccount, askToSignInAgain } from "./delete-account";
 import { button, node } from "./dom";
-import { getExtension, installSteps } from "./extension";
+import { getExtension, installSteps, type ExtensionState } from "./extension";
 
 const SESSIONS = "/api/account/sessions";
 
@@ -30,25 +32,27 @@ function row(title: string, text: string, ...actions: Node[]) {
 }
 
 function kindName({ kind, label }: AccountSession) {
-  if (kind === "website") return "Website";
-  return label.startsWith("Asc Desktop") ? "Desktop app" : "Extension";
+  if (kind === "website") return t("Website");
+  return label.startsWith("Asc Desktop") ? t("Desktop app") : t("Extension");
 }
 
 /** "Chrome on macOS" says more than the whole user agent. */
 function browserName(label: string) {
   if (!label.startsWith("Mozilla/")) return label;
   const name = [["Edg/", "Edge"], ["Firefox/", "Firefox"], ["Chrome/", "Chrome"], ["Safari/", "Safari"]]
-    .find(([mark]) => label.includes(mark))?.[1] ?? "Browser";
+    .find(([mark]) => label.includes(mark))?.[1] ?? t("Browser");
   const system = [["iPhone", "iPhone"], ["iPad", "iPad"], ["Android", "Android"], ["Windows", "Windows"], ["Mac", "macOS"], ["Linux", "Linux"]]
     .find(([mark]) => label.includes(mark))?.[1];
-  return system ? `${name} on ${system}` : name;
+  return system ? t("{browser} on {system}", { browser: name, system }) : name;
 }
 
 interface WebsiteSession {
-  user: { name: string; email: string };
+  user: { id: string; name: string; email: string };
+  session: { createdAt: string };
 }
 const websiteSession = () =>
   request<WebsiteSession | null>("/api/auth/get-session");
+export const accountId = async () => (await websiteSession())?.user.id;
 export const accountEmail = async () =>
   (await websiteSession())?.user.email ?? null;
 
@@ -61,12 +65,12 @@ export const accountSettings = async (change?: AccountSettings) =>
   ).settings;
 
 /** The Asc account. It has no part in the threads, which stay on this computer. */
-export function setupAccount(openExtension: () => Promise<unknown>) {
+export function setupAccount(openExtension: () => Promise<unknown>, disconnect: () => void) {
   const panel = document.querySelector<HTMLElement>("#account")!;
   const note = node("p", "muted small");
   note.setAttribute("role", "status");
-  const user = node("div", "card", row("Signed in", "Checking your account…"));
-  const sessions = node("div", "card", row("Sessions", "Checking active sessions…"));
+  const user = node("div", "card", row(t("Signed in"), t("Checking your account…")));
+  const sessions = node("div", "card", row(t("Sessions"), t("Checking active sessions…")));
 
   /** Runs one action and shows its error under the cards. */
   async function attempt(action: () => Promise<unknown>) {
@@ -76,14 +80,21 @@ export function setupAccount(openExtension: () => Promise<unknown>) {
     try {
       await action();
     } catch (error) {
-      note.textContent = error instanceof Error ? error.message : String(error);
+      note.textContent = told(error instanceof Error ? error.message : error);
     } finally {
       for (const item of buttons) item.disabled = false;
     }
   }
 
-  const signOut = async () => {
+  const signOut = async (next = "/login") => {
     await request("/api/auth/sign-out", send("POST", {}));
+    location.replace(next);
+  };
+
+  const deletion = node("div", "card");
+  deletion.hidden = true;
+  const deleteAccount = async (email: string) => {
+    await request("/api/account", send("DELETE", { email }));
     location.replace("/login");
   };
 
@@ -91,8 +102,22 @@ export function setupAccount(openExtension: () => Promise<unknown>) {
     const found = await websiteSession();
     if (!found) return location.replace("/login");
     user.replaceChildren(
-      row(found.user.name, found.user.email, button("Sign out", "secondary", () => attempt(signOut))),
+      row(found.user.name, found.user.email, button(t("Sign out"), "secondary", () => attempt(() => signOut()))),
     );
+    deletion.replaceChildren(
+      row(
+        t("Delete account"),
+        t("Deletes the account and everything saved in it. Threads on your computers stay."),
+        button(t("Delete…"), "danger", () =>
+          signedInRecently(found.session.createdAt)
+            ? askToDeleteAccount(found.user.email, deleteAccount)
+            : askToSignInAgain(() =>
+                attempt(() => signOut("/login?returnTo=/dashboard/settings")),
+              ),
+        ),
+      ),
+    );
+    deletion.hidden = false;
   }
 
   async function revoke(target: unknown, current = false) {
@@ -105,9 +130,9 @@ export function setupAccount(openExtension: () => Promise<unknown>) {
     const { sessions: list } = await request<{ sessions: AccountSession[] }>(SESSIONS);
     const rows = list.map((session) =>
       row(
-        browserName(session.label) + (session.current ? " · this browser" : ""),
-        `${kindName(session)} · last active ${new Date(session.lastSeenAt).toLocaleString()}`,
-        button("Disconnect", "secondary", () =>
+        browserName(session.label) + (session.current ? ` · ${t("this browser")}` : ""),
+        `${kindName(session)} · ${t("last active {time}", { time: new Date(session.lastSeenAt).toLocaleString(locale()) })}`,
+        button(t("Disconnect"), "secondary", () =>
           attempt(() => revoke({ kind: session.kind, id: session.id }, session.current)),
         ),
       ),
@@ -115,9 +140,9 @@ export function setupAccount(openExtension: () => Promise<unknown>) {
     if (list.some((session) => !session.current))
       rows.push(
         row(
-          "Everything else",
-          "This website stays signed in here.",
-          button("Disconnect all others", "secondary", () =>
+          t("Everything else"),
+          t("This website stays signed in here."),
+          button(t("Disconnect all others"), "secondary", () =>
             attempt(() => revoke({ others: true })),
           ),
         ),
@@ -126,24 +151,21 @@ export function setupAccount(openExtension: () => Promise<unknown>) {
   }
 
   const extension = node("div", "card");
-  /** The connection card covers only the chat, so the settings tell about a missing extension too. */
-  function showExtension(state: BridgeState) {
-    // Each return to the page tries to connect. The row waits for the result.
-    if (state === "connecting" && extension.childElementCount) return;
-    if (state === "no-extension")
+  function showExtension(state: ExtensionState) {
+    if (state === "missing")
       return extension.replaceChildren(
-        row("Asc extension", "Not in this browser yet. It answers questions about any web page.", getExtension()),
+        row(t("Asc extension"), t("Not in this browser yet. It answers questions about any web page."), getExtension()),
         ...installSteps(),
       );
     if (state === "unsupported")
       return extension.replaceChildren(
-        row("Asc extension", "It works in Chrome and Edge. Open this page there to add it."),
+        row(t("Asc extension"), t("It works in Chrome and Edge. Open this page there to add it.")),
       );
     extension.replaceChildren(
       row(
-        "Asc extension",
-        "Its account, shortcuts and the connection to Asc Desktop.",
-        button("Open settings", "secondary", () =>
+        t("Asc extension"),
+        t("Its account, shortcuts and the connection to Asc Desktop."),
+        button(t("Open settings"), "secondary", () =>
           attempt(() =>
             openExtension().catch(() => {
               throw new Error("The extension did not respond. Reload it, then try again.");
@@ -153,16 +175,30 @@ export function setupAccount(openExtension: () => Promise<unknown>) {
       ),
     );
   }
+  // The program in the background has no window, so this is where it can be seen and stopped.
+  const computer = node(
+    "div",
+    "card",
+    row(
+      t("Claude Code and Codex"),
+      t("Connected by a small Asc program that runs in the background on this computer. It stops when you disconnect it or restart the computer."),
+      button(t("Disconnect"), "secondary", disconnect),
+    ),
+  );
+  computer.hidden = true;
   panel.replaceChildren(
     user,
+    computer,
     extension,
-    node("h3", "muted small", "Sessions and devices"),
+    node("h3", "muted small", t("Sessions and devices")),
     sessions,
-    node("p", "muted small", "Default models, theme, favorite models and question suggestions are saved in this account. Asc Desktop uses them too."),
+    node("p", "muted small", t("Default models, theme, favorite models, question suggestions and the places of chats are saved in this account. Asc Desktop uses them too.")),
+    deletion,
     note,
   );
   return {
     load: () => attempt(() => Promise.all([showUser(), showSessions()])),
     showExtension,
+    showComputer: (connected: boolean) => void (computer.hidden = !connected),
   };
 }

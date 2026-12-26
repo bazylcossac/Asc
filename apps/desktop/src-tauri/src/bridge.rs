@@ -6,8 +6,9 @@
 //! a native-endian `u32` length, then JSON.
 
 use crate::{
+    access::Origin,
     account,
-    chat::{self, Access, RunState},
+    chat::{self, RunState},
     dashboard,
     store::{Conversation, Data, Provider, Store},
 };
@@ -280,7 +281,7 @@ async fn answer(
             let _ = sender.send(text);
         }
     });
-    let ask = chat::ask(app, id, question.request, Access::Chat);
+    let ask = chat::ask(app, id, question.request, Origin::Browser);
     tokio::pin!(ask);
     let mut connected = true;
     let result = loop {
@@ -289,13 +290,13 @@ async fn answer(
             biased;
             Some(text) = deltas.recv(), if connected => {
                 connected = reply(to, json!({"type": "delta", "text": text})).await.is_ok();
-                if !connected { cancel(app, id); }
+                if !connected { app.state::<RunState>().cancel(id); }
             }
             result = &mut ask => break result,
             // The relay sends nothing after the question, so this is a cancel.
             _ = from.read(&mut end), if connected => {
                 connected = false;
-                cancel(app, id);
+                app.state::<RunState>().cancel(id);
             }
         }
     };
@@ -328,14 +329,6 @@ fn model_choice(
     };
     let own = chosen.clone().find(|thread| thread.id == id).map(of);
     own.or_else(default).or_else(|| chosen.next().map(of))
-}
-
-/// Another window's answer may be the active one.
-fn cancel(app: &AppHandle, id: Uuid) {
-    let state = app.state::<RunState>();
-    if state.thread() == Some(id) {
-        state.cancel();
-    }
 }
 
 fn delta(payload: &str, id: Uuid) -> Option<String> {

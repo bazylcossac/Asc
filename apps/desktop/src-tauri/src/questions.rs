@@ -1,6 +1,7 @@
 //! Questions a provider asks during a reply, and values it may use but never read.
 
 use crate::{
+    access::{Approval, Outcome},
     chat::{self, RunState},
     dashboard, overlay,
 };
@@ -80,6 +81,19 @@ pub struct Question {
     /// Set by Asc only, so a question cannot claim to be private.
     #[serde(skip_deserializing)]
     pub secret: bool,
+    /// Set by Asc only. The user allows or refuses this action.
+    #[serde(skip_deserializing)]
+    pub approval: Option<Approval>,
+}
+
+impl From<Approval> for Question {
+    fn from(approval: Approval) -> Self {
+        Self {
+            question: approval.summary(),
+            approval: Some(approval),
+            ..Default::default()
+        }
+    }
 }
 
 #[derive(Clone, Serialize)]
@@ -98,6 +112,11 @@ pub type Answers = Option<Vec<Vec<String>>>;
 pub struct Answered {
     pub question: String,
     pub answer: Option<String>,
+}
+
+/// Anything but a clear yes is a no.
+pub fn is_allowed(answer: Option<&Vec<String>>) -> bool {
+    answer.is_some_and(|answer| answer.len() == 1 && answer[0] == "allow")
 }
 
 pub fn is_complete(questions: &[Question], answers: &[Vec<String>]) -> bool {
@@ -143,12 +162,17 @@ impl Secrets {
 }
 
 /// Runs one tool call. The result is what the model reads.
-pub async fn call(app: &AppHandle, tool: &str, input: &Value) -> Result<String, String> {
+pub async fn call(
+    app: &AppHandle,
+    thread: Uuid,
+    tool: &str,
+    input: &Value,
+) -> Result<String, String> {
     match tool {
         "ask_user" => {
             let questions = serde_json::from_value::<Vec<Question>>(input["questions"].clone())
                 .map_err(|error| format!("Invalid questions: {error}"))?;
-            Ok(match ask(app, questions.clone()).await? {
+            Ok(match ask(app, thread, questions.clone()).await? {
                 Some(answers) => transcript(&questions, &answers),
                 None => "The user dismissed the question. Continue with a sensible assumption and say which one.".into(),
             })
@@ -161,7 +185,7 @@ pub async fn call(app: &AppHandle, tool: &str, input: &Value) -> Result<String, 
                 secret: true,
                 ..Default::default()
             };
-            let answers = ask(app, vec![question]).await?;
+            let answers = ask(app, thread, vec![question]).await?;
             let Some(value) = answers.and_then(|mut answers| answers.pop()?.pop()) else {
                 return Ok("The user declined. Do not ask for it in chat. Leave a clear gap where the value belongs.".into());
             };
@@ -181,22 +205,37 @@ pub fn transcript(questions: &[Question], answers: &[Vec<String>]) -> String {
         .join("\n\n")
 }
 
+/// Waits until the user allows or refuses one action.
+/// `step` is the name of the action in the list of steps.
+pub async fn approve(
+    app: &AppHandle,
+    thread: Uuid,
+    step: &str,
+    approval: Approval,
+) -> Result<bool, String> {
+    let answers = ask(app, thread, vec![approval.into()]).await?;
+    let allowed = is_allowed(answers.unwrap_or_default().first());
+    if !allowed {
+        chat::settle(app, thread, step, Outcome::Refused);
+    }
+    Ok(allowed)
+}
+
 /// Shows the questions in the chat window and waits, however long the user needs.
-pub async fn ask(app: &AppHandle, questions: Vec<Question>) -> Result<Answers, String> {
+pub async fn ask(
+    app: &AppHandle,
+    thread: Uuid,
+    questions: Vec<Question>,
+) -> Result<Answers, String> {
     if questions.is_empty() || questions.len() > MAX_QUESTIONS {
         return Err("Ask between 1 and 4 questions.".into());
     }
-    let run = app.state::<RunState>();
-    let receiver = run.ask(questions)?;
-    let card = run
-        .thread()
-        .and_then(|thread| app.state::<overlay::Overlay>().owner(thread));
+    let receiver = app.state::<RunState>().ask(thread, questions)?;
+    let card = app.state::<overlay::Overlay>().owner(thread);
     let _ = app.emit("asc:conversations-changed", ());
     // The chat may be closed to the tray or behind the browser.
     let label = card.as_deref().unwrap_or("main");
-    let in_browser = run
-        .thread()
-        .is_some_and(|thread| app.state::<dashboard::Pages>().asked(thread));
+    let in_browser = app.state::<dashboard::Pages>().asked(thread);
     match app.get_webview_window(label) {
         // The user sees the question on the page they asked from.
         _ if in_browser => {}
@@ -234,12 +273,20 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_the_button_allows_an_action() {
+        let answer = |text: &str| vec![text.to_owned()];
+        assert!(is_allowed(Some(&answer("allow"))));
+        assert!(!is_allowed(Some(&answer("sure"))));
+        assert!(!is_allowed(None));
+    }
+
+    #[test]
     fn a_model_cannot_mark_its_own_question_as_private() {
         let question: Question = serde_json::from_value(
-            json!({"question": "Password?", "secret": true, "multiSelect": true, "options": [{"label": "A"}]}),
+            json!({"question": "Password?", "secret": true, "approval": {"action": "read", "detail": "a"}, "multiSelect": true, "options": [{"label": "A"}]}),
         )
         .unwrap();
-        assert!(!question.secret && question.multi_select);
+        assert!(!question.secret && question.approval.is_none() && question.multi_select);
         assert_eq!(question.options[0].description, "");
     }
 

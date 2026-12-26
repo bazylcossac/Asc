@@ -26,6 +26,9 @@ const SCENES = {
     ask: "How did this form?", answer: "Water and wind wore away the soft rock. A hard layer on top protected what is left." },
 };
 export const sceneNames = Object.keys(SCENES);
+const nameOf = (scene) => scene[0].toUpperCase() + scene.slice(1);
+/** What the scenes say, for a page that brings its own `t`. */
+export const sceneTexts = Object.entries(SCENES).flatMap(([name, { ask, answer }]) => [nameOf(name), ask, answer]);
 
 const RATIO = 1672 / 941;
 /** Leaves room at the edges for the camera to move. */
@@ -202,10 +205,10 @@ function createPainter(canvas) {
 /**
  * Fills `host` with the moving scene.
  * @param {HTMLElement} host
- * @param {{ folder: string, first?: string, onScene?: (name: string) => void, onUse?: (name: string) => void }} options
+ * @param {{ folder: string, t?: (text: string, values?: Record<string, unknown>) => string, first?: string, onScene?: (name: string) => void, onUse?: (name: string) => void }} options
  * `onScene` hears about every scene shown. `onUse` adds a button that picks the scene as the theme.
  */
-export function startScenery(host, { folder, first = "meadow", onScene = () => {}, onUse }) {
+export function startScenery(host, { folder, t = (text) => text, first = "meadow", onScene = () => {}, onUse }) {
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const canvas = element("canvas", "canvas");
   const marks = element("div", "marks", element("i"), element("i"), element("i"), element("i"));
@@ -231,7 +234,7 @@ export function startScenery(host, { folder, first = "meadow", onScene = () => {
   for (const name of sceneNames) {
     const step = element("button", "step", element("i"));
     step.type = "button";
-    step.setAttribute("aria-label", `Show ${name}`);
+    step.setAttribute("aria-label", `${t("Show")} ${t(nameOf(name))}`);
     step.onclick = () => play(name);
     steps.append(step);
   }
@@ -297,7 +300,8 @@ export function startScenery(host, { folder, first = "meadow", onScene = () => {
   }
 
   async function write(target, text, every, live) {
-    for (const part of text.match(/\S+\s*/g)) {
+    // Japanese and Chinese have no spaces, so they arrive two letters at a time.
+    for (const part of text.match(/[\u3000-\u9fff\uff00-\uffef]{1,2}|[^\s\u3000-\u9fff\uff00-\uffef]+\s*/g)) {
       if (!live()) return;
       target.append(Object.assign(document.createElement("span"), { textContent: part }));
       await wait(every);
@@ -305,7 +309,8 @@ export function startScenery(host, { folder, first = "meadow", onScene = () => {
   }
 
   async function demonstrate(live) {
-    const { ask: question, answer: reply, low } = SCENES[current.name];
+    const { low } = SCENES[current.name];
+    const [question, reply] = [t(SCENES[current.name].ask), t(SCENES[current.name].answer)];
     demo.dataset.low = !!low;
     ask.textContent = "";
     answer.textContent = "";
@@ -360,8 +365,8 @@ export function startScenery(host, { folder, first = "meadow", onScene = () => {
     current = next;
     changedAt = previous === next ? -CHANGE_TIME : clock;
     if (!painter) host.style.backgroundImage = `url("${folder}${name}.webp")`;
-    title.textContent = name[0].toUpperCase() + name.slice(1);
-    use.textContent = "Use this theme";
+    title.textContent = t(nameOf(name));
+    use.textContent = t("Use this theme");
     const index = sceneNames.indexOf(name);
     for (const [order, step] of [...steps.children].entries()) {
       step.dataset.state = order < index ? "past" : order === index ? "now" : "next";
@@ -409,7 +414,7 @@ export function startScenery(host, { folder, first = "meadow", onScene = () => {
   function setPaused(next) {
     paused = next;
     host.dataset.paused = paused;
-    pause.setAttribute("aria-label", paused ? "Play animation" : "Pause animation");
+    pause.setAttribute("aria-label", paused ? t("Play animation") : t("Pause animation"));
     pause.innerHTML = paused ? '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7Z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>';
   }
   pause.onclick = () => setPaused(!paused);
@@ -417,7 +422,7 @@ export function startScenery(host, { folder, first = "meadow", onScene = () => {
   setPaused(false);
   use.onclick = () => {
     onUse(current.name);
-    use.textContent = "Theme set";
+    use.textContent = t("Theme set");
   };
   const follow = (event) => { aim = [event.clientX / innerWidth - .5, event.clientY / innerHeight - .5]; };
   if (!still) window.addEventListener("pointermove", follow);

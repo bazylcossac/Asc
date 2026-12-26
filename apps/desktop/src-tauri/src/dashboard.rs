@@ -6,10 +6,11 @@
 //! private values.
 
 use crate::{
+    access::{Origin, APP_ONLY},
     account,
     bridge::{read_frame, write_frame, MAX_REPLY},
     capture,
-    chat::{self, Access, RunState},
+    chat::{self, RunState},
     questions::Answers,
     state_for,
     store::Provider,
@@ -18,7 +19,10 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::HashMap, sync::Mutex};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Mutex,
+};
 use tauri::{AppHandle, Listener, Manager};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -43,15 +47,28 @@ pub fn is_page(label: &str) -> bool {
     label.starts_with(PREFIX)
 }
 
-/// The open pages, each with the thread it asked in last.
+/// The open pages, each with the threads it asked in.
 #[derive(Default)]
-pub struct Pages(Mutex<HashMap<String, Option<Uuid>>>);
+pub struct Pages(Mutex<HashMap<String, HashSet<Uuid>>>);
 
 impl Pages {
-    fn set(&self, label: &str, thread: Option<Uuid>) {
+    fn open(&self, label: &str) {
         if let Ok(mut pages) = self.0.lock() {
-            pages.insert(label.to_owned(), thread);
+            pages.entry(label.to_owned()).or_default();
         }
+    }
+
+    fn add(&self, label: &str, thread: Uuid) {
+        if let Ok(mut pages) = self.0.lock() {
+            pages.entry(label.to_owned()).or_default().insert(thread);
+        }
+    }
+
+    fn threads(&self, label: &str) -> HashSet<Uuid> {
+        let pages = self.0.lock().ok();
+        pages
+            .and_then(|pages| pages.get(label).cloned())
+            .unwrap_or_default()
     }
 
     fn close(&self, label: &str) {
@@ -64,7 +81,7 @@ impl Pages {
     pub fn asked(&self, thread: Uuid) -> bool {
         self.0
             .lock()
-            .is_ok_and(|pages| pages.values().any(|asked| *asked == Some(thread)))
+            .is_ok_and(|pages| pages.values().any(|asked| asked.contains(&thread)))
     }
 }
 
@@ -107,7 +124,8 @@ enum Command {
         conversation_id: Uuid,
         request: chat::Request,
     },
-    CancelMessage,
+    /// A page from before replies ran side by side names no thread.
+    CancelMessage(Option<Stop>),
     AnswerQuestion {
         id: Uuid,
         answers: Answers,
@@ -129,6 +147,12 @@ enum Command {
     BeginCapture,
     TakeCapture,
     TakeCaptureError,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Stop {
+    conversation_id: Uuid,
 }
 
 #[derive(Deserialize)]
@@ -161,20 +185,35 @@ async fn run(app: &AppHandle, label: &str, command: Command) -> Result<Value, St
             conversation_id,
             request,
         } => {
-            app.state::<Pages>().set(label, Some(conversation_id));
+            app.state::<Pages>().add(label, conversation_id);
             app.state::<Suggesting>().stop(label);
             value(
-                chat::ask(app, conversation_id, request, Access::Chat)
+                chat::ask(app, conversation_id, request, Origin::Browser)
                     .await
                     .map(|_| Value::Null),
             )
         }
-        Command::CancelMessage => {
-            app.state::<RunState>().cancel();
+        Command::CancelMessage(stop) => {
+            let run = app.state::<RunState>();
+            let threads = match stop {
+                Some(stop) => HashSet::from([stop.conversation_id]),
+                None => app.state::<Pages>().threads(label),
+            };
+            for thread in threads {
+                if run.acts(thread) {
+                    return Err(APP_ONLY.into());
+                }
+                run.cancel(thread);
+            }
             Ok(Value::Null)
         }
         Command::AnswerQuestion { id, answers } => {
-            value(app.state::<RunState>().answer(id, answers))
+            // An answer can tell the model what to do next, so a page must not give one here.
+            let run = app.state::<RunState>();
+            if run.asked_in(id).is_some_and(|thread| run.acts(thread)) {
+                return Err(APP_ONLY.into());
+            }
+            value(run.answer(id, answers))
         }
         Command::SuggestQuestions {
             provider,
@@ -222,7 +261,7 @@ pub async fn serve(
 ) -> std::io::Result<()> {
     let label = format!("{PREFIX}{}", Uuid::new_v4());
     let (sender, mut replies) = mpsc::unbounded_channel::<(u32, String)>();
-    app.state::<Pages>().set(&label, None);
+    app.state::<Pages>().open(&label);
     account::sync_if_old(app);
     let listeners = EVENTS.map(|name| {
         let sender = sender.clone();
@@ -322,7 +361,12 @@ mod tests {
         }});
         assert!(matches!(command(send), Some(Command::SendMessage { .. })));
         let stop = json!({"id": 7, "command": "cancel_message"});
-        assert!(matches!(command(stop), Some(Command::CancelMessage)));
+        assert!(matches!(command(stop), Some(Command::CancelMessage(None))));
+        let stop = json!({"id": 7, "command": "cancel_message", "args": {"conversationId": id}});
+        assert!(matches!(
+            command(stop),
+            Some(Command::CancelMessage(Some(Stop { conversation_id }))) if conversation_id == id
+        ));
     }
 
     #[test]
@@ -346,10 +390,12 @@ mod tests {
     fn a_question_stays_on_the_page_only_while_it_is_open() {
         let pages = Pages::default();
         let thread = Uuid::new_v4();
-        pages.set("dashboard-1", None);
+        pages.open("dashboard-1");
         assert!(!pages.asked(thread));
-        pages.set("dashboard-1", Some(thread));
+        pages.add("dashboard-1", thread);
+        pages.add("dashboard-1", Uuid::new_v4());
         assert!(pages.asked(thread));
+        assert_eq!(pages.threads("dashboard-1").len(), 2);
         pages.close("dashboard-1");
         assert!(!pages.asked(thread));
     }

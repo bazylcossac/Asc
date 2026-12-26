@@ -11,6 +11,7 @@
 .asc-root .page-address { max-width: 160px; margin-left: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .asc-root .icon.asc { stroke: none; }
 .asc-root .icon-button[aria-pressed=true] { background: var(--active); }
+.asc-root .above { z-index: 2147483647; }
 .asc-root .centered { inset: 0; display: grid; place-content: center; pointer-events: none; }
 .asc-root .centered .shell { pointer-events: auto; }
 .asc-root .settings-body { display: grid; gap: 8px; padding: 4px 8px 8px; }

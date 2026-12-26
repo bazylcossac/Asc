@@ -6,23 +6,28 @@ import {
   useState,
   type PropsWithChildren,
 } from "react";
-import {
-  DEFAULT_PREFERENCES,
-  RPC,
-  RpcClientError,
-  type DesktopProvider,
-  type Preferences,
-  type Provider,
-} from "@asc/contracts";
+import { RpcClientError, type DesktopProvider } from "@asc/contracts";
+import { withQuote } from "@desktop/quote.js";
 import { askDesktop } from "@/lib/desktop-client";
 import { api } from "@/lib/messaging";
 import { PROVIDER_NAMES } from "@/lib/providers";
-import { extensionRequest } from "@/lib/rpc-client";
-import type { Message, Picture } from "@/lib/types";
+import type { Chat, Message, Picture } from "@/lib/types";
+import { useAccount } from "./AccountProvider";
 import { MAX_IMAGES, useAppContext } from "./AppProvider";
 
-type ConnectionState = "checking" | "signed_in" | "signed_out" | "unavailable";
+/** The server refuses a longer one. */
+export const MAX_QUESTION = 8000;
+
 type ChatContextType = {
+  images: Picture[];
+  setImages: (change: (images: Picture[]) => Picture[]) => void;
+  notice: string;
+  setNotice: (notice: string) => void;
+  /** The part of an answer that the next question is about. */
+  quote: string;
+  setQuote: (quote: string) => void;
+  /** Selects another region for this chat. */
+  addRegion: () => void;
   messages: Message[];
   /** False when the question cannot go out and should stay in the field. */
   ask: (text: string) => boolean;
@@ -32,10 +37,6 @@ type ChatContextType = {
   canAsk: boolean;
   hasLink: boolean;
   toggleLink: () => void;
-  preferences: Preferences;
-  chooseProvider: (provider: Provider) => void;
-  connectionState: ConnectionState;
-  openAccount: () => void;
   /** Changes with each new thread. */
   threadKey: number;
   newThread: () => void;
@@ -43,16 +44,21 @@ type ChatContextType = {
 
 const ChatContext = createContext<ChatContextType | null>(null);
 
-export const ChatProvider = ({ children }: PropsWithChildren) => {
-  const { isOpen, isSettingsOpen, images, setImages, setNotice } =
-    useAppContext();
+/** The conversation of one card. */
+export const ChatProvider = ({
+  chat,
+  children,
+}: PropsWithChildren<{ chat: Chat }>) => {
+  const { changeChat, startSelection } = useAppContext();
+  const { preferences, connectionState, signedOut } = useAccount();
+  const { id: chatId, images, notice } = chat;
+  const setImages = (change: (images: Picture[]) => Picture[]) =>
+    changeChat(chatId, (chat) => ({ images: change(chat.images) }));
+  const setNotice = (notice: string) => changeChat(chatId, () => ({ notice }));
   const [messages, setMessages] = useState<Message[]>([]);
   const [isPending, setIsPending] = useState(false);
   const [hasLink, setHasLink] = useState(false);
-  const [preferences, setPreferences] =
-    useState<Preferences>(DEFAULT_PREFERENCES);
-  const [connectionState, setConnectionState] =
-    useState<ConnectionState>("checking");
+  const [quote, setQuote] = useState("");
   const [threadKey, setThreadKey] = useState(0);
   const running = useRef<AbortController>(null);
   /** Asc Desktop keeps the context, so follow-ups send only what is new. */
@@ -61,43 +67,8 @@ export const ChatProvider = ({ children }: PropsWithChildren) => {
     provider: DesktopProvider;
     sent: Set<string>;
   }>(null);
-  const inUse = isOpen || isSettingsOpen;
 
   useEffect(() => () => running.current?.abort(), []);
-  useEffect(() => {
-    const controller = new AbortController();
-    const { signal } = controller;
-    let version = 0;
-    const check = () => {
-      const current = ++version;
-      const latest = () => !signal.aborted && current === version;
-      void extensionRequest(RPC.AUTH_STATUS, undefined, { signal })
-        .then(({ authenticated }) => {
-          if (latest())
-            setConnectionState(authenticated ? "signed_in" : "signed_out");
-        })
-        .catch(() => {
-          if (latest()) setConnectionState("unavailable");
-        });
-      void extensionRequest(RPC.PREFERENCES, undefined, { signal })
-        .then((result) => {
-          if (latest()) setPreferences(result);
-        })
-        .catch(() => undefined); // Keep the last known choice.
-    };
-    const visible = () => {
-      if (!document.hidden) check();
-    };
-    check();
-    window.addEventListener("focus", check);
-    document.addEventListener("visibilitychange", visible);
-    return () => {
-      controller.abort();
-      window.removeEventListener("focus", check);
-      document.removeEventListener("visibilitychange", visible);
-    };
-  }, [inUse]);
-
   const newThread = () => {
     running.current?.abort();
     running.current = null;
@@ -106,20 +77,9 @@ export const ChatProvider = ({ children }: PropsWithChildren) => {
     setImages(() => []);
     setNotice("");
     setHasLink(false);
+    setQuote("");
     setIsPending(false);
     setThreadKey((key) => key + 1);
-  };
-
-  const openAccount = () =>
-    void extensionRequest(RPC.OPEN_CONNECTION).catch(() =>
-      setNotice("Open the Asc toolbar icon to manage your account."),
-    );
-
-  const chooseProvider = (provider: Provider) => {
-    setNotice("");
-    void extensionRequest(RPC.SET_PREFERENCES, { provider })
-      .then(setPreferences)
-      .catch(() => setNotice("Could not change the provider."));
   };
 
   const askOnThisComputer = async (
@@ -151,7 +111,9 @@ export const ChatProvider = ({ children }: PropsWithChildren) => {
   const canAsk =
     !isPending && (provider !== "asc" || connectionState === "signed_in");
 
-  const refusal = () => {
+  const refusal = (text: string) => {
+    if (text.length > MAX_QUESTION)
+      return "The quote and the question are too long together. Select a shorter part of the answer.";
     if (provider === "asc") return "";
     if (images.length > 1)
       return "Asc Desktop accepts one image per question. Remove the extra one and send it with your next question.";
@@ -161,9 +123,9 @@ export const ChatProvider = ({ children }: PropsWithChildren) => {
   };
 
   const ask = (question: string) => {
-    const text = question.trim();
-    if (!text || !canAsk) return false;
-    const reason = refusal();
+    if (!question.trim() || !canAsk) return false;
+    const text = withQuote(quote, question.trim());
+    const reason = refusal(text);
     setNotice(reason);
     if (!reason) void send(text);
     return !reason;
@@ -181,6 +143,7 @@ export const ChatProvider = ({ children }: PropsWithChildren) => {
     ]);
     setImages(() => []);
     setHasLink(false);
+    setQuote("");
     setIsPending(true);
     const change = (part: Partial<Message>) =>
       setMessages((all) =>
@@ -211,7 +174,7 @@ export const ChatProvider = ({ children }: PropsWithChildren) => {
       }
     } catch (error) {
       if (error instanceof RpcClientError && error.code === "NOT_CONNECTED")
-        setConnectionState("signed_out");
+        signedOut();
       change({
         live: false,
         error: controller.signal.aborted
@@ -229,6 +192,13 @@ export const ChatProvider = ({ children }: PropsWithChildren) => {
   return (
     <ChatContext.Provider
       value={{
+        images,
+        setImages,
+        notice,
+        setNotice,
+        quote,
+        setQuote,
+        addRegion: () => startSelection(chatId),
         messages,
         ask,
         isPending,
@@ -239,10 +209,6 @@ export const ChatProvider = ({ children }: PropsWithChildren) => {
         canAsk,
         hasLink,
         toggleLink: () => setHasLink((on) => !on),
-        preferences,
-        chooseProvider,
-        connectionState,
-        openAccount,
         threadKey,
         newThread,
       }}

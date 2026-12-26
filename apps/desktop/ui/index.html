@@ -8,6 +8,7 @@
     <link rel="stylesheet" href="themes.css">
     <link rel="stylesheet" href="scenery.css">
     <script src="startup.js"></script>
+    <script src="language.js"></script>
     <script src="chat.js" type="module"></script>
   </head>
   <body>
@@ -28,6 +29,7 @@
       <symbol id="i-snooze" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
       <symbol id="i-delete" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5m4-5v5"/></symbol>
       <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+      <symbol id="i-reply" viewBox="0 0 24 24"><path d="m9 6-5 5 5 5M4 11h10a6 6 0 0 1 6 6v2"/></symbol>
       <symbol id="i-close" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
       <symbol id="i-min" viewBox="0 0 24 24"><path d="M4 12h16"/></symbol>
       <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 4v16M4 12h16"/></symbol>
@@ -46,6 +48,7 @@
       <symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3.5 2.6 5.4 5.9.8-4.3 4.1 1 5.9-5.2-2.9-5.2 2.9 1-5.9-4.3-4.1 5.9-.8Z"/></symbol>
       <symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
       <symbol id="i-question" viewBox="0 0 24 24"><path d="M20 15a2 2 0 0 1-2 2H9l-5 4V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2Z"/><path d="M10 8.4a2.1 2.1 0 1 1 3 2c-.7.4-1 .8-1 1.6M12 14.4v.1"/></symbol>
+      <symbol id="i-terminal" viewBox="0 0 24 24"><path d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM7 9l3 3-3 3M13 15h4"/></symbol>
       <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="15.5" r="4.5"/><path d="M11.3 12.3 20 3.5M16 7.5l3 3"/></symbol>
       <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3l7.5 2.7v5.6c0 4.6-3.2 7.9-7.5 9.7-4.3-1.8-7.5-5.1-7.5-9.7V5.7Z"/><path d="m8.8 12 2.3 2.3 4.2-4.4"/></symbol>
       <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/></symbol>
@@ -130,7 +133,7 @@
         <section id="messages" class="messages" aria-label="Messages">
           <div id="empty" class="empty">
             <div class="scene" aria-hidden="true">
-              <img src="scenes/meadow.webp" alt="">
+              <i></i>
               <svg viewBox="0 0 32 32"><path d="M4 3l23 13-10 2-5 9Z"/></svg>
             </div>
             <h2>Ask about your screen</h2>
@@ -145,6 +148,7 @@
         </section>
         <div class="compose-area">
           <p id="error" class="notice error" role="alert" hidden></p>
+          <div id="asking" class="notice" role="status" hidden><span></span><button class="button" type="button">View question</button></div>
           <div id="connection" class="notice" hidden><span></span><button class="button" type="button"></button></div>
           <form id="question" class="composer question" aria-label="Question from the model" autocomplete="off" hidden></form>
           <form id="composer" class="composer">
@@ -155,10 +159,15 @@
                 <select id="target-thread" aria-label="Add draft to an existing thread"></select>
               </label>
             </div>
+            <div id="quote" class="reply-to" hidden>
+              <blockquote class="quoted"></blockquote>
+              <button class="icon-button" type="button" aria-label="Remove quote" title="Remove quote"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+            </div>
             <textarea id="prompt" rows="2" placeholder="Ask about a screenshot or anything else" aria-label="Message" maxlength="16000"></textarea>
             <div class="composer-controls">
               <button id="model-trigger" class="picker" type="button" popovertarget="model-popup" aria-haspopup="dialog" aria-expanded="false" title="Choose model"></button>
               <button id="effort-trigger" class="picker" type="button" popovertarget="effort-popup" aria-haspopup="menu" aria-expanded="false" title="Reasoning effort" hidden></button>
+              <button id="access-trigger" class="picker" type="button" popovertarget="access-popup" aria-haspopup="menu" aria-expanded="false" title="Access to your computer" hidden></button>
               <span class="divider"></span>
               <button id="attach" class="icon-button" type="button" aria-label="Attach image" title="Attach image"><svg class="icon" aria-hidden="true"><use href="#i-attach"/></svg></button>
               <button id="recapture" class="icon-button" type="button" aria-label="Add another region to this thread" title="Add another region to this thread"><svg class="icon" aria-hidden="true"><use href="#i-capture"/></svg></button>
@@ -183,6 +192,10 @@
           <h2>General</h2>
           <div class="card">
             <div class="setting">
+              <label for="language"><strong>Language</strong></label>
+              <select id="language"><option value="">System language</option></select>
+            </div>
+            <div class="setting">
               <label for="shortcut"><strong>Capture shortcut</strong><span id="shortcut-help">Focus the field and press a new combination. It works in every app.</span></label>
               <input id="shortcut" aria-describedby="shortcut-help" readonly>
               <p id="shortcut-status" class="muted small" role="status"></p>
@@ -200,13 +213,33 @@
               <p id="hold-status" class="muted small" role="status"></p>
             </div>
             <div class="setting">
-              <label for="next-capture"><strong>When a chat is already open</strong><span id="next-capture-help">What a new screenshot does while a chat is open over other apps. Up to 8 fit in one message.</span></label>
+              <label for="next-capture"><strong>When a chat is already open</strong><span id="next-capture-help">What a new screenshot does while a chat is open over other apps or a web page.</span></label>
               <select id="next-capture" aria-describedby="next-capture-help">
                 <option value="add">Add it to that chat</option>
                 <option value="window">Open another chat</option>
               </select>
-              <p id="next-capture-status" class="muted small" role="status"></p>
             </div>
+            <details id="places-setting">
+              <summary class="setting">
+                <span><strong>Where a chat opens</strong><span>Applies to chats over other apps and to the browser extension on a page.</span></span>
+                <span class="summary-end"><span id="places-state"></span><svg class="icon" aria-hidden="true"><use href="#i-down"/></svg></span>
+              </summary>
+              <div class="setting">
+                <label for="chat-places">Open a new chat</label>
+                <select id="chat-places">
+                  <option value="automatic">Next to the region</option>
+                  <option value="chosen">In places I choose</option>
+                </select>
+              </div>
+              <div id="places" class="places" hidden>
+                <div id="desk" class="desk"></div>
+                <div class="places-foot">
+                  <p id="places-hint" class="muted small"></p>
+                  <button id="add-place" class="button secondary" type="button">Add a place</button>
+                  <button id="set-places" class="button secondary" type="button">Set on screen</button>
+                </div>
+              </div>
+            </details>
             <div id="dictation-setting" class="setting" hidden>
               <label for="dictation-language"><strong>Dictation language</strong><span id="dictation-help">macOS writes down what you say after you select the microphone. For a language it does not know offline, the recording goes to Apple.</span></label>
               <select id="dictation-language" aria-describedby="dictation-help"><option value="">System language</option></select>
@@ -221,7 +254,7 @@
             </label>
             <details id="default-models">
               <summary class="setting">
-                <span><strong>Default models</strong><span>A new thread uses the last used provider and starts with its model from here. Questions from the browser extension do too.</span></span>
+                <span><strong>Default models</strong><span>A new thread uses the last used provider and starts with its model from here. New threads from the browser extension do too. After a change, earlier threads of that provider continue with the new model, unless you pick another one in them.</span></span>
                 <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>
               </summary>
               <div id="provider-defaults"></div>
@@ -239,7 +272,7 @@
             </div>
           </div>
           <p id="asc-account-result" class="muted small" role="alert"></p>
-          <p class="muted small">Default models, theme, favorite models and question suggestions follow your account to other computers. Signing in is optional. Conversations stay on this computer, and Codex and Claude Code use their own accounts in Providers.</p>
+          <p class="muted small">Default models, theme, favorite models, question suggestions and the places of chats follow your account to other computers. Signing in is optional. Conversations stay on this computer, and Codex and Claude Code use their own accounts in Providers.</p>
         </section>
         <section data-panel="appearance" hidden>
           <h2>Appearance</h2>
@@ -317,6 +350,7 @@
     <div id="thread-menu" class="popup menu" popover="manual" role="menu" tabindex="-1" aria-label="Thread options"></div>
     <div id="thread-submenu" class="popup menu" popover="manual" role="menu"></div>
     <div id="effort-popup" class="popup" popover role="menu" aria-label="Reasoning effort"></div>
+    <div id="access-popup" class="popup access-popup" popover role="menu" aria-label="Access to your computer"></div>
     <div id="context-popup" class="popup context-popup" popover data-align="end" role="dialog" aria-label="Context, cost and limits"></div>
     <div id="zoom-bar" class="stepper" hidden>
       <button type="button" class="icon-button" data-zoom="out"></button>

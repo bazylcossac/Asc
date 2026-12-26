@@ -1,86 +1,104 @@
 import { RPC_ERRORS } from "@asc/contracts";
+import { t } from "../../../../desktop/ui/i18n.js";
 import type { BridgeState } from "./bridge";
 import { button, node, openPage } from "./dom";
 import { getExtension, installSteps } from "./extension";
+import { savedLink } from "./local";
+import { setupGuide } from "./setup";
 
 const RELEASES = "https://github.com/bazylcossac/Asc/releases";
-
-/** Many people use only the extension, so the app is never a condition. */
-const WITHOUT_APP =
-  "The extension works on its own: press Alt+V on a web page and select an area.";
 
 export interface ConnectActions {
   connect: (launch?: boolean) => void;
   openExtension: () => void;
+  /** This browser has used the connector, so its user knows the way. */
+  paired: boolean;
 }
 
 type Card = [title: string, text: string, ...parts: HTMLElement[]];
 
-function describe(state: BridgeState, { connect, openExtension }: ConnectActions): Card {
-  const again = () => button("Try again", "secondary", () => connect());
+/** Safari does not let a website reach a program on the same computer. */
+const isSafari = () =>
+  location.protocol === "https:" &&
+  /^((?!chrome|chromium|android|crios|fxios).)*safari/i.test(navigator.userAgent);
+
+/** The shortest way to a chat. It needs neither the extension nor Asc Desktop. */
+function localCard(paired: boolean, ...others: HTMLElement[]): Card {
+  if (!isSafari()) return ["", "", setupGuide(paired), ...others];
+  const link = savedLink();
+  if (!link)
+    return [
+      t("Open Asc in Chrome, Edge or Firefox"),
+      t("Safari does not let a website reach Claude Code and Codex on your computer. Your account and settings work here too."),
+    ];
+  // The terminal opens the default browser, which on a Mac is often this one.
+  const copy = button(t("Copy the link"), "primary", async () => {
+    await navigator.clipboard.writeText(link);
+    copy.textContent = t("Copied");
+  });
+  return [
+    t("Almost there. Chat in Chrome, Edge or Firefox"),
+    t("Your computer is ready, but Safari does not let a website reach it. Copy this link and open it in one of those browsers. Do not share it."),
+    copy,
+  ];
+}
+
+function describe(state: BridgeState, { connect, openExtension, paired }: ConnectActions): Card {
+  const again = (label = t("Try again")) => button(label, "secondary", () => connect());
   switch (state) {
     case "connected":
     case "connecting":
-      return ["Connecting to Asc Desktop…", ""];
+      return [
+        t("Connecting to your computer…"),
+        paired ? t("If your browser asks, let Asc access apps on this device.") : "",
+      ];
     case "unsupported":
-      return [
-        "Open the dashboard in Chrome or Edge",
-        "The chat reaches Codex and Claude Code on your computer through the Asc extension, which this browser does not support. Your account and settings work here too.",
-      ];
     case "no-extension":
-      return [
-        "Add the Asc extension",
-        "This browser does not have it yet. It answers questions about any web page. With Asc Desktop it also brings Codex and Claude Code to this page.",
-        ...installSteps(),
-        getExtension(),
-        // Chrome shows a new extension only to pages that load after it.
-        button("I’ve added it", "secondary", () => location.reload()),
-      ];
+      return localCard(paired, ...(paired ? [again(t("Connect now"))] : []));
     case "old-extension":
       return [
-        "Update the Asc extension",
-        "This version cannot connect the dashboard yet.",
+        t("Update the Asc extension"),
+        t("This version cannot connect to the dashboard yet."),
         ...installSteps(),
         getExtension(),
         again(),
       ];
     case "DASHBOARD_OFF":
-      return [
-        "Ask on any page, or connect Asc Desktop",
-        `${WITHOUT_APP} To chat here with Codex and Claude Code, install Asc Desktop. Then turn on “Send questions to Asc Desktop” and “Use Asc Desktop in the dashboard” in the extension’s settings.`,
-        button("Open extension settings", "primary", openExtension),
-        button("Get Asc Desktop", "secondary", () => openPage(RELEASES)),
+      return localCard(
+        paired,
+        node("p", "muted small", t("Do you have Asc Desktop? Turn on “Send questions to Asc Desktop” and “Use Asc Desktop in the dashboard” in the extension instead.")),
+        button(t("Open extension settings"), "secondary", openExtension),
         again(),
-      ];
+      );
     case "DESKTOP_NOT_INSTALLED":
-      return [
-        "Asc Desktop is not installed",
-        `${WITHOUT_APP} To chat here with Codex and Claude Code, install Asc Desktop and open it once.`,
-        button("Download", "primary", () => openPage(RELEASES)),
+      return localCard(
+        paired,
+        button(t("Get Asc Desktop instead"), "secondary", () => openPage(RELEASES)),
         again(),
-      ];
+      );
     case "old-desktop":
       return [
-        "Update Asc Desktop",
-        "This version cannot connect to the dashboard yet.",
-        button("Download", "primary", () => openPage(RELEASES)),
+        t("Update Asc Desktop"),
+        t("This version cannot connect to the dashboard yet."),
+        button(t("Download"), "primary", () => openPage(RELEASES)),
         again(),
       ];
     case "closed":
     case "DESKTOP_UNAVAILABLE":
       return [
-        "Asc Desktop is closed",
-        "Your threads are saved there. It opens in the background, without a window.",
-        button("Open Asc Desktop", "primary", () => connect(true)),
+        t("Asc Desktop is closed"),
+        t("Your threads are saved there. It opens in the background, without a window."),
+        button(t("Open Asc Desktop"), "primary", () => connect(true)),
       ];
     case "DESKTOP_PENDING":
-      return ["Chrome is finishing the setup", "This takes about half a minute."];
+      return [t("Chrome is finishing the setup"), t("This takes about half a minute.")];
     default:
-      return ["Could not connect to Asc Desktop", RPC_ERRORS[state], again()];
+      return [t("Could not connect to Asc Desktop"), t(RPC_ERRORS[state]), again()];
   }
 }
 
-/** Covers the chat until Asc Desktop answers. */
+let shown = "";
+/** Covers the chat until Asc Desktop or the connector answers. */
 export function showConnection(state: BridgeState, actions: ConnectActions) {
   const card = document.querySelector<HTMLElement>("#bridge");
   if (!card) return;
@@ -88,12 +106,16 @@ export function showConnection(state: BridgeState, actions: ConnectActions) {
   card.hidden = connected;
   for (const part of document.querySelectorAll<HTMLElement>("#messages, .compose-area, #capture"))
     part.inert = !connected;
+  // Drawing the same card again would lose a click that also brings the window back.
+  const key = `${state} ${actions.paired}`;
+  if (key === shown) return;
+  shown = key;
   if (connected) return card.replaceChildren();
   const [title, text, ...parts] = describe(state, actions);
   const buttons = parts.filter((part) => part instanceof HTMLButtonElement);
   card.dataset.state = state;
   card.replaceChildren(
-    node("h2", "", title),
+    ...(title ? [node("h2", "", title)] : []),
     ...(text ? [node("p", "muted", text)] : []),
     ...parts.filter((part) => !(part instanceof HTMLButtonElement)),
     ...(buttons.length ? [node("div", "actions", ...buttons)] : []),

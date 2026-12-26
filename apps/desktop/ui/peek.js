@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { overlay } from "./overlay.js";
 import { node, providerName } from "./providers.js";
 
@@ -46,7 +47,7 @@ function show(row, thread) {
   const tiles = images.slice(0, MAX_SHOTS).map((id, index) => tile(id, index === MAX_SHOTS - 1 && more > 0 ? more : 0));
   const grid = node("div", "peek-shots", ...tiles);
   grid.dataset.count = tiles.length;
-  card.replaceChildren(node("p", first ? "" : "muted", first || "Screenshot without a question"), ...(tiles.length ? [grid] : []), node("small", "muted", providerName(thread.provider)));
+  card.replaceChildren(node("p", first ? "" : "muted", first || t("Screenshot without a question")), ...(tiles.length ? [grid] : []), node("small", "muted", providerName(thread.provider)));
   card.hidden = false;
   const box = row.getBoundingClientRect();
   card.style.left = find("#sidebar").getBoundingClientRect().right + 8 + "px";

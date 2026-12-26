@@ -1,9 +1,14 @@
+import type { Place } from "@asc/contracts";
 import type { Area } from "./types";
 
 /** The same numbers as in `overlay.rs` of Asc Desktop. */
 export const WIDTH = 440;
 const GAP = 4;
 const REPLY_HEIGHT = 380;
+/** An empty card. The place that the user chose counts the space around it. */
+const HEIGHT = 162;
+/** How far a card moves away from another one in the same place. */
+const STEP = 28;
 /** Room for the shadow. In the app it is a part of the window. */
 const EDGE = 14;
 
@@ -45,6 +50,31 @@ export function beside(region: Area, card: Size, view: Size): Point {
       y: region.y + region.height / 2 > view.height / 2 ? 0 : view.height,
     };
   return inside(point, card, view);
+}
+
+/** A place from the settings. Its screen means nothing here, because the card stays on the page. */
+export function chosen({ x, y }: Place, view: Size): Point {
+  const share = (part: number, space: number) =>
+    EDGE + part * Math.max(0, space - 2 * EDGE);
+  return {
+    x: share(x, view.width - WIDTH),
+    y: share(y, view.height - HEIGHT),
+  };
+}
+
+/** Keeps the title bar of another card in sight. Cards step right and down while they fit. */
+export function apart(point: Point, others: Point[], card: Size, view: Size): Point {
+  const room = STEP * others.length;
+  const right = point.x + card.width + room > view.width - EDGE ? -STEP : STEP;
+  const down = point.y + card.height + room > view.height - EDGE ? -STEP : STEP;
+  let { x, y } = point;
+  // Each card can be in the way once.
+  for (let turn = 0; turn < others.length; turn++)
+    if (others.some((other) => Math.abs(other.x - x) < STEP && Math.abs(other.y - y) < STEP)) {
+      x += right;
+      y += down;
+    }
+  return { x, y };
 }
 
 export function covers(point: Point, card: Size, region: Area): boolean {

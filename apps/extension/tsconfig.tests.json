@@ -4,5 +4,5 @@
     "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.tests.tsbuildinfo",
     "types": ["bun", "node", "chrome", "vite/client"]
   },
-  "include": ["tests"]
+  "include": ["tests", "src/desktop-ui.d.ts"]
 }

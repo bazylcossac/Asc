@@ -21,6 +21,7 @@
 /build
 /public/downloads/
 /public/dashboard-ui/
+/public/local.js
 
 # misc
 .DS_Store

@@ -1,4 +1,11 @@
-use crate::{app_icon::AppIcon, questions::Answered, synced::Synced, usage::Usage};
+use crate::{
+    access::{Access, Step},
+    app_icon::AppIcon,
+    language::Language,
+    questions::Answered,
+    synced::Synced,
+    usage::Usage,
+};
 use serde::{Deserialize, Deserializer, Serialize};
 use std::{
     fs,
@@ -60,10 +67,14 @@ pub struct Settings {
     /// How long Cmd or Ctrl is held to capture, in milliseconds. Zero is off.
     #[serde(default = "default_hold_delay")]
     pub hold_delay: u64,
+    /// The choice of versions before it followed the account. `synced` has the current one.
     #[serde(default)]
     pub next_capture: NextCapture,
     #[serde(default)]
     pub app_icon: AppIcon,
+    /// The language of the last page, so the menu has it before a page loads.
+    #[serde(default)]
+    pub language: Language,
     /// Autostart was turned on once. Later the choice belongs to the user.
     #[serde(default)]
     pub autostart_offered: bool,
@@ -78,6 +89,7 @@ impl Default for Settings {
             hold_delay: default_hold_delay(),
             next_capture: NextCapture::default(),
             app_icon: AppIcon::default(),
+            language: Language::default(),
             autostart_offered: false,
             synced: Synced::default(),
         }
@@ -98,6 +110,9 @@ pub struct Message {
     pub usage: Option<Usage>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub answers: Vec<Answered>,
+    /// What the model did on the computer for this reply.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -109,6 +124,9 @@ pub struct Conversation {
     pub pinned: bool,
     #[serde(default)]
     pub provider: Provider,
+    /// Threads from before this choice only chat.
+    #[serde(default)]
+    pub access: Access,
     /// The choice for the next message. `None` follows the provider's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,

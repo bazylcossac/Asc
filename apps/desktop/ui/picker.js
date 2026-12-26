@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { cardBottom, fit, overlay } from "./overlay.js";
 import { canSend, effortName, formatCost, formatTokens, icon, info, limitRows, logo, meter, modelName, modelOf, node, planName, providerName, providers } from "./providers.js";
 import { onSynced, saveSetting } from "./synced.js";
@@ -85,7 +86,7 @@ function modelRow(provider, model) {
   pick.type = "button";
   pick.title = model.description;
   pick.disabled = !available(provider) || !canSend(provider);
-  if (!available(provider)) pick.title = "Start a new thread to change providers";
+  if (!available(provider)) pick.title = t("Start a new thread to change providers.");
   pick.setAttribute("aria-pressed", String(selected));
   if (selected) pick.append(icon("check"));
   pick.onclick = () => choose(provider, model);
@@ -93,7 +94,7 @@ function modelRow(provider, model) {
   const starred = favorites.has(key);
   const star = node("button", "icon-button star", icon("star"));
   star.type = "button";
-  star.title = starred ? "Remove from favorites" : "Add to favorites";
+  star.title = starred ? t("Remove from favorites") : t("Add to favorites");
   star.setAttribute("aria-label", `${star.title}: ${model.name}`);
   star.setAttribute("aria-pressed", String(starred));
   star.onclick = () => {
@@ -111,8 +112,8 @@ export function renderModels() {
     const button = node("button", "rail-button", key === "favorites" ? icon("star") : logo(key));
     button.type = "button";
     button.setAttribute("aria-pressed", String(!query && tab === key));
-    const name = key === "favorites" ? "Favorites" : providerName(key);
-    button.title = key === "favorites" || available(key) ? name : `${name}: start a new thread to change providers`;
+    const name = key === "favorites" ? t("Favorites") : providerName(key);
+    button.title = key === "favorites" || available(key) ? name : `${name}. ${t("Start a new thread to change providers.")}`;
     button.setAttribute("aria-label", button.title);
     button.onclick = () => {
       tab = key;
@@ -130,7 +131,7 @@ export function renderModels() {
   const recent = query || tab === "favorites" ? matches : matches.filter(([, model]) => showOlder || !model.older);
   list.replaceChildren(...recent.map(([key, model]) => modelRow(key, model)));
   if (recent.length < matches.length || (showOlder && !query && matches.some(([, model]) => model.older))) {
-    const more = node("button", "option-more", showOlder ? "Show less" : "Show older models");
+    const more = node("button", "option-more", showOlder ? t("Show less") : t("Show older models"));
     more.type = "button";
     more.onclick = () => {
       showOlder = !showOlder;
@@ -140,11 +141,11 @@ export function renderModels() {
   }
   if (!matches.length) {
     const disconnected = !query && tab !== "favorites" && !canSend(tab);
-    const empty = node("div", "option-empty muted small", query ? "No matching models."
-      : tab === "favorites" ? "Star a model to keep it here."
-      : disconnected ? `${providerName(tab)} · ${planName(tab)}` : "The provider did not list any models. The default is used.");
+    const empty = node("div", "option-empty muted small", query ? t("No matching models.")
+      : tab === "favorites" ? t("Star a model to keep it here.")
+      : disconnected ? `${providerName(tab)} · ${planName(tab)}` : t("The provider did not list any models. The default is used."));
     if (disconnected) {
-      const open = node("button", "button secondary", "Connect");
+      const open = node("button", "button secondary", t("Connect"));
       open.type = "button";
       open.onclick = () => {
         popup.hidePopover();
@@ -171,9 +172,9 @@ popup.addEventListener("keydown", (event) => {
 function renderEfforts() {
   const { provider, model, effort } = host.choice();
   const current = modelOf(provider, model);
-  find("#effort-popup").replaceChildren(node("div", "popup-title", "Reasoning effort"), ...[null, ...(current?.efforts || [])].map((level) => {
+  find("#effort-popup").replaceChildren(node("div", "popup-title", t("Reasoning effort")), ...[null, ...(current?.efforts || [])].map((level) => {
     const fallback = current?.defaultEffort;
-    const row = node("button", "option-main", node("span", "option-name", level ? effortName(level) : "Default"));
+    const row = node("button", "option-main", node("span", "option-name", level ? effortName(level) : t("Default")));
     if (!level && fallback) row.append(node("span", "option-note", effortName(fallback)));
     row.type = "button";
     row.setAttribute("role", "menuitemradio");
@@ -186,12 +187,14 @@ function renderEfforts() {
     return row;
   }));
 }
-find("#effort-popup").addEventListener("keydown", (event) => {
-  if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
-  event.preventDefault();
-  const rows = [...find("#effort-popup").querySelectorAll("button")];
-  rows.at((rows.indexOf(document.activeElement) + (event.key === "ArrowDown" ? 1 : -1)) % rows.length).focus();
-});
+for (const menu of ["#effort-popup", "#access-popup"].map(find)) {
+  menu.addEventListener("keydown", (event) => {
+    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    const rows = [...menu.querySelectorAll("button")];
+    rows.at((rows.indexOf(document.activeElement) + (event.key === "ArrowDown" ? 1 : -1)) % rows.length).focus();
+  });
+}
 
 /** Adds up what the saved replies report. */
 export function sumUsage(messages) {
@@ -216,19 +219,19 @@ function renderContext() {
   const { provider } = host.choice();
   const sum = sumUsage(host.messages());
   const percent = contextPercent(sum.last);
-  const parts = [node("div", "popup-title", "This thread")];
+  const parts = [node("div", "popup-title", t("This thread"))];
   if (sum.last) {
     if (percent !== null) {
-      parts.push(meter("Context", percent, `${formatTokens(sum.last.contextTokens)} / ${formatTokens(sum.last.contextWindow)}`,
-        percent >= 90 ? "low" : percent >= 75 ? "warn" : "", `${Math.round(percent)}% used`));
+      parts.push(meter(t("Context"), percent, `${formatTokens(sum.last.contextTokens)} / ${formatTokens(sum.last.contextWindow)}`,
+        percent >= 90 ? "low" : percent >= 75 ? "warn" : "", t("{percent}% used", { percent: Math.round(percent) })));
     }
     parts.push(
-      node("div", "fact", node("span", "", "Tokens"), node("span", "", `${formatTokens(sum.input)} in · ${formatTokens(sum.output)} out`)),
-      node("div", "fact", node("span", "", "Estimated cost"), node("span", "", sum.cost ? `${formatCost(sum.cost)}${sum.unpriced ? "+" : ""}` : "Not available")),
-      node("p", "muted small", "Estimated at API list prices. On a subscription, usage counts toward your plan limits."),
+      node("div", "fact", node("span", "", t("Tokens")), node("span", "", t("{input} in · {output} out", { input: formatTokens(sum.input), output: formatTokens(sum.output) }))),
+      node("div", "fact", node("span", "", t("Estimated cost")), node("span", "", sum.cost ? `${formatCost(sum.cost)}${sum.unpriced ? "+" : ""}` : t("Not available"))),
+      node("p", "muted small", t("Estimated at API list prices. On a subscription, usage counts toward your plan limits.")),
     );
   } else {
-    parts.push(node("p", "muted small", "Context, tokens and cost appear after the first reply."));
+    parts.push(node("p", "muted small", t("Context, tokens and cost appear after the first reply.")));
   }
   const limits = limitRows(provider);
   if (limits.length) parts.push(node("hr"), node("div", "popup-title", `${providerName(provider)} · ${planName(provider)}`), ...limits);
@@ -242,12 +245,12 @@ export function renderTriggers() {
   const efforts = find("#effort-trigger");
   efforts.hidden = !current?.efforts.length;
   const level = effort || current?.defaultEffort;
-  efforts.replaceChildren(node("span", "", level ? effortName(level) : "Effort"), icon("down"));
+  efforts.replaceChildren(node("span", "", level ? effortName(level) : t("Effort")), icon("down"));
   const percent = contextPercent(sumUsage(host.messages()).last);
   const ring = find("#context-trigger");
   ring.style.setProperty("--used", percent === null ? 0 : Math.max(2, percent));
   ring.dataset.tone = percent >= 90 ? "low" : percent >= 75 ? "warn" : "";
-  const label = percent === null ? "Context and cost" : `Context: ${Math.round(percent)}% used`;
+  const label = percent === null ? t("Context and cost") : t("Context: {percent}% used", { percent: Math.round(percent) });
   ring.title = label;
   ring.setAttribute("aria-label", label);
   if (popup.matches(":popover-open")) renderModels();

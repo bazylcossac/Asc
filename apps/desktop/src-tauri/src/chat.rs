@@ -1,14 +1,16 @@
 use crate::{
+    access::{resolve, Access, Origin, Outcome, Step},
     capture, claude, codex, overlay,
     questions::{is_complete, Answered, Answers, Pending, Question},
     store::{now, one_or_many, Conversation, Message, Provider, Store},
     suggestions::Suggesting,
-    threads,
+    threads, titles,
     usage::{Status, Usage},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::HashMap,
     env, fs,
     path::{Path, PathBuf},
     process::Stdio,
@@ -22,34 +24,45 @@ use uuid::Uuid;
 const MAX_PROMPT: usize = 32_000;
 /// The page has the same limit.
 const MAX_IMAGES: usize = 8;
-pub const CHAT_INSTRUCTIONS: &str = "Answer the question using the user's text and attached images. Do not run commands, access additional files or modify anything. When the answer depends on a choice only the user can make, ask with the ask_user tool instead of ending your reply with a question. When a command or file you write needs a password, token or key, call request_secret and write the placeholder it returns. Never ask for such a value in chat.";
 const REPLY_SECONDS: u32 = 240;
 /// Work on the computer, such as a build, takes longer than an answer.
 const WORK_SECONDS: u32 = 60 * 60;
 
-/// What the model may do while it answers.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Access {
-    /// It only answers. Questions from the browser always use this, so that a page or
-    /// an extension cannot run commands on the computer.
-    Chat,
-    /// It runs commands and changes files without asking.
-    Full,
-}
+/// Every reply is a program of its own. A page could otherwise start them without an end.
+const MAX_RUNS: usize = 8;
 
-struct ActiveRun {
-    thread: Uuid,
+/// The reply that one thread is waiting for.
+struct Run {
+    access: Access,
     cancel: Option<oneshot::Sender<()>>,
     question: Option<(Pending, oneshot::Sender<Answers>)>,
     answered: Vec<Answered>,
+    steps: Vec<Step>,
     text: String,
+    /// The session of Claude Code, known before the reply ends.
+    session: Option<Uuid>,
 }
 
 #[derive(Default)]
 struct Runs {
-    active: Option<ActiveRun>,
+    /// Threads answer side by side, and each one has a single reply at a time.
+    active: HashMap<Uuid, Run>,
     /// Asc is about to restart, so no reply may start.
     closed: bool,
+}
+
+/// A running reply as the pages see it.
+#[derive(Clone, Serialize)]
+pub struct Running {
+    thread: Uuid,
+    /// The part received so far, for a window opened in the middle of it.
+    text: String,
+    /// The question waiting for the user.
+    question: Option<Pending>,
+    /// The questions already answered.
+    answered: Vec<Answered>,
+    /// What the model did on the computer so far.
+    steps: Vec<Step>,
 }
 
 #[derive(Default)]
@@ -59,7 +72,7 @@ impl RunState {
     /// Refuses new replies until `open`. Fails while one is running.
     pub fn close(&self) -> Result<(), String> {
         let mut runs = self.0.lock().map_err(|error| error.to_string())?;
-        if runs.active.is_some() {
+        if !runs.active.is_empty() {
             return Err("Asc is still answering. Restart after the reply.".into());
         }
         runs.closed = true;
@@ -72,17 +85,50 @@ impl RunState {
         }
     }
 
-    pub fn thread(&self) -> Option<Uuid> {
-        self.0.lock().ok()?.active.as_ref().map(|run| run.thread)
+    /// Reads or changes the reply of a thread, if it has one.
+    fn with<T>(&self, thread: Uuid, change: impl FnOnce(&mut Run) -> T) -> Option<T> {
+        self.0.lock().ok()?.active.get_mut(&thread).map(change)
     }
 
-    /// The part of the reply received so far, for a window opened in the middle of it.
-    pub fn text(&self) -> String {
-        self.0
-            .lock()
-            .ok()
-            .and_then(|runs| Some(runs.active.as_ref()?.text.clone()))
-            .unwrap_or_default()
+    pub fn is_running(&self, thread: Uuid) -> bool {
+        self.with(thread, |_| ()).is_some()
+    }
+
+    fn is_idle(&self) -> bool {
+        self.0.lock().is_ok_and(|runs| runs.active.is_empty())
+    }
+
+    /// Known once the thread was read, before the model starts.
+    fn set_access(&self, thread: Uuid, access: Access) {
+        self.with(thread, |run| run.access = access);
+    }
+
+    /// True while a model that can work on the computer answers here. Only the app controls it.
+    pub fn acts(&self, thread: Uuid) -> bool {
+        self.with(thread, |run| run.access.acts()) == Some(true)
+    }
+
+    /// What the pages show. A page in the browser may not answer a model that can act.
+    pub fn list(&self, in_browser: bool) -> Vec<Running> {
+        let Ok(runs) = self.0.lock() else {
+            return Vec::new();
+        };
+        let runs = runs.active.iter().map(|(thread, run)| {
+            let question = run.question.as_ref().map(|(question, _)| question);
+            let hidden = in_browser && run.access.acts();
+            Running {
+                thread: *thread,
+                text: run.text.clone(),
+                question: question.filter(|_| !hidden).cloned(),
+                answered: run.answered.clone(),
+                steps: if hidden {
+                    Vec::new()
+                } else {
+                    run.steps.clone()
+                },
+            }
+        });
+        runs.collect()
     }
 
     fn begin(&self, thread: Uuid) -> Result<(RunGuard<'_>, oneshot::Receiver<()>), String> {
@@ -90,50 +136,136 @@ impl RunState {
         if runs.closed {
             return Err("Asc is restarting to update. Try again in a moment.".into());
         }
-        if runs.active.is_some() {
+        if runs.active.contains_key(&thread) {
             return Err("A response is already running.".into());
         }
+        if runs.active.len() >= MAX_RUNS {
+            return Err(format!(
+                "Asc can answer in up to {MAX_RUNS} threads at once. Wait for one of them or stop it."
+            ));
+        }
         let (sender, receiver) = oneshot::channel();
-        runs.active = Some(ActiveRun {
-            thread,
+        let run = Run {
+            access: Access::Chat,
             cancel: Some(sender),
             question: None,
             answered: Vec::new(),
+            steps: Vec::new(),
             text: String::new(),
+            session: None,
+        };
+        runs.active.insert(thread, run);
+        Ok((RunGuard(self, thread), receiver))
+    }
+
+    fn asks(&self, thread: Uuid) -> bool {
+        self.with(thread, |run| run.question.is_some()) == Some(true)
+    }
+
+    pub fn opened(&self, thread: Uuid, session: Option<Uuid>) {
+        self.with(thread, |run| run.session = session);
+    }
+
+    /// What a reply leaves behind, also when it did not finish.
+    fn kept(&self, thread: Uuid) -> Message {
+        let kept = self.with(thread, |run| {
+            let mut steps = run.steps.clone();
+            for step in &mut steps {
+                if step.outcome == Outcome::Running {
+                    step.outcome = Outcome::Stopped;
+                }
+            }
+            Message {
+                role: "assistant".into(),
+                text: run.text.clone(),
+                answers: run.answered.clone(),
+                steps,
+                ..Default::default()
+            }
         });
-        Ok((RunGuard(self), receiver))
+        kept.unwrap_or_default()
     }
 
-    /// The question waiting for the user and the ones already answered in this run.
-    pub fn questions(&self) -> (Option<Pending>, Vec<Answered>) {
-        self.0
-            .lock()
-            .ok()
-            .and_then(|runs| {
-                let run = runs.active.as_ref()?;
-                let question = run.question.as_ref().map(|(question, _)| question.clone());
-                Some((question, run.answered.clone()))
-            })
-            .unwrap_or_default()
-    }
-
-    pub fn ask(&self, questions: Vec<Question>) -> Result<oneshot::Receiver<Answers>, String> {
-        let mut runs = self.0.lock().map_err(|error| error.to_string())?;
-        let run = runs.active.as_mut().ok_or("The reply has ended.")?;
+    pub fn ask(
+        &self,
+        thread: Uuid,
+        questions: Vec<Question>,
+    ) -> Result<oneshot::Receiver<Answers>, String> {
         let (sender, receiver) = oneshot::channel();
         let question = Pending {
             id: Uuid::new_v4(),
-            conversation_id: run.thread,
+            conversation_id: thread,
             questions,
         };
-        run.question = Some((question, sender));
+        self.with(thread, |run| run.question = Some((question, sender)))
+            .ok_or("The reply has ended.")?;
         Ok(receiver)
     }
 
+    /// The thread of a waiting question.
+    pub fn asked_in(&self, question: Uuid) -> Option<Uuid> {
+        let runs = self.0.lock().ok()?;
+        let mut runs = runs.active.iter();
+        let is_it = |run: &Run| matches!(&run.question, Some((asked, _)) if asked.id == question);
+        runs.find(|(_, run)| is_it(run)).map(|(thread, _)| *thread)
+    }
+
     pub fn answer(&self, id: Uuid, answers: Answers) -> Result<(), String> {
-        let mut runs = self.0.lock().map_err(|error| error.to_string())?;
-        let run = runs.active.as_mut().ok_or("This question has expired.")?;
-        let (question, sender) = run
+        let thread = self.asked_in(id).ok_or("This question has expired.")?;
+        self.with(thread, |run| run.answer(id, answers))
+            .ok_or("This question has expired.")?
+    }
+
+    pub fn cancel(&self, thread: Uuid) {
+        self.with(thread, Run::cancel);
+    }
+
+    /// Asc is quitting. Without a moment to stop, a model would leave its commands running.
+    pub fn stop_before_exit(&self) {
+        if self.is_idle() {
+            return;
+        }
+        if let Ok(mut runs) = self.0.lock() {
+            runs.active.values_mut().for_each(Run::cancel);
+        }
+        let started = Instant::now();
+        while !self.is_idle() && started.elapsed() < Duration::from_secs(1) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        // The programs have to receive the request to stop.
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+impl Run {
+    /// Adds a step or brings a known one up to date, and gives its place in the list.
+    fn note(&mut self, step: Step) -> usize {
+        let place = self.steps.iter().position(|known| known.id == step.id);
+        match place {
+            Some(index) => {
+                // The provider reports a refused action as a failed one.
+                let refused = self.steps[index].outcome == Outcome::Refused;
+                self.steps[index] = step;
+                if refused {
+                    self.steps[index].outcome = Outcome::Refused;
+                }
+                index
+            }
+            None => {
+                self.steps.push(step);
+                self.steps.len() - 1
+            }
+        }
+    }
+
+    fn cancel(&mut self) {
+        if let Some(sender) = self.cancel.take() {
+            let _ = sender.send(());
+        }
+    }
+
+    fn answer(&mut self, id: Uuid, answers: Answers) -> Result<(), String> {
+        let (question, sender) = self
             .question
             .take_if(|(question, _)| {
                 question.id == id
@@ -143,11 +275,17 @@ impl RunState {
             })
             .ok_or("This question has expired or needs a complete answer.")?;
         for (index, question) in question.questions.into_iter().enumerate() {
-            run.answered.push(Answered {
-                answer: answers.as_ref().map(|answers| match question.secret {
-                    true => "Saved privately".into(),
-                    false => answers[index].join(", "),
-                }),
+            // The step itself says whether the user allowed it.
+            if question.approval.is_some() {
+                continue;
+            }
+            let answer = answers.as_ref().map(|answers| &answers[index]);
+            self.answered.push(Answered {
+                answer: match answer {
+                    Some(_) if question.secret => Some("Saved privately".into()),
+                    Some(answer) => Some(answer.join(", ")),
+                    None => None,
+                },
                 question: if question.secret {
                     question.header
                 } else {
@@ -158,22 +296,14 @@ impl RunState {
         let _ = sender.send(answers);
         Ok(())
     }
-
-    pub fn cancel(&self) {
-        if let Ok(mut runs) = self.0.lock() {
-            if let Some(sender) = runs.active.as_mut().and_then(|run| run.cancel.take()) {
-                let _ = sender.send(());
-            }
-        }
-    }
 }
 
-struct RunGuard<'a>(&'a RunState);
+struct RunGuard<'a>(&'a RunState, Uuid);
 
 impl Drop for RunGuard<'_> {
     fn drop(&mut self) {
         if let Ok(mut runs) = self.0 .0.lock() {
-            runs.active.take();
+            runs.active.remove(&self.1);
         }
     }
 }
@@ -217,16 +347,47 @@ struct Delta<'a> {
 
 /// Sends the next part of a reply to every open chat.
 pub fn stream(app: &AppHandle, conversation_id: Uuid, text: &str) {
-    if let Ok(mut runs) = app.state::<RunState>().0.lock() {
-        if let Some(run) = runs.active.as_mut() {
-            run.text.push_str(text);
-        }
-    }
+    app.state::<RunState>()
+        .with(conversation_id, |run| run.text.push_str(text));
     let delta = Delta {
         conversation_id,
         text,
     };
     let _ = app.emit("asc:delta", delta);
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Noted {
+    conversation_id: Uuid,
+    index: usize,
+    step: Step,
+}
+
+/// Keeps one action of the model and shows it in every open chat of Asc.
+pub fn note(app: &AppHandle, conversation_id: Uuid, step: Step) {
+    let noted = app.state::<RunState>().with(conversation_id, |run| {
+        let index = run.note(step);
+        (index, run.steps[index].clone())
+    });
+    if let Some((index, step)) = noted {
+        let noted = Noted {
+            conversation_id,
+            index,
+            step,
+        };
+        let _ = app.emit("asc:step", noted);
+    }
+}
+
+/// Says how an action ended.
+pub fn settle(app: &AppHandle, conversation_id: Uuid, id: &str, outcome: Outcome) {
+    let known = app.state::<RunState>().with(conversation_id, |run| {
+        run.steps.iter().find(|step| step.id == id).cloned()
+    });
+    if let Some(step) = known.flatten() {
+        note(app, conversation_id, Step { outcome, ..step });
+    }
 }
 
 /// The desktop window and the overlay show the same chats. Other windows get nothing.
@@ -247,6 +408,9 @@ pub struct Request {
     images: Vec<String>,
     pub model: Option<String>,
     pub effort: Option<String>,
+    /// The choice for a new thread. A saved thread keeps its own.
+    #[serde(default)]
+    access: Access,
 }
 
 /// One question for a provider, with its choices already validated.
@@ -394,7 +558,7 @@ pub fn delete_thread(window: WebviewWindow, id: Uuid) -> Result<(), String> {
 }
 
 pub fn remove(app: &AppHandle, id: Uuid) -> Result<(), String> {
-    if app.state::<RunState>().thread() == Some(id) {
+    if app.state::<RunState>().is_running(id) {
         return Err("Stop the reply before you delete this thread.".into());
     }
     let deleted = app.state::<Store>().delete_thread(id);
@@ -409,14 +573,12 @@ pub async fn send_message(
     request: Request,
 ) -> Result<(), String> {
     require_chat(&window)?;
-    if overlay::is_card(window.label()) {
-        window
-            .state::<overlay::Overlay>()
-            .own(window.label(), conversation_id);
-    }
+    window
+        .state::<overlay::Overlay>()
+        .own(window.label(), conversation_id);
     window.state::<Suggesting>().stop(window.label());
     // The page reads the thread when it changes.
-    ask(window.app_handle(), conversation_id, request, Access::Full)
+    ask(window.app_handle(), conversation_id, request, Origin::App)
         .await
         .map(|_| ())
 }
@@ -426,7 +588,7 @@ pub async fn ask(
     app: &AppHandle,
     conversation_id: Uuid,
     mut request: Request,
-    access: Access,
+    origin: Origin,
 ) -> Result<Conversation, String> {
     request.text = request.text.trim().to_owned();
     if [&request.model, &request.effort]
@@ -447,10 +609,13 @@ pub async fn ask(
     }
     let state = app.state::<RunState>();
     let (active, mut cancelled) = state.begin(conversation_id)?;
-    let result = process_message(app, conversation_id, request, access, &mut cancelled).await;
+    let result = process_message(app, conversation_id, request, origin, &mut cancelled).await;
     drop(active);
     // A window reopened during sign-in or image validation must also see an early failure.
     let _ = app.emit("asc:conversations-changed", ());
+    if let Ok(thread) = &result {
+        titles::name(app, thread);
+    }
     result
 }
 
@@ -458,7 +623,7 @@ async fn process_message(
     app: &AppHandle,
     conversation_id: Uuid,
     request: Request,
-    access: Access,
+    origin: Origin,
     mut cancelled: &mut oneshot::Receiver<()>,
 ) -> Result<Conversation, String> {
     let Request {
@@ -467,30 +632,28 @@ async fn process_message(
         images,
         model,
         effort,
+        access,
     } = request;
     let store = app.state::<Store>();
-    // Claude Code has no tools in Asc yet.
-    let access = match provider {
-        Provider::Codex => access,
-        Provider::Claude => Access::Chat,
-    };
-    let workspace = match access {
-        Access::Chat => store.workspace(),
-        Access::Full => app.path().home_dir().map_err(|error| error.to_string())?,
+    let existing = store.view(|data| {
+        let mut threads = data.conversations.iter();
+        let thread = threads.find(|thread| thread.id == conversation_id)?;
+        Some((thread.provider, thread.claude_session, thread.access))
+    })?;
+    let access = resolve(existing.map(|(_, _, access)| access), access, origin)?;
+    app.state::<RunState>().set_access(conversation_id, access);
+    let workspace = match access.acts() {
+        false => store.workspace(),
+        true => app.path().home_dir().map_err(|error| error.to_string())?,
     };
     fs::create_dir_all(&workspace).map_err(|error| error.to_string())?;
     if program(provider).is_none() {
         return Err("Install the selected CLI and sign in first.".into());
     }
-    let existing = store.view(|data| {
-        let mut threads = data.conversations.iter();
-        let thread = threads.find(|thread| thread.id == conversation_id)?;
-        Some((thread.provider, thread.claude_session))
-    })?;
-    if existing.is_some_and(|(used, _)| used != provider) {
+    if existing.is_some_and(|(used, ..)| used != provider) {
         return Err("Start a new thread to change providers.".into());
     }
-    let session = existing.and_then(|(_, session)| session);
+    let session = existing.and_then(|(_, session, _)| session);
     if provider == Provider::Claude {
         tokio::select! {
             _ = &mut cancelled => return Err("Response cancelled.".into()),
@@ -519,17 +682,9 @@ async fn process_message(
                 .map(|index| data.conversations.remove(index))
                 .unwrap_or_else(|| Conversation {
                     id: conversation_id,
-                    title: if text.is_empty() {
-                        "Screenshot".into()
-                    } else {
-                        text.split_whitespace()
-                            .collect::<Vec<_>>()
-                            .join(" ")
-                            .chars()
-                            .take(72)
-                            .collect()
-                    },
+                    title: titles::from_question(&text),
                     provider,
+                    access,
                     ..Default::default()
                 });
             conversation.model = model.clone();
@@ -578,14 +733,14 @@ async fn process_message(
     let mut waited = Duration::ZERO;
     // Time the user takes to answer a question counts neither as a timeout nor as reply time.
     let deadline = async {
-        let mut left = match access {
-            Access::Chat => REPLY_SECONDS,
-            Access::Full => WORK_SECONDS,
+        let mut left = match access.acts() {
+            false => REPLY_SECONDS,
+            true => WORK_SECONDS,
         };
         while left > 0 {
             let tick = Instant::now();
             tokio::time::sleep(Duration::from_secs(1)).await;
-            if state.questions().0.is_some() {
+            if state.asks(conversation_id) {
                 waited += tick.elapsed();
             } else {
                 left -= 1;
@@ -602,6 +757,7 @@ async fn process_message(
         // The account may be the reason.
         claude::forget_account();
     }
+    let kept = state.kept(conversation_id);
     let stored = store.update(|data| {
         let item = data
             .conversations
@@ -612,15 +768,23 @@ async fn process_message(
             Ok(reply) => {
                 item.claude_session = reply.claude_session;
                 item.messages.push(Message {
-                    role: "assistant".into(),
                     text: reply.text.clone(),
                     model: reply.model.clone(),
-                    answers: state.questions().1,
                     usage: Some(Usage {
                         duration_ms: u64::try_from(duration.as_millis()).ok(),
                         ..reply.usage.clone()
                     }),
-                    ..Default::default()
+                    ..kept
+                });
+            }
+            // What the model already did stays done, so the thread has to show it.
+            Err(_) if !kept.steps.is_empty() || !kept.text.trim().is_empty() => {
+                // The model has to know it too when the thread goes on.
+                let session = state.with(conversation_id, |run| run.session).flatten();
+                item.claude_session = session.or(item.claude_session);
+                item.messages.push(Message {
+                    failed: true,
+                    ..kept
                 });
             }
             Err(_) => {
@@ -635,8 +799,8 @@ async fn process_message(
 }
 
 #[tauri::command]
-pub fn cancel_message(state: tauri::State<'_, RunState>) {
-    state.cancel();
+pub fn cancel_message(state: tauri::State<'_, RunState>, conversation_id: Uuid) {
+    state.cancel(conversation_id);
 }
 
 #[tauri::command(async)]
@@ -679,26 +843,86 @@ pub fn image(app: &AppHandle, id: Uuid) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::access::Approval;
 
     #[test]
     fn cancel_does_not_unlock_the_thread_before_cleanup() {
         let state = RunState::default();
         let id = Uuid::new_v4();
         let (guard, mut receiver) = state.begin(id).unwrap();
-        assert_eq!(state.thread(), Some(id));
-        state.cancel();
+        state.cancel(id);
         assert!(receiver.try_recv().is_ok());
-        assert!(state.begin(Uuid::new_v4()).is_err());
+        assert!(state.is_running(id));
+        assert!(state.begin(id).is_err());
         drop(guard);
-        assert!(state.thread().is_none());
+        assert!(!state.is_running(id));
+        assert!(state.begin(id).is_ok());
     }
 
     #[test]
-    fn a_restart_waits_for_the_reply_and_then_blocks_new_ones() {
+    fn threads_answer_side_by_side() {
         let state = RunState::default();
-        let (guard, _cancel) = state.begin(Uuid::new_v4()).unwrap();
+        let (one, two) = (Uuid::new_v4(), Uuid::new_v4());
+        let (first, mut first_cancel) = state.begin(one).unwrap();
+        let (_second, mut second_cancel) = state.begin(two).unwrap();
+        state.with(one, |run| run.text.push_str("one"));
+        state.with(two, |run| run.text.push_str("two"));
+        let _answer = state.ask(two, vec![Question::default()]).unwrap();
+        for run in state.list(false) {
+            let (text, asks) = if run.thread == one {
+                ("one", false)
+            } else {
+                ("two", true)
+            };
+            assert_eq!((run.text.as_str(), run.question.is_some()), (text, asks));
+        }
+
+        // Stopping or ending one of them leaves the other alone.
+        state.cancel(one);
+        assert!(first_cancel.try_recv().is_ok());
+        assert!(second_cancel.try_recv().is_err());
+        drop(first);
+        assert!(!state.is_running(one) && state.is_running(two));
+        assert!(state.asks(two));
+    }
+
+    #[test]
+    fn the_number_of_replies_has_a_limit() {
+        let state = RunState::default();
+        let mut guards: Vec<_> = (0..MAX_RUNS)
+            .map(|_| state.begin(Uuid::new_v4()).unwrap())
+            .collect();
+        assert!(state.begin(Uuid::new_v4()).is_err());
+        guards.pop();
+        assert!(state.begin(Uuid::new_v4()).is_ok());
+    }
+
+    #[test]
+    fn a_page_in_the_browser_sees_no_question_of_a_model_that_can_act() {
+        let state = RunState::default();
+        let (chat, work) = (Uuid::new_v4(), Uuid::new_v4());
+        let _guards = [state.begin(chat).unwrap(), state.begin(work).unwrap()];
+        state.set_access(work, Access::Full);
+        assert!(state.acts(work) && !state.acts(chat));
+        let _answers = [chat, work].map(|id| state.ask(id, vec![Question::default()]).unwrap());
+        let asked = |in_browser| {
+            let runs = state.list(in_browser).into_iter();
+            let asked = runs.filter(|run| run.question.is_some());
+            asked.map(|run| run.thread).collect::<Vec<_>>()
+        };
+        assert_eq!(asked(true), [chat]);
+        assert_eq!(asked(false).len(), 2);
+    }
+
+    #[test]
+    fn a_restart_waits_for_every_reply_and_then_blocks_new_ones() {
+        let state = RunState::default();
+        let (first, _cancel) = state.begin(Uuid::new_v4()).unwrap();
+        let (second, _cancel) = state.begin(Uuid::new_v4()).unwrap();
         assert!(state.close().is_err());
-        drop(guard);
+        drop(first);
+        assert!(state.close().is_err());
+        drop(second);
         state.close().unwrap();
         assert!(state.begin(Uuid::new_v4()).is_err());
         state.open();
@@ -708,15 +932,17 @@ mod tests {
     #[test]
     fn a_question_accepts_one_complete_answer_and_forgets_private_values() {
         let state = RunState::default();
-        assert!(state.ask(Vec::new()).is_err());
-        let (guard, _cancel) = state.begin(Uuid::new_v4()).unwrap();
+        let thread = Uuid::new_v4();
+        assert!(state.ask(thread, Vec::new()).is_err());
+        let (guard, _cancel) = state.begin(thread).unwrap();
         let secret = Question {
             header: "API token".into(),
             secret: true,
             ..Default::default()
         };
-        let mut receiver = state.ask(vec![secret]).unwrap();
-        let id = state.questions().0.unwrap().id;
+        let mut receiver = state.ask(thread, vec![secret]).unwrap();
+        let id = state.list(false)[0].question.as_ref().unwrap().id;
+        assert_eq!(state.asked_in(id), Some(thread));
         let answer = Some(vec![vec!["hunter2".to_owned()]]);
         assert!(state.answer(Uuid::new_v4(), answer.clone()).is_err());
         assert!(state.answer(id, Some(Vec::new())).is_err());
@@ -724,19 +950,69 @@ mod tests {
         state.answer(id, answer.clone()).unwrap();
         assert_eq!(receiver.try_recv().unwrap(), answer);
         assert!(state.answer(id, None).is_err());
-        let (pending, answered) = state.questions();
-        assert!(pending.is_none());
+        assert!(!state.asks(thread));
+        let answered = state.kept(thread).answers;
         assert_eq!(answered[0].question, "API token");
         assert_eq!(answered[0].answer.as_deref(), Some("Saved privately"));
 
         // Stopping the reply ends the wait.
-        let mut receiver = state.ask(vec![Question::default()]).unwrap();
+        let mut receiver = state.ask(thread, vec![Question::default()]).unwrap();
         drop(guard);
         assert_eq!(
             receiver.try_recv(),
             Err(oneshot::error::TryRecvError::Closed)
         );
-        assert!(state.questions().0.is_none());
+        assert!(!state.asks(thread));
+    }
+
+    #[test]
+    fn a_reply_keeps_its_steps_and_not_the_questions_about_them() {
+        let state = RunState::default();
+        let thread = Uuid::new_v4();
+        let (_guard, _cancel) = state.begin(thread).unwrap();
+        let step = |id: &str| {
+            let command = serde_json::json!({"command": id});
+            Step::from_claude(id, "Bash", &command).unwrap()
+        };
+        let note = |step: Step| state.with(thread, |run| run.note(step)).unwrap();
+        let ended = |id, outcome| Step {
+            outcome,
+            ..step(id)
+        };
+        assert_eq!([note(step("one")), note(step("two"))], [0, 1]);
+        assert_eq!(note(ended("one", Outcome::Done)), 0);
+
+        let command = serde_json::json!({"command": "two"});
+        let approval = Approval::from_claude("Bash", &command);
+        let _receiver = state.ask(thread, vec![approval.into()]).unwrap();
+        let id = state.list(false)[0].question.as_ref().unwrap().id;
+        state.answer(id, None).unwrap();
+        // The provider then reports the refused action as failed.
+        note(ended("two", Outcome::Refused));
+        note(ended("two", Outcome::Failed));
+        note(step("three"));
+
+        let kept = state.kept(thread);
+        assert!(kept.answers.is_empty());
+        let outcomes: Vec<_> = kept.steps.iter().map(|step| step.outcome).collect();
+        assert_eq!(
+            outcomes,
+            [Outcome::Done, Outcome::Refused, Outcome::Stopped]
+        );
+
+        // A page in the browser does not follow a model that can act.
+        state.set_access(thread, Access::Full);
+        assert!(state.list(true)[0].steps.is_empty());
+        assert_eq!(state.list(false)[0].steps.len(), 3);
+    }
+
+    #[test]
+    fn a_request_without_a_choice_only_chats() {
+        let read = |request| serde_json::from_value::<Request>(request).unwrap().access;
+        let text = serde_json::json!({"provider": "claude", "text": "Hi"});
+        assert_eq!(read(text), Access::Chat);
+        let ask = serde_json::json!({"provider": "claude", "text": "Hi", "access": "ask"});
+        assert_eq!(read(ask), Access::Ask);
     }
 
     #[test]

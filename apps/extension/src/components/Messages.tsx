@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { setupReply, splitQuote } from "@desktop/quote.js";
 import type { Message } from "@/lib/types";
 import { IconButton } from "./Icon";
 import Markdown from "./Markdown";
@@ -23,7 +24,8 @@ function CopyButton({ text }: { text: string }) {
 
 function Bubble({ message }: { message: Message }) {
   const { role, text, images, link, name, live, error } = message;
-  if (role === "user")
+  if (role === "user") {
+    const { quote, text: question } = splitQuote(text);
     return (
       <article className="message user enter" aria-label="You">
         {!!images?.length && (
@@ -33,10 +35,12 @@ function Bubble({ message }: { message: Message }) {
             ))}
           </div>
         )}
-        <div className="message-text">{text}</div>
+        {quote && <blockquote className="quoted">{quote}</blockquote>}
+        {question && <div className="message-text">{question}</div>}
         {link && <p className="small muted">With the address of this page</p>}
       </article>
     );
+  }
   return (
     <article className="message assistant" aria-label={name}>
       {text ? (
@@ -61,8 +65,8 @@ function Bubble({ message }: { message: Message }) {
   );
 }
 
-const Messages = () => {
-  const { messages } = useChat();
+const Messages = ({ onReply }: { onReply: () => void }) => {
+  const { messages, setQuote } = useChat();
   const view = useRef<HTMLElement>(null);
   const atEnd = useRef(true);
   const last = messages.at(-1);
@@ -75,7 +79,16 @@ const Messages = () => {
     if (atEnd.current) box.scrollTop = box.scrollHeight;
   }, [last]);
 
-  if (!messages.length) return null;
+  const reply = useEffectEvent((quote: string) => {
+    setQuote(quote);
+    onReply();
+  });
+  const started = !!messages.length;
+  useEffect(() => {
+    if (started && view.current) return setupReply(view.current, reply);
+  }, [started]);
+
+  if (!started) return null;
   return (
     <section
       ref={view}

@@ -24,23 +24,53 @@ bun run --filter @asc/website start
 
 Development działa na `http://localhost:3000`. Skopiuj `.env.example` do `.env`, jeśli konfiguracja lokalna nie istnieje. Better Auth korzysta z tej samej bazy PostgreSQL co proxy. Protokół komunikacji z rozszerzeniem pochodzi z `@asc/contracts`.
 
+## Języki
+
+Strona i dashboard mają te same języki co Asc Desktop. Bez wyboru decyduje język przeglądarki. Wybór z nagłówka strony głównej i z **Settings → General → Language** w dashboardzie zapisuje ciasteczko `language`, wspólne dla obu.
+
+Słowniki strony są w `lang/`, a kluczem jest angielski tekst. Dashboard używa słowników z `apps/desktop/ui/lang`. Komponent klienta bierze `t` z `useLanguage()`, a strona serwerowa używa `<T>` lub `readTranslator()`. Test `tests/languages.test.ts` sprawdza, czy żadnego tekstu nie brakuje. Dodawanie języka opisuje [README Asc Desktop](../desktop/README.md#języki).
+
 ## Dashboard
 
 `/dashboard` pokazuje interfejs Asc Desktop. Skrypt `scripts/build-dashboard.ts` kopiuje go z `apps/desktop/ui` do `public/dashboard-ui` i podstawia kod przeglądarkowy z `features/Dashboard/web` w miejsce Tauri. Polecenia `dev`, `build` i `typecheck` uruchamiają go same. Po zmianie w `apps/desktop/ui` lub `features/Dashboard/web` przy włączonym `dev` uruchom `bun run dashboard`. Wyniku skryptu nie edytuj.
 
-Strona nie uruchamia programów na komputerze. Łączy się przez rozszerzenie Chrome z Asc Desktop, a ono z Codexem i Claude Code. Do czatu potrzebne są:
+Strona nie uruchamia programów na komputerze. Do czatu z Codexem i Claude Code prowadzą dwie drogi. Jeśli działają obie, strona używa łącznika.
+
+### Łącznik w terminalu
+
+Wystarczy Node.js 20 lub nowszy oraz zalogowany Codex albo Claude Code. Dashboard prowadzi przez trzy kroki: Claude Code lub Codex, Node.js, wklejenie komendy w terminalu. Teksty i skróty klawiszy zależą od systemu, a kod jest w `features/Dashboard/web/setup.ts`. Strona nie może sprawdzić, czy Node jest zainstalowany, więc pyta o to użytkownika. Przycisk pobierania prowadzi do `/download/node`, czyli do instalatora najnowszej wersji LTS dla macOS lub Windows. W innych systemach otwiera stronę Node.js.
+
+Komenda łącznika:
+
+```sh
+node -e "fetch('https://<adres strony>/local.js').then(r=>r.text()).then(eval)" https://<adres strony>
+```
+
+Komenda pobiera [łącznik](../connector/README.md), uruchamia go i otwiera dashboard z adresem i tokenem po znaku `#`. Przy pierwszym połączeniu i przy zamianie na inny łącznik strona pyta o zgodę. Łącznik działa potem w tle, bez okna, więc terminal można zamknąć. Kończy się po restarcie komputera albo po kliknięciu **Disconnect** w **Settings → Account**. Ponowne wklejenie komendy zastępuje działającą kopię najnowszą, a ta sama przeglądarka łączy się sama. Połączenie należy do konta, które je utworzyło. Gdy w tej przeglądarce zaloguje się inne konto, strona je usuwa i trzeba wkleić komendę ponownie. Chrome może raz zapytać o dostęp do aplikacji na urządzeniu. Safari blokuje takie połączenia ze stron HTTPS.
+
+Plik `public/local.js` tworzy `scripts/build-dashboard.ts` z `apps/connector`. Kod strony jest w `features/Dashboard/web/local.ts`.
+
+### Rozszerzenie i Asc Desktop
+
+Potrzebne są:
 
 1. Chrome, Edge lub Chromium z rozszerzeniem Asc i jego ID w `NEXT_PUBLIC_ASC_EXTENSION_ID`.
 2. Zainstalowane Asc Desktop, uruchomione co najmniej raz.
 3. Włączone w ustawieniach rozszerzenia **Send questions to Asc Desktop** i **Use Asc Desktop in the dashboard**.
 
-Gdy w przeglądarce nie ma wtyczki, dashboard mówi o tym zamiast czatu oraz w **Settings → Account** i daje przycisk pobierania. Prowadzi on do `/download/extension`, czyli do `asc-extension.zip` z najnowszego wydania na GitHubie, które ma ten plik. Obok są kroki instalacji. Workflow `asc-builds.yml` dodaje plik, gdy repozytorium ma zmienne `ASC_WEB_ORIGIN` i `ASC_PROXY_ORIGIN`. Po publikacji w Chrome Web Store wpisz adres wtyczki do `ASC_EXTENSION_STORE_URL`. Przycisk otworzy wtedy sklep, a kroki znikną. Po dodaniu wtyczki trzeba odświeżyć stronę.
+Gdy w Chrome lub Edge nie ma wtyczki, nad czatem wisi ostrzeżenie z przyciskiem pobierania. Zamknięte wraca po odświeżeniu strony. Informacja jest też w **Settings → Account**. Przycisk prowadzi do `/download/extension`, czyli do `asc-extension.zip` z najnowszego wydania na GitHubie, które ma ten plik. Obok są kroki instalacji. Workflow `asc-builds.yml` dodaje plik, gdy repozytorium ma zmienne `ASC_WEB_ORIGIN` i `ASC_PROXY_ORIGIN`. Po publikacji w Chrome Web Store wpisz adres wtyczki do `ASC_EXTENSION_STORE_URL`. Przycisk otworzy wtedy sklep, a kroki znikną. Po dodaniu wtyczki trzeba odświeżyć stronę.
 
-Wątki i zrzuty pozostają na komputerze i nie trafiają na serwer Asc. Dyktowanie, skrót globalny, autostart, ikona, aktualizacje i instalacja CLI są dostępne tylko w Asc Desktop. Skopiowana odpowiedź zawiera znaczniki zamiast prywatnych wartości. Konto i sesje są pod `/dashboard/settings`.
+### Dane i ustawienia
 
-Bez Asc Desktop działają konto, sesje i ustawienia, a zamiast czatu widać informację, że rozszerzenie odpowiada samo. Lista modeli pochodzi z CLI, więc modele domyślne wybierzesz dopiero po połączeniu.
+Wątki i zrzuty pozostają na komputerze i nie trafiają na serwer Asc. Dyktowanie, skrót globalny, autostart, ikona aplikacji, aktualizacje i instalacja CLI są dostępne tylko w Asc Desktop. Skopiowana odpowiedź zawiera znaczniki zamiast prywatnych wartości. Konto i sesje są pod `/dashboard/settings`.
 
-Modele domyślne, motyw, ulubione modele i propozycje pytań są zapisywane na koncie w tabeli `accountSettings`. Bez Asc Desktop strona czyta je i zapisuje bezpośrednio przez `/api/account/settings`. Gdy aplikacja jest połączona, ale niezalogowana, strona wymienia ustawienia między nią a kontem. Zalogowana aplikacja robi to sama. Kod jest w `features/Dashboard/web/settings.ts`.
+**Settings → Appearance → Picture** zmienia sam obrazek, bez kolorów motywu. Wybór zostaje w tej przeglądarce i nie zmienia ikony Asc Desktop. Wybranie motywu przywraca jego obrazek.
+
+Bez połączenia działają konto, sesje i ustawienia, a zamiast czatu widać komendę łącznika. Lista modeli pochodzi z CLI, więc modele domyślne wybierzesz dopiero po połączeniu.
+
+**Delete account** w **Settings → Account** usuwa konto, sesje, urządzenia i ustawienia. Wymaga wpisania adresu email i logowania sprzed najwyżej 10 minut. Zastępuje ono hasło, bo konta Asc loguje tylko Google i GitHub. Wątki i zrzuty na komputerze zostają. Kod jest w `utils/account-deletion.ts` i `packages/auth/src/accounts.ts`.
+
+Modele domyślne, motyw, ulubione modele, propozycje pytań, zachowanie po nowym zrzucie i miejsca okienek są zapisywane na koncie w tabeli `accountSettings`. Bez Asc Desktop strona czyta je i zapisuje bezpośrednio przez `/api/account/settings`. Gdy aplikacja jest połączona, ale niezalogowana, strona wymienia ustawienia między nią a kontem. Zalogowana aplikacja robi to sama. Kod jest w `features/Dashboard/web/settings.ts`. Listę ekranów zna tylko Asc Desktop. Bez niego edytor miejsc pokazuje ekran, na którym jest przeglądarka.
 
 Dashboard i Asc Desktop to osobne aplikacje. Mogą używać tego samego konta Asc, ale każda loguje się i wylogowuje sama. Logowanie rozpoczęte w Asc Desktop przechodzi przez `/login` i `/connect`, po czym wraca do aplikacji. Nie otwiera dashboardu ani strony konta wtyczki. Rozpoznaje je `isDesktopSignIn` w `utils/extension-client.ts`. Przeglądarka pozostaje po nim zalogowana na stronie Asc.
 

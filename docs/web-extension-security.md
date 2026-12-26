@@ -8,7 +8,7 @@ Zmiana zastępuje parowanie przez `window.postMessage` i ręczne wklejanie JWT. 
 - Website używa `chrome.runtime.sendMessage(extensionId, ...)`. Manifest dopuszcza tylko skonfigurowany host Asc; worker dodatkowo sprawdza dokładny origin z portem, top-level frame, URL karty i nadawcę. Dostępne operacje to `asc.hello`, `asc.connection.open`, `asc.website.signed-in` i `asc.connection.complete`. Powiadomienie signed-in nie przyjmuje poświadczeń i nie paruje użytkownika. Complete dostarcza wyłącznie jednorazowy kod z potwierdzonej karty do istniejącej, prywatnej próby z PKCE; nie pozwala stronie zainicjować próby ani wybrać konta bez potwierdzonego grantu serwera.
 - `HELLO` potwierdza instalację i wersję. Nie potwierdza powiązania konta. Website nie wyświetla fikcyjnego „Connected”.
 - Parowanie, status konta i disconnect są dostępne tylko z prywatnej strony `chrome-extension://<id>/connect.html` (lub własnej strony index), otwartej w karcie. Worker sprawdza ID rozszerzenia, ścieżkę i ramkę; sama nazwa komunikatu nie daje uprawnienia.
-- Content script może zlecić konkretne operacje capture/describe/maintenance, odczyt samego boolean stanu logowania (`asc.auth.status`), nazwy motywu konta (`asc.theme`) i otwarcie konta. Stan nie zawiera email, ID, tokenów ani credentials. Nie oferuje dowolnego fetch, dowolnych nagłówków ani wyboru hosta API.
+- Content script może zlecić konkretne operacje capture/describe/maintenance, odczyt samego boolean stanu logowania (`asc.auth.status`), trzech ustawień wyglądu okienka: motywu, zachowania po nowym zrzucie i miejsc (`asc.settings`) i otwarcie konta. Stan nie zawiera email, ID, tokenów ani credentials. Nie oferuje dowolnego fetch, dowolnych nagłówków ani wyboru hosta API.
 - Sesja Better Auth ustala użytkownika po stronie serwera. `userId` przesłany przez klienta jest odrzucany. Server action dodatkowo sprawdza Origin i allowlistę callbacków.
 
 - Dashboard otwiera port `asc.dashboard`. Worker przyjmuje go tylko z dokładnego originu Asc, ze ścieżki `/dashboard`, z top-level frame karty i przy włączonym przełączniku **Use Asc Desktop in the dashboard**. Przełącznik jest domyślnie wyłączony i zmienia się go tylko na prywatnej stronie rozszerzenia. Jego wyłączenie zamyka otwarte porty.
@@ -90,3 +90,22 @@ Przed wydaniem nadal wymagane są:
 - Dekodowanie i limity wymiarów obrazów, poprawa crop przy zmianie zoom/viewport, retencja danych i ujawnienia Store. Uprawnienie `<all_urls>` nadal wynika z obecnego auto-overlay/capture i wymaga osobnej decyzji produktowej.
 
 Dokumentacja API: [externally_connectable](https://developer.chrome.com/docs/extensions/reference/manifest/externally-connectable), [MessageSender](https://developer.chrome.com/docs/extensions/reference/api/runtime#type-MessageSender), [identity](https://developer.chrome.com/docs/extensions/reference/api/identity#method-launchWebAuthFlow). Te API zapewniają kanały przeglądarki; walidacja, zgoda i PKCE są odpowiedzialnością Asc.
+
+## Łącznik bez rozszerzenia
+
+`apps/connector` łączy dashboard z Codexem i Claude Code przez WebSocket na `127.0.0.1`. Każda strona może próbować otworzyć taki adres, dlatego łącznik sprawdza dwie rzeczy:
+
+- Nagłówek `Origin` musi być dokładnie adresem strony z komendy. Strona nie może go podrobić.
+- Obie strony muszą znać 32-bajtowy losowy token. Chroni on przed innymi użytkownikami tego komputera. Token jest w pliku z prawami `0600` i w linku po znaku `#`, więc nie trafia na serwer. Dashboard usuwa go z paska adresu i trzyma w `localStorage` swojej domeny.
+
+Token nie przechodzi przez połączenie. Każda strona wysyła losową wartość, a druga odpowiada podpisem HMAC-SHA256 z tokenem jako kluczem. Podpis obejmuje obie wartości, port i nazwę strony, więc nie da się go użyć ponownie ani przekazać na inny port. Łącznik potwierdza się pierwszy. Program, który zajmie jego port, na przykład po restarcie komputera, nie dostanie ani tokenu, ani pytań.
+
+Link z nowym tokenem może przysłać każdy, a program z jego adresu dostawałby pytania użytkownika. Dlatego dashboard zapisuje taki adres dopiero po zgodzie, także przy pierwszym połączeniu. Bez pytania przyjmuje tylko link z tokenem, który już ma, na przykład po zmianie portu. Pytanie jest jedno naraz, a przycisk zgody działa po sekundzie, żeby nie trafiło w niego przypadkowe kliknięcie.
+
+Połączenie bez nagłówka `Origin` może otworzyć tylko program na komputerze, bo przeglądarka zawsze go wysyła. Także wtedy potrzebny jest podpis, a jedyne, co łącznik wykona, to zatrzymanie. Tak nowa kopia zastępuje starą.
+
+Łącznik działa w tle bez okna, do restartu komputera albo kliknięcia **Disconnect**. Nie dopisuje się do autostartu.
+
+Łącznik przyjmuje tylko polecenia z `DASHBOARD_COMMANDS` i tylko te, które obsługuje. Modele działają bez narzędzi, a Codex dodatkowo w piaskownicy tylko do odczytu. Serwery MCP użytkownika są wyłączone. Gdy Codex nie poda ich listy, rozmowa się nie zaczyna. CSP dashboardu pozwala łączyć się wyłącznie z własną domeną i `ws://127.0.0.1`.
+
+Komenda wykonuje kod pobrany ze strony Asc, tak jak instalator. Kto przejmie stronę, może podmienić ten kod.

@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { icon, node } from "./providers.js";
 import { onSynced, saveSetting } from "./synced.js";
 
@@ -6,7 +7,9 @@ const root = document.documentElement;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 /** Every scene has an app icon, a picture and a theme. */
 export const scenes = ["meadow", "fireflies", "sunset", "aurora", "canyon", "glacier", "sakura", "coast"];
-export const titled = (name) => name[0].toUpperCase() + name.slice(1);
+/** The dashboard of the website. It has no app icon, so the user picks only the picture. */
+export const inBrowser = root.classList.contains("web");
+export const titled = (name) => t(name[0].toUpperCase() + name.slice(1));
 
 // A keyboard shortcut answers at once, so only the pointer starts movement.
 document.addEventListener("keydown", () => { root.dataset.input = "keys"; }, true);
@@ -34,7 +37,9 @@ export function slide(parts, change) {
 }
 
 const options = find("#theme-options");
-let appIcon = scenes[0];
+/** What the last visit showed, until the settings arrive. */
+export const lastIcon = () => localStorage.getItem("lastIcon") || localStorage.getItem("appIcon") || scenes[0];
+let appIcon = lastIcon();
 let shown = appIcon;
 export const currentScene = () => shown;
 
@@ -43,9 +48,10 @@ export function showScene(next = appIcon) {
   appIcon = next;
   const theme = root.dataset.theme;
   shown = scenes.includes(theme) && localStorage.getItem("iconSceneTheme") !== theme ? theme : appIcon;
-  const source = `scenes/${shown}.webp`;
-  find(".scene img").src = source;
-  find(".side-head").style.setProperty("--scene", `url("${source}")`);
+  root.style.setProperty("--scene", `url("scenes/${shown}.webp")`);
+  for (const button of find("#icon-options").children) {
+    button.setAttribute("aria-pressed", String(button.value === (inBrowser ? shown : appIcon)));
+  }
 }
 
 function showTheme() {
@@ -80,7 +86,7 @@ for (const theme of ["dark", "light", ...scenes]) {
   const button = node("button", "theme-option", preview, titled(theme));
   button.type = "button";
   button.value = theme;
-  if (scenes.includes(theme)) button.title = "Right-click to use the icon only";
+  if (scenes.includes(theme)) button.title = t("Right-click to use the icon only");
   button.onclick = () => setTheme(theme);
   options.append(button);
 }
@@ -135,7 +141,7 @@ function showBar() {
 bar.onpointerenter = () => clearTimeout(hiding);
 bar.onpointerleave = showBar;
 
-for (const [name, label, direction] of [["out", "Zoom out", -1], ["in", "Zoom in", 1], ["reset", "Reset zoom", 0]]) {
+for (const [name, label, direction] of [["out", t("Zoom out"), -1], ["in", t("Zoom in"), 1], ["reset", t("Reset zoom"), 0]]) {
   for (const button of document.querySelectorAll(`[data-zoom=${name}]`)) {
     if (direction) button.append(icon(direction > 0 ? "plus" : "min"));
     button.title = label;
@@ -186,7 +192,7 @@ export function setupSidebarResize(narrow) {
       width = sidebar.offsetWidth;
     }
     handle.setAttribute("aria-valuenow", width);
-    handle.setAttribute("aria-valuetext", width + " pixels");
+    handle.setAttribute("aria-valuetext", t("{width} pixels", { width }));
   }
 
   function fitWindow() {

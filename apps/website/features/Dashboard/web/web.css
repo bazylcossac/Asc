@@ -1,12 +1,13 @@
 /* What the browser or its window already does, and what only the desktop app can change. */
-.web :is(.window-buttons, #binding, #new kbd, #icon-picker, #icon-result, #theme-menu, [data-open=updates]),
-.web .setting:has(> #shortcut, > #next-capture, > #autostart, > .stepper) { display: none; }
-.web .setting:has(> #suggest) { border-top: 0; }
+.web :is(.window-buttons, #binding, #new kbd, #theme-menu, [data-open=updates]),
+.web .setting:has(> #shortcut, > #autostart, > .stepper) { display: none; }
 /* The account of the desktop app. The dashboard shows its own in #account. */
 .web [data-panel=account] > :not(h2, #account) { display: none; }
 /* Without Asc Desktop there is nothing to list from its CLIs. */
 .web:not(.no-app) .needs-app,
 .web.no-app :is(#provider-defaults, #connections, #accounts, #refresh) { display: none; }
+/* Only Asc Desktop captures the screen. */
+.web:is(.local, .no-app) :is(#capture, #empty-capture) { display: none; }
 #default-models .needs-app { padding: 12px 16px; }
 /* The page has no traffic lights of macOS. */
 .web .apple .shell { --title-height: 44px; }
@@ -16,8 +17,26 @@
 /* Nothing in the empty chat may show above the connection card. */
 .web #messages { isolation: isolate; }
 
-.bridge { position: absolute; z-index: 1; inset: 0; display: grid; align-content: center; justify-items: center; gap: 8px; padding: 24px; background: var(--background); text-align: center; }
+/* The dashboard has no app icon, so the tiles show the pictures themselves. */
+.web .icon-options { grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 10px; }
+.web .icon-option { padding: 5px 5px 6px; }
+.web .icon-option img { width: 100%; aspect-ratio: 16 / 10; object-fit: cover; border-radius: 6px; }
+
+/* It stays above the connection card, also before the chat is ready. */
+.web .workspace:has(> .extension-notice:not([hidden])) { grid-template-rows: auto minmax(0, 1fr) auto; }
+.extension-notice { position: relative; z-index: 2; display: flex; align-items: center; gap: 10px; margin: 8px 14px 0; padding: 8px 8px 8px 14px; border: 1px solid color-mix(in srgb, var(--warn-bar) 45%, transparent); border-radius: 12px; background: color-mix(in srgb, var(--warn-bar) 12%, var(--background)); color: var(--foreground); font-size: 13px; }
+.extension-notice p { flex: 1; min-width: 0; }
+.extension-notice .button { flex: none; }
+.extension-notice .icon-button { font-size: 18px; }
+@media (max-width: 560px) {
+  .extension-notice { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .extension-notice .button { grid-row: 2; justify-self: start; }
+}
+
+.bridge { position: absolute; z-index: 1; inset: 0; display: grid; overflow-y: auto; align-content: safe center; justify-items: center; gap: 8px; padding: 24px; background: var(--background); text-align: center; }
 .bridge[hidden] { display: none; }
+/* A tall card scrolls below the warning, not behind it. */
+.extension-notice:not([hidden]) + .bridge { grid-row: 2 / -1; }
 .bridge h2 { font-size: 20px; font-weight: 600; letter-spacing: -.02em; }
 .bridge p { max-width: 46ch; }
 .bridge .actions { margin-top: 10px; }
@@ -27,6 +46,34 @@
 
 #account .setting > span { min-width: 0; overflow-wrap: anywhere; }
 #account h3 { margin: 10px 0 -4px; }
+
+.setup { display: grid; gap: 12px; width: min(100%, 440px); padding: 24px; border: 1px solid var(--border); border-radius: 16px; background: var(--panel); font-size: 14px; line-height: 1.5; text-align: left; }
+.setup h2 { outline: none; }
+.setup :is(.setup-progress, h2) { margin-bottom: -6px; }
+.setup .small { line-height: 1.5; }
+.setup .setup-keys { line-height: 2; }
+.setup .button { min-height: 34px; }
+.setup .actions { justify-content: flex-start; margin-top: 4px; }
+.setup a { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; }
+.setup-app { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border: 1px solid var(--border); border-radius: 12px; }
+.setup-app > div { flex: 1 1 100px; min-width: 0; }
+.setup-app .button { flex: none; }
+.setup ol { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; counter-reset: setup; }
+.setup ol li { position: relative; padding: 2px 0 2px 36px; counter-increment: setup; }
+.setup ol li::before { content: counter(setup); position: absolute; left: 0; top: 1px; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--soft); font-size: 12px; font-weight: 600; }
+.setup ol li:has(> .button) { padding-block: 0; }
+.setup ol li:has(> .button)::before { top: 5px; }
+.setup kbd { padding: 2px 6px; border: 1px solid var(--edge); border-radius: 6px; background: var(--soft); color: var(--foreground); font-size: 12px; white-space: nowrap; }
+.setup summary { display: flex; gap: 6px; width: fit-content; color: var(--muted); cursor: pointer; list-style: none; }
+.setup summary::before { content: "›"; }
+.setup [open] > summary::before { transform: rotate(90deg); }
+.setup summary:hover { color: var(--foreground); }
+.setup details > :not(summary) { margin-top: 8px; }
+.setup ul { display: grid; gap: 8px; margin-bottom: 0; padding-left: 18px; }
+.setup ul .button { display: inline; min-height: 0; padding: 0; border: 0; background: none; color: var(--foreground); font: inherit; text-decoration: underline; text-underline-offset: 3px; }
+.setup-code { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 8px 8px 12px; border: 1px solid var(--border); border-radius: 10px; }
+.setup-code code { min-width: 0; overflow-wrap: anywhere; user-select: all; }
+.setup-code .button { flex: none; min-height: 28px; }
 
 .install { display: grid; gap: 6px; max-width: 46ch; margin: 6px 0 0; padding-left: 20px; text-align: left; }
 #account .install { max-width: none; margin: 0; padding: 0 16px 14px 34px; }

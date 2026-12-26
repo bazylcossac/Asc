@@ -1,3 +1,5 @@
+import { t } from "./i18n.js";
+import highlighter from "./vendor/highlight.esm.js";
 import { lexer } from "./vendor/marked.esm.js";
 
 const { core } = window.__TAURI__;
@@ -40,10 +42,10 @@ function withSecrets(text) {
     if (!name) return part;
     const chip = element("button", [name], "secret-value");
     chip.type = "button";
-    chip.title = "Private value. Click to copy it.";
+    chip.title = t("Private value. Click to copy it.");
     chip.onclick = async () => {
       const missing = await copyText(part);
-      chip.title = missing ? "Asc no longer has this value. It is kept only until you quit." : "Copied";
+      chip.title = missing ? t("Asc no longer has this value. It is kept only until you quit.") : t("Copied");
       chip.classList.add(missing ? "missing" : "copied");
       if (!missing) setTimeout(() => chip.classList.remove("copied"), 1400);
     };
@@ -63,7 +65,7 @@ export function copyButton(read, label, copy = (text) => navigator.clipboard.wri
   show("copy");
   button.onclick = async () => {
     const missing = await copy(read());
-    if (missing) button.title = "Asc no longer has a private value used here. Copied with its placeholder.";
+    if (missing) button.title = t("Asc no longer has a private value used here. Copied with its placeholder.");
     show(missing ? "close" : "check");
     setTimeout(() => show("copy"), 1400);
   };
@@ -97,10 +99,32 @@ function inline(tokens = []) {
   });
 }
 
+highlighter.registerAliases(["vue", "svelte"], { languageName: "xml" });
+highlighter.registerAliases(["shell", "console"], { languageName: "bash" });
+
+// A growing block is colored again for each new word, so very long code stays plain.
+const COLORED_LENGTH = 20_000;
+
+/** Colors code in a known language. Its own HTML output is not used: the token tree becomes DOM nodes. */
+function colored(text, lang = "") {
+  const language = lang.split(/[\s,:{]/, 1)[0];
+  if (text.length > COLORED_LENGTH || SECRET.test(text) || !highlighter.getLanguage(language)) return withSecrets(text);
+  const draw = ({ children }) => children.flatMap((child) => {
+    if (typeof child === "string") return child;
+    const { scope } = child;
+    // A language inside another one, such as CSS in HTML, is only a group.
+    if (!scope || scope.startsWith("language:")) return draw(child);
+    return element("span", draw(child), "hl-" + (scope.startsWith("title.class") ? "type" : scope.split(".", 1)[0]));
+  });
+  const { errorRaised, _emitter } = highlighter.highlight(text, { language, ignoreIllegals: true });
+  // After an error the tree holds only a part of the text.
+  return errorRaised ? withSecrets(text) : draw(_emitter.rootNode);
+}
+
 function code(token) {
-  const copy = copyButton(() => token.text, "Copy code", copyText);
+  const copy = copyButton(() => token.text, t("Copy code"), copyText);
   const head = element("div", [element("span", [token.lang || "text"]), copy], "code-head");
-  return element("div", [head, element("pre", [element("code", withSecrets(token.text))])], "code-block");
+  return element("div", [head, element("pre", [element("code", colored(token.text, token.lang))])], "code-block");
 }
 
 function table(token) {

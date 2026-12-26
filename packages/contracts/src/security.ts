@@ -58,6 +58,14 @@ export async function hashProof(value: string): Promise<string> {
   );
 }
 
+/** Proves that the sender knows the secret, without showing it (HMAC). */
+export async function sealProof(secret: string, message: string): Promise<string> {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  const algorithm = { name: "HMAC", hash: "SHA-256" };
+  const key = await crypto.subtle.importKey("raw", bytes(secret), algorithm, false, ["sign"]);
+  return base64Url(new Uint8Array(await crypto.subtle.sign("HMAC", key, bytes(message))));
+}
+
 export interface PairingRequest {
   state: string;
   codeChallenge: string;

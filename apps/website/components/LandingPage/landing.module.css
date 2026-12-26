@@ -170,6 +170,9 @@
   font-size: 15px;
   font-weight: 500;
 }
+.header nav > :is(button, a) {
+  white-space: nowrap;
+}
 .header nav > button {
   opacity: 0.84;
   transition:
@@ -198,6 +201,37 @@
 .pause:hover {
   background: #ffffff20;
   transform: translateY(-2px);
+}
+
+.language {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0.84;
+  transition:
+    opacity 0.2s,
+    color 0.3s;
+}
+.language:hover {
+  color: var(--accent);
+  opacity: 1;
+}
+.language:has(:focus-visible) {
+  outline: 3px solid white;
+  outline-offset: 4px;
+}
+/* The system draws the list. The icon stands for the field, because the header is narrow on phones. */
+.language select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.language option {
+  color: black;
+  background: white;
 }
 
 .hero {

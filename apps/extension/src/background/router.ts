@@ -12,6 +12,7 @@ import {
   type Preferences,
   type RpcResponse,
   type RpcErrorCode,
+  type WindowSettings,
 } from "@asc/contracts";
 
 export interface MessageSender {
@@ -37,7 +38,7 @@ export interface RouterDependencies {
   preferences: () => Promise<Preferences>;
   setPreferences: (change: Partial<Preferences>) => Promise<Preferences>;
   desktopStatus: () => Promise<DesktopStatus>;
-  theme: () => Promise<string | null>;
+  settings: () => Promise<WindowSettings>;
 }
 
 export class OperationError extends Error {
@@ -148,7 +149,7 @@ export function createMessageRouter(
             RPC.AUTH_STATUS,
             RPC.PREFERENCES,
             RPC.SET_PREFERENCES,
-            RPC.THEME,
+            RPC.SETTINGS,
           ].some((type) => type === request.type));
     if (!allowed) return rpcError(request, "FORBIDDEN");
     try {
@@ -211,8 +212,8 @@ export function createMessageRouter(
         }
         case RPC.DESKTOP_STATUS:
           return rpcResponse(request, await dependencies.desktopStatus());
-        case RPC.THEME:
-          return rpcResponse(request, { theme: await dependencies.theme() });
+        case RPC.SETTINGS:
+          return rpcResponse(request, await dependencies.settings());
       }
     } catch (error) {
       return rpcError(

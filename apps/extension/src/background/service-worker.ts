@@ -10,7 +10,6 @@ import {
   DESKTOP_HOST,
   DESKTOP_PORT,
   type Preferences,
-  parseAccountSettings,
 } from "@asc/contracts";
 import { BASE_URL } from "../lib/constants";
 import { createAccountController } from "./account";
@@ -22,7 +21,7 @@ import {
 } from "./router";
 import { createDesktop } from "./desktop";
 import { createCapture } from "./capture";
-import { createTheme } from "./theme";
+import { createSettings } from "./settings";
 import { createIdentityAuthorization, identityRedirectUri } from "./identity";
 import { createTabPairing } from "./tab-pairing";
 
@@ -65,7 +64,7 @@ const account = createAccountController({
   apiOrigin: BASE_URL,
   redirectUri: identityRedirectUri(chrome.runtime.id, chrome.identity.getRedirectURL("callback")),
   accountChanged: async () => {
-    await theme.forget();
+    await settings.forget();
     await notifyAccountChange();
   },
   authorize: createIdentityAuthorization(
@@ -144,7 +143,7 @@ const account = createAccountController({
     await Promise.all([
       chrome.storage.local.remove("account"),
       chrome.storage.session.remove("access"),
-      theme.forget(),
+      settings.forget(),
     ]);
     void notifyAccountChange().catch(() => undefined);
   },
@@ -229,15 +228,16 @@ const desktop = createDesktop({
   lastError: () => chrome.runtime.lastError?.message,
 });
 
-const theme = createTheme({
+const settings = createSettings({
   load: async () => {
     const response = await account.authenticatedRequest("/user/settings");
     if (!response.ok) throw new Error("Request failed");
-    return parseAccountSettings((await response.json())?.settings)?.theme;
+    return (await response.json())?.settings;
   },
-  read: async () => (await chrome.storage.local.get("theme")).theme,
-  write: (saved) => chrome.storage.local.set({ theme: saved }),
-  clear: () => chrome.storage.local.remove("theme"),
+  read: async () => (await chrome.storage.local.get("settings")).settings,
+  write: (saved) => chrome.storage.local.set({ settings: saved }),
+  // Version 0.6.0 kept only the theme.
+  clear: () => chrome.storage.local.remove(["settings", "theme"]),
 });
 
 const router = createMessageRouter(
@@ -298,7 +298,7 @@ const router = createMessageRouter(
       return readPreferences();
     },
     desktopStatus: desktop.status,
-    theme: theme.read,
+    settings: settings.read,
     maintenance: async () => {
       const response = await fetch(`${BASE_URL}/settings/maintenance`, {
         cache: "no-store",

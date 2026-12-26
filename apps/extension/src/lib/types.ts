@@ -12,6 +12,18 @@ export interface Picture {
   dataUrl: string;
 }
 
+/** One chat on the page. */
+export interface Chat {
+  id: string;
+  /** The last selected region. The card opens next to it. */
+  region: Area;
+  /** Images that go with the next question. */
+  images: Picture[];
+  notice: string;
+  /** Grows with each use, so the largest number is the chat used last. */
+  used: number;
+}
+
 export interface Message {
   id: string;
   role: "user" | "assistant";

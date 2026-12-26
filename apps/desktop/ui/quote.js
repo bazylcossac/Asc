@@ -1,0 +1,106 @@
+import { t } from "./i18n.js";
+
+/** A message that replies to a part of an answer begins with that part as a Markdown quote. */
+export function withQuote(quote, text) {
+  if (!quote) return text;
+  const lines = quote.split("\n").map((line) => line ? "> " + line : ">");
+  return lines.join("\n") + "\n\n" + text;
+}
+
+export function splitQuote(message) {
+  const [start = ""] = /^(?:>(?: .*)?(?:\n|$))+/.exec(message) || [];
+  return { quote: start.replace(/^> ?/gm, "").trim(), text: start ? message.slice(start.length).trimStart() : message };
+}
+
+/** The selection as text. The browser's own version joins lines or adds the head of a code block. */
+function plain(part) {
+  if (part.nodeType === Node.TEXT_NODE) return part.data;
+  if (part.nodeName === "BR") return "\n";
+  if (part.nodeType === Node.ELEMENT_NODE && part.matches(".code-head, .waiting")) return "";
+  const parts = [...part.childNodes].map(plain);
+  if (part.nodeName === "TR") return parts.join(" | ") + "\n";
+  const text = parts.join("");
+  if (part.nodeName === "LI") return `- ${text.trim().replace(/\n+/g, "\n  ")}\n`;
+  return /^(P|H\d|PRE|BLOCKQUOTE|UL|OL|TABLE)$/.test(part.nodeName) ? `\n\n${text}\n\n` : text;
+}
+
+/** The part of the selection that lies in this answer. */
+function within(answer, selected) {
+  const range = document.createRange();
+  range.selectNodeContents(answer);
+  if (!selected.intersectsNode(answer)) return { text: "" };
+  if (selected.compareBoundaryPoints(Range.START_TO_START, range) > 0) range.setStart(selected.startContainer, selected.startOffset);
+  if (selected.compareBoundaryPoints(Range.END_TO_END, range) < 0) range.setEnd(selected.endContainer, selected.endOffset);
+  return { range, text: plain(range.cloneContents()).replace(/\n{3,}/g, "\n\n").trim() };
+}
+
+/**
+ * Shows a button at the text selected in an answer. A click passes the text to `reply`.
+ * Returns a function that takes the button away.
+ */
+export function setupReply(messages, reply) {
+  // In the extension the chat is in a shadow root, which has a selection of its own.
+  const root = messages.getRootNode();
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "button secondary reply-button";
+  button.innerHTML = `<svg class="icon" aria-hidden="true"><use href="#i-reply"/></svg>`;
+  button.append(" " + t("Reply"));
+  button.hidden = true;
+  messages.append(button);
+  let quote = "";
+  let selecting = false;
+
+  function update() {
+    const selection = root.getSelection();
+    const selected = !selecting && selection?.rangeCount ? selection.getRangeAt(0) : null;
+    const parts = !selected || selected.collapsed ? [] : [...messages.querySelectorAll(".message.assistant > .message-text")]
+      .map((answer) => within(answer, selected)).filter(({ text }) => text);
+    const lines = parts.length === 1 ? [...parts[0].range.getClientRects()].filter(({ width }) => width) : [];
+    // A quote of two answers would not say which one the question is about.
+    button.hidden = !lines.length;
+    if (!lines.length) return;
+    quote = parts[0].text;
+    const view = messages.getBoundingClientRect();
+    const [first, last] = [lines[0], lines.at(-1)];
+    const above = first.top - button.offsetHeight - 6;
+    const fits = above >= view.top + 4;
+    const line = fits ? first : last;
+    const left = Math.max(8, Math.min(line.left + line.width / 2 - view.left - button.offsetWidth / 2, messages.clientWidth - button.offsetWidth - 8));
+    const top = Math.min(fits ? above : last.bottom + 6, view.bottom - button.offsetHeight - 8) - view.top;
+    button.style.left = left + messages.scrollLeft + "px";
+    button.style.top = top + messages.scrollTop + "px";
+  }
+
+  button.onclick = (event) => {
+    // A web page can click in the extension from its own scripts.
+    if (!event.isTrusted) return;
+    root.getSelection().removeAllRanges();
+    button.hidden = true;
+    reply(quote);
+  };
+  // The click must not clear the selection first.
+  button.onmousedown = (event) => event.preventDefault();
+
+  const listeners = new AbortController();
+  const options = { capture: true, signal: listeners.signal };
+  window.addEventListener("pointerdown", (event) => {
+    if (event.composedPath().includes(button)) return;
+    selecting = true;
+    button.hidden = true;
+  }, options);
+  for (const type of ["pointerup", "pointercancel"]) window.addEventListener(type, () => {
+    if (!selecting) return;
+    selecting = false;
+    // A click on selected text clears the selection only after this event.
+    setTimeout(update);
+  }, options);
+  document.addEventListener("selectionchange", update, options);
+  const observer = new ResizeObserver(update);
+  observer.observe(messages);
+  return () => {
+    listeners.abort();
+    observer.disconnect();
+    button.remove();
+  };
+}

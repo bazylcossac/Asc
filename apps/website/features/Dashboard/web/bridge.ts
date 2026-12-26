@@ -45,7 +45,7 @@ interface Waiting {
 const PATIENT: DashboardCommand[] = ["snapshot", "provider_status"];
 const RETRY_MS = 1000;
 
-/** Sends calls to Asc Desktop over one port and survives a restart of the app. */
+/** Sends calls to Asc Desktop or the connector over one port and survives their restart. */
 export function createBridge(dependencies: {
   open: () => Promise<PagePort>;
   changed: (state: BridgeState) => void;
@@ -84,7 +84,7 @@ export function createBridge(dependencies: {
     calls.clear();
     for (const call of open) {
       if (PATIENT.includes(call.command)) queue.push(call);
-      else call.reject("The connection to Asc Desktop was lost.");
+      else call.reject("The connection to your computer was lost.");
     }
     change(reason);
     // An update restarts the app or the extension in a moment.
@@ -165,7 +165,7 @@ export function createBridge(dependencies: {
       const call = { command, args, resolve, reject };
       if (state === "connected") return send(call);
       if (PATIENT.includes(command)) return void queue.push(call);
-      reject("Asc Desktop is not connected.");
+      reject("Codex and Claude Code are not connected.");
     });
   }
 

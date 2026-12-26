@@ -7,6 +7,7 @@ import {
   type Preferences,
 } from "./desktop.ts";
 import type { DescribeRequest, DescribeResponse } from "./index.ts";
+import { parseAccountSettings, type WindowSettings } from "./settings.ts";
 
 export const PROTOCOL_VERSION = 1;
 export const RPC = {
@@ -25,7 +26,7 @@ export const RPC = {
   PREFERENCES: "asc.preferences",
   SET_PREFERENCES: "asc.preferences.set",
   DESKTOP_STATUS: "asc.desktop.status",
-  THEME: "asc.theme",
+  SETTINGS: "asc.settings",
 } as const;
 export type RpcType = (typeof RPC)[keyof typeof RPC];
 export type RpcErrorCode =
@@ -95,8 +96,8 @@ export interface RpcResults {
   [RPC.PREFERENCES]: Preferences;
   [RPC.SET_PREFERENCES]: Preferences;
   [RPC.DESKTOP_STATUS]: DesktopStatus;
-  /** The theme of the account, or null when there is none. */
-  [RPC.THEME]: { theme: string | null };
+  /** What the account says about the window on a page. Empty without an account. */
+  [RPC.SETTINGS]: WindowSettings;
 }
 export interface RpcRequest {
   protocolVersion: typeof PROTOCOL_VERSION;
@@ -261,11 +262,10 @@ function validResult(type: RpcType, value: unknown): boolean {
       return !!parsePreferences(value);
     case RPC.DESKTOP_STATUS:
       return !!parseDesktopStatus(value);
-    case RPC.THEME:
+    case RPC.SETTINGS:
       return (
-        hasOnlyKeys(value, ["theme"]) &&
-        (value.theme === null ||
-          (typeof value.theme === "string" && value.theme.length <= 40))
+        hasOnlyKeys(value, ["theme", "nextCapture", "places"]) &&
+        !!parseAccountSettings(value)
       );
   }
 }

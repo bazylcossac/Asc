@@ -72,8 +72,10 @@ Dark, light, and eight landscapes, each with its own app icon.
 
 ### And more
 
+- **Reply to a part of an answer.** Select some text in an answer and choose **Reply** to ask about exactly that part.
 - **Dictation.** Press <kbd>Cmd</kbd>+<kbd>D</kbd> and speak instead of typing. macOS only.
 - **Several chats at once.** Choose **Open another chat** in the settings, then switch between chats with <kbd>Tab</kbd>.
+- **Chats where you want them.** Drag up to five chats to their places right on your screen, or let Asc open each chat next to the region.
 - **Models and effort.** Choose any model your CLI offers and how long it should think.
 - **Tokens and cost.** Every reply shows its model and time. The Asc window adds tokens and an estimated cost.
 
@@ -95,14 +97,19 @@ The packages have no Apple or Microsoft certificate yet, so your system may warn
 
 - Your threads and screenshots are saved on your computer.
 - A screenshot goes to Codex or Claude Code when you attach it to a new thread, so a small model can suggest questions. Turn off **Settings → Suggest questions** to send it only with your message.
-- Codex in Asc Desktop has full access to your computer. It can run commands, read and change files, and use the network without asking you first. **Stop** ends the commands it is running, but does not undo changes.
-- Claude Code in Asc, and questions sent from the Chrome extension or the dashboard, cannot run commands or read your files.
+- After the first reply, the beginning of your question and of the reply goes to a small model of the same provider, which writes a short title for the thread.
+- You choose what Codex or Claude Code may do when you start a thread in Asc Desktop. The thread keeps that choice, and new threads start with your last one. **Chat only** is the first default and cannot run commands or read your files. **Ask every time** shows you each command, file and change, and does it only when you allow it. **Full access** runs commands, changes files and uses the network without asking you first.
+- Every reply lists the commands, file changes and other actions behind it. The list stays in the thread on your computer.
+- **Stop** ends the commands that are running, but does not undo changes.
+- Questions sent from the Chrome extension or the dashboard are always **Chat only**.
 
 ## Chrome extension
 
 Press <kbd>Alt</kbd>+<kbd>V</kbd>, select part of a web page, and ask about it without leaving the tab. The extension uses an Asc account, or Asc Desktop on the same computer with no Asc account. [More about the extension](apps/extension/README.md)
 
-The dashboard on the Asc website can show the same threads and ask Codex or Claude Code through the extension and Asc Desktop. This is off until you turn on **Use Asc Desktop in the dashboard** in the extension. [More about the dashboard](apps/website/README.md#dashboard)
+The dashboard on the Asc website also works as a chat without the extension or Asc Desktop. Copy the command it shows and run it in a terminal once. It then works in the background. You need Node.js and Codex or Claude Code. [How it connects](apps/connector/README.md)
+
+With both installed, the dashboard can show the same threads and ask Codex or Claude Code through the extension and Asc Desktop. This is off until you turn on **Use Asc Desktop in the dashboard** in the extension. [More about the dashboard](apps/website/README.md#dashboard)
 
 ## Development
 
@@ -111,6 +118,7 @@ The dashboard on the Asc website can show the same threads and ask Codex or Clau
 | [`apps/desktop`](apps/desktop/README.md) | Asc Desktop, in Rust with Tauri 2 |
 | [`apps/extension`](apps/extension/README.md) | Chrome extension, in React with Vite |
 | [`apps/website`](apps/website/README.md) | Website and accounts, in Next.js |
+| [`apps/connector`](apps/connector/README.md) | Connects the dashboard to local CLIs, in Node.js |
 | [`apps/proxy`](apps/proxy/README.md) | API for the extension, in Hono on Bun |
 
 **Asc Desktop** needs Rust, Bun, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).

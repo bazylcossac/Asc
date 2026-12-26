@@ -1,7 +1,8 @@
-import { useRef } from "react";
+import { useId, useRef } from "react";
 import type { Provider } from "@asc/contracts";
 import { PROVIDER_NAMES } from "@/lib/providers";
 import { Icon } from "./Icon";
+import { useAccount } from "./Providers/AccountProvider";
 import { useChat } from "./Providers/ChatProvider";
 
 const NOTES: Record<Provider, string> = {
@@ -11,7 +12,10 @@ const NOTES: Record<Provider, string> = {
 };
 
 const ProviderPicker = () => {
-  const { preferences, chooseProvider, isPending, openAccount } = useChat();
+  const { preferences, chooseProvider, openAccount } = useAccount();
+  const { isPending } = useChat();
+  // Each chat on the page has a menu of its own.
+  const menuId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const menu = useRef<HTMLDivElement>(null);
   const providers: Provider[] = preferences.desktop
@@ -37,7 +41,7 @@ const ProviderPicker = () => {
         id="model-trigger"
         className="picker"
         type="button"
-        popoverTarget="provider-menu"
+        popoverTarget={menuId}
         aria-haspopup="menu"
         title="Answer with"
         disabled={isPending}
@@ -51,7 +55,7 @@ const ProviderPicker = () => {
       </button>
       <div
         ref={menu}
-        id="provider-menu"
+        id={menuId}
         className="popup"
         popover="auto"
         role="menu"

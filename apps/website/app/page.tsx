@@ -1,14 +1,19 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { readTranslator } from "@/lang";
 import LandingPage from "@/components/LandingPage/LandingPage";
 import meadow from "../../desktop/ui/icons/meadow.png";
 
-export const metadata = {
-  title: "Asc — Ask your screen",
-  description:
-    "Capture part of your screen and ask AI about it with Asc for Windows, macOS and Linux.",
-  icons: { icon: meadow.src },
-};
+export async function generateMetadata() {
+  const t = await readTranslator();
+  return {
+    title: t("Asc — Ask your screen"),
+    description: t(
+      "Capture part of your screen and ask AI about it with Asc for Windows, macOS and Linux.",
+    ),
+    icons: { icon: meadow.src },
+  };
+}
 
 function installer(filename: string, url?: string) {
   if (url) return url;

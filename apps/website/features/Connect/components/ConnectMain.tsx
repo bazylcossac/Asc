@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState, useTransition } from "react";
+import { useLanguage } from "@/lang/LanguageProvider";
 import { authClient } from "@/utils/auth";
 import { approveExtensionConnection } from "@/actions/actions";
 import { getRedirectExtensionId, isDesktopRedirect, RpcClientError, type PairingRequest } from "@asc/contracts";
@@ -23,11 +24,12 @@ export default function ConnectMain({
     isPending,
     error: sessionError,
   } = authClient.useSession();
+  const { t, rich } = useLanguage();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState("");
   const [connected, setConnected] = useState(false);
   const desktop = isDesktopRedirect(request?.redirectUri);
-  const client = desktop ? "Asc Desktop" : "the Asc extension";
+  const client = desktop ? "Asc Desktop" : t("the Asc extension");
   const signInUrl = request
     ? `/login?returnTo=${encodeURIComponent("/connect?" + new URLSearchParams({ ...request }))}${provider ? `&provider=${provider}` : ""}`
     : "/login";
@@ -39,50 +41,51 @@ export default function ConnectMain({
   if (invalidRequest)
     return (
       <p role="alert">
-        Invalid connection request. Start again from Asc.
+        {t("Invalid connection request. Start again from Asc.")}
       </p>
     );
   if (!request) return <ConnectionStatus />;
   if (connected) return (
     <div className="space-y-4">
-      <h1>Extension connected</h1>
-      <p>You can close this tab and return to Asc in your browser.</p>
+      <h1>{t("Extension connected")}</h1>
+      <p>{t("You can close this tab and return to Asc in your browser.")}</p>
       <button className="underline" onClick={() => {
         void openExtensionConnection(getRedirectExtensionId(request.redirectUri))
-          .catch(() => setError("Open the Asc toolbar icon to return to your account."));
-      }}>Open extension account</button>
+          .catch(() => setError(t("Open the Asc toolbar icon to return to your account.")));
+      }}>{t("Open extension account")}</button>
       {error && <p role="alert">{error}</p>}
     </div>
   );
-  if (isPending) return <p role="status">Checking your account…</p>;
+  if (isPending) return <p role="status">{t("Checking your account…")}</p>;
   if (sessionError)
     return (
       <p role="alert">
-        Sign-in could not be verified. Refresh this page to retry.
+        {t("Sign-in could not be verified. Refresh this page to retry.")}
       </p>
     );
   if (!session) {
     return (
       <div className="space-y-4">
-        <p>Sign in before connecting {client}.</p>
+        <p>{t("Sign in before connecting {client}.", { client })}</p>
         <a
           className="underline"
           href={signInUrl}
         >
-          Sign in to Asc
+          {t("Sign in to {app}", { app: "Asc" })}
         </a>
       </div>
     );
   }
   return (
     <div className="space-y-4">
-      <h1>{desktop ? "Sign in to Asc Desktop" : `Connect ${client}`}</h1>
+      <h1>{desktop ? t("Sign in to {app}", { app: "Asc Desktop" }) : t("Connect {client}", { client })}</h1>
       <p>
-        {desktop ? "Continue as" : "Connect as"} <strong>{session.user.email}</strong>?
+        {rich(desktop ? "Continue as {email}?" : "Connect as {email}?", {
+          email: <strong>{session.user.email}</strong>,
+        })}
       </p>
       <p className="text-sm opacity-80">
-        This replaces the account used by this installation. Continue only if
-        you started this request in {client}.
+        {t("This replaces the account used by this installation. Continue only if you started this request in {client}.", { client })}
       </p>
       <button
         disabled={pending}
@@ -93,7 +96,7 @@ export default function ConnectMain({
             try {
               const result = await approveExtensionConnection(request);
               if (!result.ok) {
-                setError(result.error);
+                setError(t(result.error));
                 return;
               }
               if (request.transport === "tab") {
@@ -108,25 +111,25 @@ export default function ConnectMain({
                 destination.pathname !== expected.pathname ||
                 destination.searchParams.get("state") !== request.state
               ) {
-                setError("The authorization response could not be verified.");
+                setError(t("The authorization response could not be verified."));
                 return;
               }
               window.location.replace(destination.href);
             } catch (error) {
               setError(
                 error instanceof RpcClientError
-                  ? `${error.message} (${error.code}). Start again from Asc.`
-                  : "Could not authorize this connection. Please try again.",
+                  ? `${t(error.message)} (${error.code}) ${t("Start again from Asc.")}`
+                  : t("Could not authorize this connection. Please try again."),
               );
             }
           })
         }
       >
         {pending
-          ? "Authorizing…"
+          ? t("Authorizing…")
           : desktop
-            ? "Continue to Asc Desktop"
-            : "Authorize connection"}
+            ? t("Continue to Asc Desktop")
+            : t("Authorize connection")}
       </button>
       {error && (
         <p role="alert" className="text-red-300">

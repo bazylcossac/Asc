@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod access;
 mod account;
 mod app_icon;
 mod bridge;
@@ -12,7 +13,9 @@ mod dictation;
 mod glass;
 mod hold;
 mod install;
+mod language;
 mod overlay;
+mod placing;
 mod questions;
 #[cfg(target_os = "macos")]
 mod region;
@@ -20,6 +23,7 @@ mod store;
 mod suggestions;
 mod synced;
 mod threads;
+mod titles;
 mod updates;
 mod usage;
 
@@ -28,7 +32,6 @@ use serde::Serialize;
 use std::{error::Error, sync::Mutex};
 use store::{Settings, Store};
 use tauri::{
-    menu::{Menu, MenuItem},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
 };
@@ -57,6 +60,7 @@ pub fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Asc")
         .icon(settings.app_icon.image()?)?
+        .initialization_script(synced::first_look(&settings))
         .background_color(tauri::window::Color(6, 6, 7, 255))
         .inner_size(1080., 740.)
         .min_inner_size(570., 460.)
@@ -81,10 +85,9 @@ struct Snapshot {
     /// Something the user has to know about the history, once.
     notice: Option<String>,
     autostart: bool,
-    running_thread: Option<uuid::Uuid>,
-    running_text: String,
-    question: Option<questions::Pending>,
-    answered: Vec<questions::Answered>,
+    running: Vec<chat::Running>,
+    /// New threads here can work on the computer. Those from the browser only chat.
+    can_act: bool,
     shortcut_error: Option<String>,
     /// This system can capture when a single key is held.
     can_hold: bool,
@@ -92,6 +95,8 @@ struct Snapshot {
     can_dictate: bool,
     /// This system can draw the overlay as Liquid Glass.
     glass: bool,
+    /// The settings show where chats open on them.
+    screens: Vec<overlay::Screen>,
     /// The app exchanges the synced settings with its own account. Otherwise an open
     /// dashboard does it with the account of the website.
     account_syncs: bool,
@@ -112,8 +117,8 @@ fn state_for(app: &AppHandle, label: &str, thread: Option<uuid::Uuid>) -> Result
             .find(|item| Some(item.id) == thread);
         (data.into(), open.map(|item| item.messages.clone()))
     })?;
-    let run = app.state::<chat::RunState>();
-    let (question, answered) = run.questions();
+    let running = app.state::<chat::RunState>();
+    let can_act = !dashboard::is_page(label);
     Ok(Snapshot {
         version: env!("CARGO_PKG_VERSION"),
         data,
@@ -121,10 +126,8 @@ fn state_for(app: &AppHandle, label: &str, thread: Option<uuid::Uuid>) -> Result
         // The overlay is too small for it and can stay hidden.
         notice: (label == "main").then(|| store.take_notice()).flatten(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
-        running_thread: run.thread(),
-        running_text: run.text(),
-        question,
-        answered,
+        running: running.list(!can_act),
+        can_act,
         shortcut_error: app
             .state::<ShortcutStatus>()
             .0
@@ -134,6 +137,7 @@ fn state_for(app: &AppHandle, label: &str, thread: Option<uuid::Uuid>) -> Result
         can_hold: hold::SUPPORTED,
         can_dictate: dictation::SUPPORTED,
         glass: glass::supported(),
+        screens: overlay::screens(app),
         account_syncs: account::signed_in(app),
     })
 }
@@ -252,11 +256,7 @@ fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
     #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
-    let open = MenuItem::with_id(app, "open", "Open Asc Desktop", true, None::<&str>)?;
-    let quick = MenuItem::with_id(app, "quick", "Quick chat", true, None::<&str>)?;
-    let select = MenuItem::with_id(app, "capture", "Capture a region", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "Quit Asc", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&select, &quick, &open, &quit])?;
+    let menu = settings.language.menu(app.handle())?;
     let tray = TrayIconBuilder::with_id(TRAY_ID);
     #[cfg(target_os = "macos")]
     let tray = tray.icon_templated(tauri::include_image!("icons/asc-menu.png"));
@@ -343,6 +343,7 @@ fn main() {
         .manage(capture::Selection::default())
         .manage(chat::RunState::default())
         .manage(overlay::Overlay::default())
+        .manage(placing::Placing::default())
         .manage(questions::Secrets::default())
         .manage(suggestions::Suggesting::default())
         .manage(dashboard::Pages::default())
@@ -374,9 +375,17 @@ fn main() {
             tauri::WindowEvent::Destroyed => {
                 dictation::leave(window.app_handle(), window.label());
                 updates::forget_draft(window.app_handle(), window.label());
+                placing::closed(window.app_handle(), window.label());
             }
             tauri::WindowEvent::Focused(true) if window.label() == "main" => {
                 account::sync_if_old(window.app_handle());
+                updates::opened(window.app_handle());
+            }
+            tauri::WindowEvent::CloseRequested { api, .. }
+                if window.label().starts_with("place-") =>
+            {
+                api.prevent_close();
+                placing::close_requested(window.app_handle(), window.label());
             }
             _ if !overlay::is_card(window.label()) => {}
             // The page stays loaded, so the next capture opens at once.
@@ -396,8 +405,8 @@ fn main() {
             set_app_icon,
             set_shortcut,
             hold::set_hold,
+            language::set_language,
             capture::begin_capture,
-            capture::set_next_capture,
             #[cfg(not(target_os = "macos"))]
             capture::capture_preview,
             #[cfg(not(target_os = "macos"))]
@@ -412,6 +421,12 @@ fn main() {
             overlay::switch_card,
             overlay::open_in_app,
             overlay::take_handoff,
+            placing::start_placing,
+            placing::placing_ready,
+            placing::add_place,
+            placing::remove_place,
+            placing::nudge_place,
+            placing::finish_placing,
             chat::send_message,
             chat::cancel_message,
             chat::read_image,
@@ -447,7 +462,7 @@ fn main() {
         tauri::RunEvent::ExitRequested {
             code: None, api, ..
         } => api.prevent_exit(),
-        tauri::RunEvent::Exit => app.state::<chat::RunState>().cancel(),
+        tauri::RunEvent::Exit => app.state::<chat::RunState>().stop_before_exit(),
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen { .. } => {
             let _ = open_chat(app);

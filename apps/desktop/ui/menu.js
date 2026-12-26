@@ -1,3 +1,4 @@
+import { t } from "./i18n.js";
 import { hidePeek } from "./peek.js";
 import { icon, logo, node, providers } from "./providers.js";
 
@@ -93,7 +94,7 @@ export function openMenu(event, anchor, items, back, label) {
   closeMenu();
   if (again) return;
   focusBack = back;
-  menu.setAttribute("aria-label", label || "Thread options");
+  menu.setAttribute("aria-label", label || t("Thread options"));
   menu.style.minWidth = label ? anchor.offsetWidth + "px" : "";
   menu.replaceChildren(...items.map(row));
   menu.showPopover();

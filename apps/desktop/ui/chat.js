@@ -1,14 +1,20 @@
+import "./translate.js";
+import { newAccess, renderAccess, setupAccess } from "./access.js";
 import { canMove, setupSidebarResize, slide, syncLook } from "./appearance.js";
-import { newChoice, rememberChoice } from "./defaults.js";
+import { newChoice, pickHolds, rememberChoice, threadChoice } from "./defaults.js";
 import { copyButton, growingMarkdown, markdown } from "./markdown.js";
 import { dictating, finishDictation, leaveDictation, setupDictation, toggleDictation } from "./dictation.js";
+import { language, locale, t, told } from "./i18n.js";
 import { closeMenu, openMenu } from "./menu.js";
 import { fit, fold, folded, handOff, hide, overlay, showStatus, useGlass } from "./overlay.js";
 import { hidePeek, peekOn } from "./peek.js";
 import { renderTriggers, setupPicker } from "./picker.js";
 import { canSend, formatCost, formatTokens, icon, info, logo, modelName, node, outOfUsage, planName, providerName, providers, refreshProviders, renderAccounts, setHistoryUsage } from "./providers.js";
 import { answeredList, showQuestion } from "./questions.js";
+import { takeReplies } from "./replies.js";
+import { stepList } from "./steps.js";
 import { closeSettings, openSettings, settingsOpen, settingsRevision, showSettings } from "./settings.js";
+import { setupReply, splitQuote, withQuote } from "./quote.js";
 import { showSuggestions } from "./suggestions.js";
 import { loadImage, renderTimeline, view } from "./timeline.js";
 import { noteDraft, setAnswering } from "./updates.js";
@@ -20,9 +26,15 @@ const prompt = find("#prompt");
 const search = find("#search");
 const transcript = find("#transcript");
 const messages = find("#messages");
-const drafts = new Map();
-let pending = crypto.randomUUID();
-let active = pending;
+/** What this page had before it loaded again in another language. */
+const kept = JSON.parse(sessionStorage.getItem("kept") || "null");
+sessionStorage.removeItem("kept");
+const drafts = new Map(kept?.drafts);
+let pending = kept?.pending || crypto.randomUUID();
+let active = kept?.active || pending;
+/** Questions that never became a thread while the user was already writing another one. */
+const unsent = [];
+const renewPending = () => { pending = unsent.pop() || crypto.randomUUID(); };
 let imagesOnly = false;
 /** Asc refuses a message with more. */
 const MAX_IMAGES = 8;
@@ -31,15 +43,22 @@ let conversations = [];
 /** The messages of the open thread. */
 let saved = { id: null, messages: [] };
 let usage = {};
-let streaming;
-let asking;
-let answered = [];
+/**
+ * The replies in progress by thread. Threads answer side by side, and each has one at a time.
+ * `sending` marks those that this page asked for.
+ */
+const replies = new Map();
+/** Asc from before this can only stop its single reply. */
+let single = false;
 let opened = false;
+/** Threads that start here can work on the computer. In the browser they cannot. */
+let canAct = false;
 let snapshotSequence = 0;
 const apple = navigator.platform.startsWith("Mac");
 
 const shell = find(".shell");
 const currentThread = () => conversations.find(({ id }) => id === active);
+const reply = (id = active) => replies.get(id);
 const currentProvider = () => currentThread()?.provider || draft().provider;
 const nativeWindow = window.__TAURI__.window.getCurrentWindow();
 document.body.classList.toggle("apple", apple);
@@ -55,7 +74,7 @@ function setLabel(button, label) {
 
 async function windowState() {
   const maximized = await nativeWindow.isMaximized();
-  setLabel(find("#maximize"), maximized ? "Restore" : "Maximize");
+  setLabel(find("#maximize"), maximized ? t("Restore") : t("Maximize"));
   find("#maximize use").setAttribute("href", maximized ? "#i-restore" : "#i-max");
 }
 if (!apple) {
@@ -85,20 +104,23 @@ document.addEventListener("pointerdown", (event) => {
   if (narrow.matches && event.target.closest(".workspace, .settings-view")) setSidebar(false);
 });
 
+function choiceOf(id) {
+  const thread = conversations.find((entry) => entry.id === id);
+  return thread ? threadChoice(thread) : newChoice();
+}
+
 function draft(id = active) {
-  if (!drafts.has(id)) {
-    const { provider, model, effort } = conversations.find((thread) => thread.id === id) || newChoice();
-    drafts.set(id, { text: "", images: [], provider, model: model || null, effort: effort || null });
-  }
+  if (!drafts.has(id)) drafts.set(id, { text: "", images: [], ...choiceOf(id) });
   return drafts.get(id);
 }
 
-/** An unsent thread follows the defaults until the user picks a model in it. */
-function followDefaults() {
-  if (!draft(pending).picked && streaming?.id !== pending) Object.assign(draft(pending), newChoice());
+/** A thread follows the defaults until the user picks a model in it. */
+function followDefaults(id) {
+  if (!pickHolds(draft(id)) && !reply(id)) Object.assign(draft(id), choiceOf(id));
 }
 document.addEventListener("defaults-changed", () => {
-  followDefaults();
+  followDefaults(pending);
+  followDefaults(active);
   updateSend();
 });
 
@@ -126,16 +148,26 @@ async function readThread() {
   }
 }
 
-const lockedProvider = () => currentThread()?.provider || (streaming?.id === active ? draft().provider : null);
+const lockedProvider = () => currentThread()?.provider || (reply() ? draft().provider : null);
 
 setupPicker({
   choice: () => ({ ...draft(), provider: currentProvider() }),
   locked: lockedProvider,
   messages: savedMessages,
   choose({ provider, model, effort }) {
-    Object.assign(draft(), { provider, model, effort, picked: true });
+    Object.assign(draft(), { provider, model, effort, picked: Date.now() });
     rememberChoice({ provider, model, effort });
     showError();
+    updateSend();
+    prompt.focus();
+  },
+});
+/** A thread keeps the access that it started with. A new one starts with the last pick. */
+const accessOf = () => currentThread()?.access || (canAct ? draft().access || newAccess() : "chat");
+setupAccess({
+  state: () => ({ access: accessOf(), locked: !!currentThread() || !!reply(), available: canAct }),
+  choose(access) {
+    draft().access = access;
     updateSend();
     prompt.focus();
   },
@@ -144,7 +176,7 @@ setHistoryUsage((key) => usage[key] || {});
 
 function showError(error = "") {
   const notice = find("#error");
-  notice.textContent = String(error);
+  notice.textContent = told(error);
   notice.hidden = !error;
 }
 
@@ -159,25 +191,40 @@ function picture(source, alt) {
 function attached(source, index, all) {
   const remove = node("button", "icon-button", icon("close"));
   remove.type = "button";
-  setLabel(remove, "Remove image");
+  setLabel(remove, t("Remove image"));
   remove.onclick = () => {
     draft().images = all.filter((_, other) => other !== index);
     updateComposer();
     prompt.focus();
   };
-  return node("div", "attached", picture(source, all.length > 1 ? `Attached screenshot ${index + 1}` : "Attached screenshot"), remove);
+  return node("div", "attached", picture(source, t("Attached screenshot") + (all.length > 1 ? ` ${index + 1}` : "")), remove);
 }
 
 /** The list is replaced and never changed, so the suggestions see when it is a new one. */
 function attach(image, id = active) {
   const { images } = draft(id);
-  if (images.length >= MAX_IMAGES) return showError(`One message can have up to ${MAX_IMAGES} images.`);
+  if (images.length >= MAX_IMAGES) return showError(t("One message can have up to {count} images.", { count: MAX_IMAGES }));
   draft(id).images = [...images, image];
 }
+
+/** The part of an answer that the next message replies to. */
+function setQuote(quote) {
+  draft().quote = quote;
+  updateQuote();
+  prompt.focus();
+}
+function updateQuote() {
+  const { quote = "" } = draft();
+  find("#quote").hidden = !quote;
+  find("#quote blockquote").textContent = quote;
+}
+find("#quote button").onclick = () => setQuote("");
+setupReply(messages, setQuote);
 
 function updateComposer() {
   const current = draft();
   prompt.value = current.text;
+  updateQuote();
   find("#attachment").hidden = !current.images.length;
   find("#attachment-images").replaceChildren(...current.images.map(attached));
   updatePreview();
@@ -187,22 +234,22 @@ function updateComposer() {
 
 let previewed;
 function updatePreview() {
-  const fresh = !currentThread() && streaming?.id !== active;
+  const fresh = !currentThread() && !reply();
   const { images } = draft();
   const shown = fresh && images.length > 0;
   find("#empty").hidden = !fresh || shown;
   find("#preview").hidden = !shown;
-  if (overlay) prompt.placeholder = images.length > 1 ? "Ask about these regions" : images.length ? "Ask about this region" : "Ask anything";
+  if (overlay) prompt.placeholder = images.length > 1 ? t("Ask about these regions") : images.length ? t("Ask about this region") : t("Ask anything");
   // The same pictures stay in the page, so they do not blink. The overlay shows only the small ones.
   if (!overlay && previewed !== images) {
     previewed = images;
-    find("#preview-images").replaceChildren(...images.map((image) => picture(image, "Unsent screenshot")));
+    find("#preview-images").replaceChildren(...images.map((image) => picture(image, t("Unsent screenshot"))));
   }
   updateSuggestions();
   find("#move").hidden = !shown || !conversations.length;
   if (shown) {
     const target = find("#target-thread");
-    target.replaceChildren(new Option("Add to thread", ""));
+    target.replaceChildren(new Option(t("Add to thread"), ""));
     target.options[0].disabled = true;
     for (const thread of conversations) {
       const option = new Option(thread.title + " · " + providerName(thread.provider), thread.id);
@@ -216,7 +263,7 @@ function updatePreview() {
 find("#target-thread").onchange = (event) => {
   const thread = conversations.find(item => String(item.id) === event.target.value);
   if (!thread) return;
-  drafts.set(thread.id, { ...draft(), provider: thread.provider, model: thread.model || null, effort: thread.effort || null });
+  drafts.set(thread.id, { ...draft(), ...threadChoice(thread), picked: undefined });
   drafts.delete(active);
   choose(thread.id);
 };
@@ -224,7 +271,7 @@ find("#target-thread").onchange = (event) => {
 /** Only an unsent screenshot in a new thread gets suggestions. */
 function updateSuggestions() {
   const { images, text } = draft();
-  const fresh = !currentThread() && streaming?.id !== active;
+  const fresh = !currentThread() && !reply();
   showSuggestions(fresh && !text ? images : [], currentProvider(), (question) => {
     leaveDictation();
     draft().text = question;
@@ -253,22 +300,38 @@ const ready = (key) => canSend(key) || info(key).state === "checking";
 
 function updateSend() {
   const key = currentProvider();
-  const running = conversations.find((thread) => thread.id === streaming?.id);
-  setAnswering(!!streaming);
+  const here = reply();
+  setAnswering(replies.size > 0);
   noteDraft([...drafts.values()].some(({ text, images }) => text.trim() || images.length));
-  showStatus({ running: !!streaming, asking: !!asking, name: providerName(running?.provider || key), title: currentThread()?.title || "New thread" });
+  showStatus({ running: !!here, asking: !!here?.question, name: providerName(key), title: currentThread()?.title || t("New thread") });
   renderTriggers();
+  renderAccess();
   updateNotice(key);
-  find("#send").disabled = !!streaming || !ready(key) || (!draft().text.trim() && !draft().images.length);
-  find("#send").hidden = !!streaming;
-  find("#cancel").hidden = !streaming;
-  find("#cancel").textContent = streaming?.id === active ? "Stop" : asking ? "View question" : "View reply";
-  const here = asking?.conversationId === active;
-  find("#composer").hidden = here;
-  showQuestion(here ? asking : null, {
+  updateAsking();
+  find("#send").disabled = !!here || !ready(key) || (!draft().text.trim() && !draft().images.length);
+  find("#send").hidden = !!here;
+  find("#cancel").hidden = !here;
+  find("#composer").hidden = !!here?.question;
+  showQuestion(here?.question, {
     answer: (id, answers) => ask("answer_question", { id, answers }),
-    stop: () => ask("cancel_message").catch(showError),
+    stop: stopReply,
   });
+}
+
+function stopReply() {
+  ask("cancel_message", single ? undefined : { conversationId: active }).catch(showError);
+}
+
+/** Replies that wait for the user in this window. A card shows only what was asked from it. */
+const askedHere = () => [...replies.values()].filter(({ question, sending }) => question && (sending || !overlay));
+
+function updateAsking() {
+  const other = conversations.find(({ id }) => id !== active && askedHere().some((live) => live.id === id));
+  const notice = find("#asking");
+  notice.hidden = !other;
+  if (!other) return;
+  notice.querySelector("span").textContent = t("“{title}” is waiting for your answer", { title: other.title });
+  notice.querySelector("button").onclick = () => choose(other.id);
 }
 
 /** One line above the composer when this provider cannot answer right now. */
@@ -280,13 +343,13 @@ function updateNotice(key) {
   if (notice.hidden) return;
   const other = !lockedProvider() && providers.find((item) => item !== key && canSend(item) && !outOfUsage(item));
   notice.querySelector("span").textContent = spent
-    ? `${providerName(key)} is out of usage` + (spent.reset ? ` · resets ${spent.reset}` : "")
+    ? t("{provider} is out of usage", { provider: providerName(key) }) + (spent.reset ? " · " + t("resets {time}", { time: spent.reset }) : "")
     : `${providerName(key)} · ${planName(key)}`;
   const button = notice.querySelector("button");
-  button.textContent = other ? `Use ${providerName(other)}` : spent ? "View limits" : state === "missing" ? `Install ${providerName(key)}` : "Manage account";
+  button.textContent = other ? t("Use {provider}", { provider: providerName(other) }) : spent ? t("View limits") : state === "missing" ? t("Install {provider}", { provider: providerName(key) }) : t("Manage account");
   button.onclick = () => {
     if (!other) return openSettings(spent ? "limits" : "providers");
-    Object.assign(draft(), newChoice(other), { picked: true });
+    Object.assign(draft(), newChoice(other), { picked: Date.now() });
     localStorage.setItem("provider", other);
     updateSend();
     prompt.focus();
@@ -307,8 +370,8 @@ function choose(id, match = -1) {
   if (narrow.matches) setSidebar(false);
   find(".found")?.classList.remove("found");
   active = id;
-  if (id === pending) followDefaults();
-  if (active !== streaming?.id) showError();
+  followDefaults(id);
+  if (!reply()) showError();
   renderThreads();
   const show = () => {
     renderMessages();
@@ -334,7 +397,7 @@ function choose(id, match = -1) {
 const formatters = new Map();
 function formatTime(time, options) {
   const key = Object.keys(options).join();
-  if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat(undefined, options));
+  if (!formatters.has(key)) formatters.set(key, new Intl.DateTimeFormat(locale(), options));
   return formatters.get(key).format(time);
 }
 
@@ -353,13 +416,13 @@ function daysAgo(seconds) {
   return Math.max(0, Math.round((midnight(Date.now()) - midnight(seconds * 1000)) / 86_400_000));
 }
 const groups = [
-  ["Today", (days) => days === 0],
-  ["Yesterday", (days) => days === 1],
-  ["Last 7 days", (days) => days < 7],
-  ["Older", () => true],
+  [t("Today"), (days) => days === 0],
+  [t("Yesterday"), (days) => days === 1],
+  [t("Last 7 days"), (days) => days < 7],
+  [t("Older"), () => true],
 ];
 
-const SNOOZES = [[3, "3 hours"], [6, "6 hours"], [12, "12 hours"], [24, "24 hours"], [168, "7 days"]];
+const SNOOZES = [...[3, 6, 12, 24].map((count) => [count, t("{count} hours", { count })]), [168, t("{count} days", { count: 7 })]];
 const now = () => Date.now() / 1000;
 const asleep = (thread) => thread.snoozedUntil > now();
 /** A thread that came back from a snooze counts as used at that moment, so it returns to the top. */
@@ -374,15 +437,15 @@ function returnLabel(seconds) {
 
 function threadMenu(event, thread) {
   // A reply in progress belongs to a thread that has to stay in sight.
-  const running = streaming?.id === thread.id;
+  const running = !!reply(thread.id);
   const focusRow = () => find(`.thread[data-id="${thread.id}"]`)?.focus();
   openMenu(event, event.currentTarget, [
-    { icon: "pin", label: thread.pinned ? "Unpin" : "Pin", run: () => editThread({ pinned: !thread.pinned }, thread.id) },
-    { icon: "rename", label: "Rename…", run: () => renameThread(thread) },
-    ...(asleep(thread) ? [{ icon: "up", label: "Wake now", run: () => editThread({ snoozeHours: 0 }, thread.id) }] : []),
+    { icon: "pin", label: thread.pinned ? t("Unpin") : t("Pin"), run: () => editThread({ pinned: !thread.pinned }, thread.id) },
+    { icon: "rename", label: t("Rename…"), run: () => renameThread(thread) },
+    ...(asleep(thread) ? [{ icon: "up", label: t("Wake now"), run: () => editThread({ snoozeHours: 0 }, thread.id) }] : []),
     {
       icon: "snooze",
-      label: "Snooze",
+      label: t("Snooze"),
       disabled: running,
       items: SNOOZES.map(([hours, label]) => ({
         label,
@@ -391,7 +454,7 @@ function threadMenu(event, thread) {
       })),
     },
     "line",
-    { icon: "delete", label: "Delete…", danger: true, disabled: running, run: () => confirmDelete(thread) },
+    { icon: "delete", label: t("Delete…"), danger: true, disabled: running, run: () => confirmDelete(thread) },
   ], focusRow);
 }
 
@@ -404,12 +467,12 @@ function threadRow(thread, hit) {
   if (thread.id === active) button.setAttribute("aria-current", "true");
   const title = document.createElement("span");
   title.textContent = thread.title;
-  const running = streaming?.id === thread.id;
-  const time = node("small", running ? (asking ? "running asks" : "running") : "", running ? (asking ? "Question" : "Working") : asleep(thread) ? returnLabel(thread.snoozedUntil) : timeLabel(usedAt(thread)));
+  const running = reply(thread.id);
+  const time = node("small", running ? (running.question ? "running asks" : "running") : "", running ? (running.question ? t("Question") : t("Working")) : asleep(thread) ? returnLabel(thread.snoozedUntil) : timeLabel(usedAt(thread)));
   if (thread.snoozedUntil && !running) {
     time.prepend(icon("snooze"));
     time.classList.toggle("returned", !asleep(thread));
-    time.title = asleep(thread) ? "Snoozed until " + returnLabel(thread.snoozedUntil) : "Back from a snooze";
+    time.title = asleep(thread) ? t("Snoozed until {time}", { time: returnLabel(thread.snoozedUntil) }) : t("Back from a snooze");
   }
   if (thread.imageCount) time.prepend(icon("picture"));
   button.append(logo(thread.provider), title, time);
@@ -419,7 +482,7 @@ function threadRow(thread, hit) {
   const pin = node("button", "icon-button thread-pin", icon("pin"));
   pin.type = "button";
   pin.dataset.thread = thread.id;
-  setLabel(pin, thread.pinned ? "Unpin thread" : "Pin thread");
+  setLabel(pin, thread.pinned ? t("Unpin thread") : t("Pin thread"));
   pin.setAttribute("aria-pressed", String(thread.pinned));
   pin.onclick = async (event) => {
     await editThread({ pinned: !thread.pinned }, thread.id);
@@ -445,7 +508,7 @@ function waitForSnoozed() {
 }
 
 function snoozedHeading(count, open) {
-  const button = node("button", "group-label", `Snoozed (${count})`, icon("next"));
+  const button = node("button", "group-label", `${t("Snoozed")} (${count})`, icon("next"));
   button.type = "button";
   button.setAttribute("aria-expanded", String(open));
   button.onclick = (event) => {
@@ -477,7 +540,7 @@ const MORE_ROWS = 200;
 let limit = MORE_ROWS;
 
 function moreRows(hidden) {
-  const button = node("button", "option-more", `Show more (${hidden})`);
+  const button = node("button", "option-more", `${t("Show more")} (${hidden})`);
   button.type = "button";
   button.onclick = () => {
     limit += MORE_ROWS;
@@ -494,14 +557,14 @@ function renderThreads() {
   const today = new Date().toDateString();
   const next = new Map();
   const row = (thread, hit) => {
-    const running = streaming?.id === thread.id && (asking ? "asks" : "runs");
+    const running = reply(thread.id) && (reply(thread.id).question ? "asks" : "runs");
     const key = JSON.stringify([thread, hit, thread.id === active, running, asleep(thread), today]);
     const old = rows.get(thread.id);
     const item = old?.key === key ? old : { key, node: threadRow(thread, hit) };
     next.set(thread.id, item);
     return item.node;
   };
-  const listed = new Map(["Pinned", ...groups.map(([label]) => label)].map((label) => [label, []]));
+  const listed = new Map([t("Pinned"), ...groups.map(([label]) => label)].map((label) => [label, []]));
   let count = 0;
   const snoozed = [];
   for (const thread of [...conversations].sort((a, b) => usedAt(b) - usedAt(a))) {
@@ -514,7 +577,7 @@ function renderThreads() {
       continue;
     }
     const days = daysAgo(usedAt(thread));
-    const label = thread.pinned ? "Pinned" : groups.find(([, fits]) => fits(days))[0];
+    const label = thread.pinned ? t("Pinned") : groups.find(([, fits]) => fits(days))[0];
     listed.get(label).push([thread, hit]);
   }
   // The row under the card is about to be replaced.
@@ -538,10 +601,10 @@ function renderThreads() {
     if (nav.children[index] !== item) nav.insertBefore(item, nav.children[index] || null);
   }
   waitForSnoozed();
-  find("#results-label").textContent = query ? `Results (${count})` : imagesOnly ? "With screenshots" : "Threads";
+  find("#results-label").textContent = query ? `${t("Results")} (${count})` : imagesOnly ? t("With screenshots") : t("Threads");
   const empty = find("#no-threads");
   empty.hidden = count > 0;
-  empty.textContent = query || imagesOnly ? "No matching threads." : "Your threads will appear here after you send a message.";
+  empty.textContent = query || imagesOnly ? t("No matching threads.") : t("Your threads will appear here after you send a message.");
 }
 
 find("#images-only").onclick = () => {
@@ -579,9 +642,10 @@ find("#rename-form").onsubmit = (event) => {
 
 const deleteDialog = find("#delete-dialog");
 function confirmDelete(thread) {
-  const shots = thread.imageCount;
-  const what = shots ? ` and its ${shots === 1 ? "screenshot" : shots + " screenshots"}` : "";
-  find("#delete-note").textContent = `“${thread.title}”${what} will be removed from this computer. You cannot undo this.`;
+  const { title, imageCount: count } = thread;
+  find("#delete-note").textContent = count
+    ? t("“{title}” and its {count} screenshots will be removed from this computer. You cannot undo this.", { title, count })
+    : t("“{title}” will be removed from this computer. You cannot undo this.", { title });
   find("#delete-thread").onclick = async () => {
     deleteDialog.close();
     try {
@@ -597,7 +661,7 @@ find("#keep-thread").onclick = () => deleteDialog.close();
 
 function waiting() {
   const dots = node("div", "waiting", node("i"), node("i"), node("i"));
-  dots.setAttribute("aria-label", `Waiting for ${providerName(currentProvider())}`);
+  dots.setAttribute("aria-label", t("Waiting for {provider}", { provider: providerName(currentProvider()) }));
   return dots;
 }
 
@@ -608,7 +672,7 @@ function duration(milliseconds) {
 
 function replyDetails(message) {
   const { model, usage } = message;
-  const details = node("footer", "message-details", copyButton(() => message.text, "Copy reply"));
+  const details = node("footer", "message-details", copyButton(() => message.text, t("Copy reply")));
   if (model) {
     const label = node("span", "", modelName(currentProvider(), model));
     label.dataset.model = model;
@@ -616,12 +680,13 @@ function replyDetails(message) {
   }
   if (usage) {
     if (usage.durationMs) details.append(node("span", "", duration(usage.durationMs)));
-    const tokens = node("span", "", `${formatTokens(usage.inputTokens + usage.outputTokens)} tokens`);
-    tokens.title = `${usage.inputTokens.toLocaleString()} in (${usage.cachedTokens.toLocaleString()} cached) · ${usage.outputTokens.toLocaleString()} out`;
+    const tokens = node("span", "", t("{tokens} tokens", { tokens: formatTokens(usage.inputTokens + usage.outputTokens) }));
+    const [input, cached, output] = [usage.inputTokens, usage.cachedTokens, usage.outputTokens].map((count) => count.toLocaleString(locale()));
+    tokens.title = t("{input} in ({cached} cached) · {output} out", { input, cached, output });
     details.append(tokens);
     if (usage.costUsd != null) {
       const cost = node("span", "", formatCost(usage.costUsd));
-      cost.title = "Estimated at API list prices";
+      cost.title = t("Estimated at API list prices");
       details.append(cost);
     }
   }
@@ -631,29 +696,32 @@ function replyDetails(message) {
 function bubble(message) {
   const user = message.role === "user";
   const item = node("article", `message ${user ? "user" : "assistant"}`);
-  item.setAttribute("aria-label", user ? "You" : providerName(currentProvider()));
+  item.setAttribute("aria-label", user ? t("You") : providerName(currentProvider()));
   const pictures = message.imageIds?.map((id) => {
     const image = node("img");
-    image.alt = "Screenshot in conversation";
+    image.alt = t("Screenshot in conversation");
     image.loading = "lazy";
     if (!overlay) {
-      image.title = "View full size";
+      image.title = t("View full size");
       image.onclick = () => view(id);
     }
     loadImage(id).then((source) => { if (image.isConnected) image.src = source; })
-      .catch(() => { if (image.isConnected) image.replaceWith(document.createTextNode("Image unavailable")); });
+      .catch(() => { if (image.isConnected) image.replaceWith(document.createTextNode(t("Image unavailable"))); });
     return image;
   });
   if (pictures?.length) item.append(node("div", "message-images", ...pictures));
   if (user) {
-    if (message.text) item.append(node("div", "message-text", message.text));
+    const { quote, text } = splitQuote(message.text);
+    if (quote) item.append(node("blockquote", "quoted", quote));
+    if (text) item.append(node("div", "message-text", text));
   } else {
     if (message.answers?.length) item.append(answeredList(message.answers));
-    const idle = message.live && asking;
-    item.append(node("div", "message-text markdown", ...(message.text ? markdown(message.text) : idle ? [] : [waiting()])));
+    if (message.steps?.length) item.append(stepList(message.steps, message.live));
+    const idle = message.live && message.question;
+    item.append(node("div", "message-text markdown", ...(message.text ? markdown(message.text) : idle || message.failed ? [] : [waiting()])));
     if (!message.live) item.append(replyDetails(message));
   }
-  if (message.failed) item.append(node("p", "failed small", "No reply. Send the question again to retry."));
+  if (message.failed) item.append(node("p", "failed small", user ? t("No reply. Send the question again to retry.") : message.steps?.length ? t("This reply did not finish. Changes that were already made stay.") : t("This reply did not finish.")));
   return item;
 }
 
@@ -683,24 +751,26 @@ function renderMessages() {
   const conversation = currentThread();
   find("#thread-actions").hidden = !conversation;
   find("#pin").setAttribute("aria-pressed", String(!!conversation?.pinned));
-  setLabel(find("#pin"), conversation?.pinned ? "Unpin thread" : "Pin thread");
-  const live = active === streaming?.id;
-  find("#title").textContent = conversation?.title || "New thread";
+  setLabel(find("#pin"), conversation?.pinned ? t("Unpin thread") : t("Pin thread"));
+  const live = reply();
+  find("#title").textContent = conversation?.title || t("New thread");
   updatePreview();
   const same = drawn.id === active;
   const follow = !same || nearBottom();
   const stored = savedMessages();
-  const reply = { role: "assistant", text: streaming?.text, answers: answered, live: true };
+  const growingReply = live && { role: "assistant", text: live.text, answers: live.answered, steps: live.steps, question: live.question, live: true };
   const had = same ? drawn.items.filter((item) => !item.live).length : Infinity;
-  const items = (live ? [...stored, reply] : stored).map((message, index) => {
+  const items = (live ? [...stored, growingReply] : stored).map((message, index) => {
     // The text of a live reply arrives through drawStream.
-    const key = message.live ? JSON.stringify([answered, asking]) : index + JSON.stringify(message);
+    const key = message.live ? JSON.stringify([message.answers, message.question]) : index + JSON.stringify(message);
     const old = same && drawn.items.find((item) => item.key === key);
     if (old) return old;
     const item = { key, live: message.live, node: bubble(message) };
+    const steps = item.node.querySelector(".steps");
+    if (steps && (message.live || index >= had)) steps.open = !!transcript.querySelector("#stream .steps")?.open;
     if (message.live) {
       item.node.id = "stream";
-      streaming.shown = streaming.text.length;
+      live.shown = live.text.length;
     }
     const added = message.live ? same && !drawn.items.some((other) => other.live) : index >= had;
     // A finished reply takes the place of the live one, so only its details are new.
@@ -714,8 +784,28 @@ function renderMessages() {
   while (transcript.children.length > items.length) transcript.lastChild.remove();
   if (!same && canMove()) transcript.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: "ease" });
   drawn = { id: active, items };
+  drawSteps();
   if (follow) toBottom();
   renderTimeline(active, stored);
+}
+
+/** Actions arrive often, so only their list is drawn again. */
+function drawSteps() {
+  const item = find("#stream");
+  const steps = reply()?.steps;
+  if (!item || !steps?.length) return;
+  const old = item.querySelector(".steps");
+  const key = JSON.stringify(steps);
+  if (old?.dataset.key === key) return;
+  const list = stepList(steps, true);
+  list.dataset.key = key;
+  list.open = !!old?.open;
+  const top = old?.querySelector("ol").scrollTop;
+  const hadFocus = old?.contains(document.activeElement);
+  if (old) old.replaceWith(list);
+  else item.querySelector(".message-text").before(list);
+  list.querySelector("ol").scrollTop = top ?? 0;
+  if (hadFocus) list.querySelector("summary").focus({ preventScroll: true });
 }
 
 let known = [];
@@ -728,17 +818,21 @@ async function refresh() {
   const state = await ask("snapshot", { thread });
   if (sequence !== snapshotSequence) return;
   conversations = state.data.conversations;
+  // Asc gives this title to a thread that began without a question.
+  for (const thread of conversations) if (thread.title === "Screenshot") thread.title = t(thread.title);
   usage = state.data.usage;
   // The messages may have changed with the threads.
   found = { query: "", hits: new Map() };
   keepMessages(read, thread, state.messages || []);
-  asking = state.question;
-  answered = state.answered || [];
+  canAct = !!state.canAct;
+  const seen = new Set(askedHere().map(({ question }) => question.id));
+  single = !state.running;
+  takeReplies(replies, state);
   // Asc opens a closed window when a reply needs the user.
-  if (!opened && asking) active = asking.conversationId;
-  if (overlay && asking?.conversationId === active) fold(false);
+  if (!overlay && !opened && askedHere().length) active = askedHere()[0].id;
+  if (overlay && askedHere().some(({ question }) => !seen.has(question.id))) fold(false);
   opened = true;
-  if (conversations.some(thread => thread.id === pending)) pending = crypto.randomUUID();
+  if (conversations.some(thread => thread.id === pending)) renewPending();
   // The open thread can be deleted here or in the other window.
   const deleted = known.filter((id) => !currentIds().has(id));
   known = [...currentIds()];
@@ -747,11 +841,6 @@ async function refresh() {
   if (closed) {
     leaveDictation();
     active = pending;
-  }
-  if (state.runningThread && streaming?.id !== state.runningThread) {
-    streaming = { id: state.runningThread, text: state.runningText };
-  } else if (!state.runningThread && !streaming?.sending) {
-    streaming = undefined;
   }
   // Another thread was opened in the meantime.
   if (unread()) {
@@ -806,7 +895,7 @@ async function takeCapture() {
     prompt.focus();
   }
   if (requested) {
-    if (!capture && asking) choose(asking.conversationId);
+    if (!capture && !reply()?.question && askedHere().length) choose(askedHere()[0].id);
     syncLook();
     useGlass();
     fold(false);
@@ -823,7 +912,7 @@ async function takeHandoff() {
   if (handoff.settings) return openSettings(handoff.settings);
   await refresh();
   const id = conversations.some((thread) => thread.id === handoff.id) ? handoff.id : pending;
-  if (handoff.draft.text || handoff.draft.images.length) drafts.set(id, { ...handoff.draft, picked: true });
+  if (handoff.draft.text || handoff.draft.quote || handoff.draft.images.length) drafts.set(id, { ...handoff.draft, picked: Date.now() });
   choose(id);
 }
 
@@ -837,35 +926,48 @@ function takeError() {
 
 async function send(event) {
   event.preventDefault();
-  if (dictating() && !streaming) {
+  if (dictating() && !reply()) {
     const target = active;
     await finishDictation();
     if (active !== target) return;
   }
   const current = draft();
-  if (streaming || !ready(currentProvider()) || (!current.text.trim() && !current.images.length)) return;
+  if (reply() || !ready(currentProvider()) || (!current.text.trim() && !current.images.length)) return;
   const id = active;
-  const { text, images } = current;
+  const { text, images, quote } = current;
   const key = currentProvider();
   const { model, effort, picked } = current;
-  drafts.set(id, { text: "", images: [], provider: key, model, effort, picked });
+  const access = accessOf();
+  drafts.set(id, { text: "", images: [], provider: key, model, effort, picked, access });
   showError();
-  streaming = { id, text: "", sending: true };
+  replies.set(id, { id, text: "", answered: [], steps: [], sending: true });
+  // Another thread can start before Asc has saved this one.
+  if (id === pending) renewPending();
   updateComposer();
   renderMessages();
   toBottom();
 
   try {
-    await ask("send_message", { conversationId: id, request: { provider: key, text, images, model, effort } });
+    await ask("send_message", { conversationId: id, request: { provider: key, text: withQuote(quote, text), images, model, effort, ...(canAct && { access }) } });
   } catch (error) {
     await refresh().catch(() => {});
-    const kept = conversations.find((entry) => entry.id === id)?.failed;
+    const thread = conversations.find((entry) => entry.id === id);
+    const kept = thread?.failed;
     if (!kept && !draft(id).text && !draft(id).images.length) {
-      Object.assign(draft(id), { text, images });
+      Object.assign(draft(id), { text, images, quote });
     }
-    if (active === id) showError(error);
+    if (!thread) {
+      const next = draft(pending);
+      if (next.text || next.images.length) unsent.push(id);
+      else {
+        const waits = active === pending;
+        pending = id;
+        if (waits) choose(id);
+      }
+    }
+    if (active === id || !thread) showError(error);
   } finally {
-    streaming = undefined;
+    replies.delete(id);
     refreshProviders([key]);
     if (active === id) updateComposer();
     await refresh().catch(showError);
@@ -883,7 +985,7 @@ document.addEventListener("keydown", (event) => {
     if (document.querySelector("[popover]:popover-open, dialog[open]")) return;
     if (!shell.classList.contains("collapsed")) return setSidebar(false);
     // A reply to this window stays in sight as a small bar.
-    return streaming?.sending && !folded() ? fold(true) : void hide();
+    return reply()?.sending && !folded() ? fold(true) : void hide();
   }
   if (event.key === "Escape" && settingsOpen() && event.target.id !== "shortcut") return closeSettings();
   if (document.querySelector("dialog[open]") || !(apple ? event.metaKey : event.ctrlKey) || event.altKey || event.shiftKey) return;
@@ -910,10 +1012,7 @@ search.addEventListener("keydown", (event) => {
     prompt.focus();
   }
 });
-find("#cancel").addEventListener("click", () => {
-  if (streaming && streaming.id !== active) choose(streaming.id);
-  else ask("cancel_message").catch(showError);
-});
+find("#cancel").addEventListener("click", stopReply);
 find("#attach").addEventListener("click", () => find("#file").click());
 find("#file").addEventListener("change", (event) => {
   const [file] = event.target.files;
@@ -951,7 +1050,7 @@ for (const button of ["#capture", "#empty-capture"]) {
 
 if (overlay) {
   find("#show-sidebar use").setAttribute("href", "#i-thread");
-  setLabel(find("#show-sidebar"), "Threads");
+  setLabel(find("#show-sidebar"), t("Threads"));
   find("#overlay-new").onclick = () => find("#new").click();
   find("#fold").onclick = () => fold(true);
   find("#unfold").onclick = () => {
@@ -980,32 +1079,65 @@ function drawStream() {
   drawing ||= requestAnimationFrame((now) => {
     drawing = 0;
     const target = find("#stream .message-text");
-    if (!target || !streaming?.text) return;
+    const live = reply();
+    if (!target || !live?.text) return;
     if (now - drawnAt < 30) return drawStream();
     drawnAt = now;
-    const waits = streaming.text.length - (streaming.shown || 0);
-    streaming.shown = streaming.text.length - (waits > 4 ? Math.floor(waits * .7) : 0);
+    const waits = live.text.length - (live.shown || 0);
+    live.shown = live.text.length - (waits > 4 ? Math.floor(waits * .7) : 0);
     const follow = nearBottom();
     if (growing.target !== target) growing = { target, draw: growingMarkdown(target) };
-    growing.draw(streaming.text.slice(0, streaming.shown));
+    growing.draw(live.text.slice(0, live.shown));
     if (follow) toBottom();
-    if (streaming.shown < streaming.text.length) drawStream();
+    if (live.shown < live.text.length) drawStream();
   });
 }
 
+/** A new language needs a new page. It opens where this one was, with the unsent messages. */
+function startAgain(settings) {
+  leaveDictation();
+  try {
+    sessionStorage.setItem("kept", JSON.stringify({ drafts: [...drafts], pending, active, settings }));
+  } catch {
+    // Large screenshots do not fit, and losing them would be worse than an old language.
+    find("#settings-result").textContent = t("Asc will use this language the next time it opens.");
+    return;
+  }
+  location.reload();
+}
+document.addEventListener("language-changed", () => startAgain("general"));
+
 await setupDictation(showError);
 await event.listen("asc:delta", ({ payload }) => {
-  if (streaming?.id !== payload.conversationId) return;
-  streaming.text += payload.text;
+  const live = reply(payload.conversationId);
+  if (!live) return;
+  live.text += payload.text;
   if (active === payload.conversationId) {
     drawStream();
   }
 });
+await event.listen("asc:step", ({ payload }) => {
+  const live = reply(payload.conversationId);
+  if (!live) return;
+  // One got lost while this page was opening.
+  if (payload.index > live.steps.length) return void refresh().catch(showError);
+  live.steps[payload.index] = payload.step;
+  if (active !== payload.conversationId) return;
+  const follow = nearBottom();
+  drawSteps();
+  if (follow) toBottom();
+});
 await event.listen("asc:conversations-changed", () => refresh().catch(showError));
 await event.listen("asc:capture-ready", () => takeCapture().catch(showError));
 if (!overlay) await event.listen("asc:handoff", () => takeHandoff().catch(showError));
+// The language was changed in another window.
+await event.listen("asc:language", ({ payload }) => { if (payload !== language()) startAgain(); });
 await event.listen("asc:capture-error", () => takeError().catch(showError));
+// The dashboard waits below until it reaches the computer, so this comes first.
+if (kept) updateComposer();
+if (kept?.settings) openSettings(kept.settings);
 refreshProviders();
 await refresh().catch(showError);
+if (kept) updateComposer();
 await Promise.all([takeCapture(), takeError(), overlay || takeHandoff()]).catch(showError);
 prompt.focus();

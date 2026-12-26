@@ -12,7 +12,9 @@ import sakura from "../../../desktop/ui/icons/sakura.png";
 import canyon from "../../../desktop/ui/icons/canyon.png";
 import glacier from "../../../desktop/ui/icons/glacier.png";
 import fireflies from "../../../desktop/ui/icons/fireflies.png";
+import LanguagePicker from "@/components/LanguagePicker";
 import Wordmark from "@/components/Wordmark";
+import { useLanguage } from "@/lang/LanguageProvider";
 import { DownloadPicker, type Downloads } from "./Downloads";
 import styles from "./landing.module.css";
 
@@ -28,6 +30,10 @@ const themes = [
 ];
 
 function Help() {
+  const { t, rich } = useLanguage();
+  const codex = (
+    <a href="https://developers.openai.com/codex/cli/">Codex CLI</a>
+  );
   const dialog = useRef<HTMLDialogElement>(null);
   const [faq, setFaq] = useState(false);
   function open(showFaq: boolean) {
@@ -36,7 +42,7 @@ function Help() {
   }
   return (
     <>
-      <button onClick={() => open(false)}>How it works</button>
+      <button onClick={() => open(false)}>{t("How it works")}</button>
       <button onClick={() => open(true)}>FAQ</button>
       <dialog
         ref={dialog}
@@ -47,47 +53,52 @@ function Help() {
         }}
       >
         <article>
-          <button aria-label="Close" onClick={() => dialog.current?.close()}>
+          <button aria-label={t("Close")} onClick={() => dialog.current?.close()}>
             <X size={20} />
           </button>
-          <h2 id="help-title">{faq ? "FAQ" : "How it works"}</h2>
+          <h2 id="help-title">{faq ? "FAQ" : t("How it works")}</h2>
           {faq ? (
             <>
-              <h3>What do I need?</h3>
+              <h3>{t("What do I need?")}</h3>
               <p>
-                Asc Desktop uses Codex. Install the{" "}
-                <a href="https://developers.openai.com/codex/cli/">Codex CLI</a>{" "}
-                and sign in with your ChatGPT account before asking a question.
+                {rich(
+                  "Asc Desktop uses Codex. Install the {codex} and sign in with your ChatGPT account before asking a question.",
+                  { codex },
+                )}
               </p>
-              <h3>What does Asc send?</h3>
+              <h3>{t("What does Asc send?")}</h3>
               <p>
-                When you send a message, Codex sends your text and attached
-                images to OpenAI. Asc stores your conversations on this device.
+                {t(
+                  "When you send a message, Codex sends your text and attached images to OpenAI. Asc stores your conversations on this device.",
+                )}
               </p>
-              <h3>Can I change my app icon?</h3>
+              <h3>{t("Can I change my app icon?")}</h3>
               <p>
-                Choose an icon in Asc’s settings. Click the Asc icon on this
-                page to cycle through all eight landscapes.
+                {t(
+                  "Choose an icon in Asc’s settings. Click the Asc icon on this page to cycle through all eight landscapes.",
+                )}
               </p>
             </>
           ) : (
             <>
-              <h3>1. Open Asc</h3>
+              <h3>{t("1. Open Asc")}</h3>
               <p>
-                Install Asc and sign in to the{" "}
-                <a href="https://developers.openai.com/codex/cli/">Codex CLI</a>
-                . Look for Asc in your system tray or menu bar.
+                {rich(
+                  "Install Asc and sign in to the {codex}. Look for Asc in your system tray or menu bar.",
+                  { codex },
+                )}
               </p>
-              <h3>2. Select a region</h3>
+              <h3>{t("2. Select a region")}</h3>
               <p>
-                Press Ctrl + Shift + 9 (⌘ + Shift + 9 on Mac) or start a capture
-                from the menu. Drag over the part of your screen you want to ask
-                about.
+                {t(
+                  "Press Ctrl + Shift + 9 (⌘ + Shift + 9 on Mac) or start a capture from the menu. Drag over the part of your screen you want to ask about.",
+                )}
               </p>
-              <h3>3. Ask a question</h3>
+              <h3>{t("3. Ask a question")}</h3>
               <p>
-                Check the screenshot, type your question and send it. You can
-                ask follow-ups in the same conversation.
+                {t(
+                  "Check the screenshot, type your question and send it. You can ask follow-ups in the same conversation.",
+                )}
               </p>
             </>
           )}
@@ -98,6 +109,7 @@ function Help() {
 }
 
 export default function LandingPage({ downloads }: { downloads: Downloads }) {
+  const { t, rich } = useLanguage();
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
   const theme = themes[index];
@@ -147,8 +159,9 @@ export default function LandingPage({ downloads }: { downloads: Downloads }) {
         <Wordmark />
         <nav>
           <Help />
+          <LanguagePicker className={styles.language} />
           <Link href="/dashboard" prefetch={false}>
-            Dashboard <ArrowUpRight size={16} />
+            {t("Dashboard")} <ArrowUpRight size={16} />
           </Link>
         </nav>
       </header>
@@ -157,8 +170,8 @@ export default function LandingPage({ downloads }: { downloads: Downloads }) {
         <button
           className={styles.icon}
           onClick={() => setIndex((index + 1) % themes.length)}
-          aria-label="Change theme"
-          title="Change theme"
+          aria-label={t("Change theme")}
+          title={t("Change theme")}
         >
           <Image
             key={theme.name}
@@ -171,19 +184,19 @@ export default function LandingPage({ downloads }: { downloads: Downloads }) {
             <RefreshCw size={16} aria-hidden="true" />
           </span>
           <span className="sr-only" aria-live="polite">
-            {theme.name}
+            {t(theme.name)}
           </span>
         </button>
         <h1>
-          Ask your <em>screen.</em>
+          {rich("Ask your {screen}", { screen: <em>{t("screen.")}</em> })}
         </h1>
-        <p>Capture any part of your screen and ask AI about it.</p>
+        <p>{t("Capture any part of your screen and ask AI about it.")}</p>
         <DownloadPicker downloads={downloads} />
       </main>
 
       <button
         className={styles.pause}
-        aria-label={paused ? "Play animation" : "Pause animation"}
+        aria-label={paused ? t("Play animation") : t("Pause animation")}
         onClick={() => setPaused(!paused)}
       >
         {paused ? (

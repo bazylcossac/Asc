@@ -81,12 +81,12 @@ async fn read(
     // Naming translation here makes the small model offer it for text the user can already read.
     let prompt = format!("The user reads {language}. Write the three messages in that language.");
     let reply = match provider {
-        Provider::Codex => codex::complete(workspace, INSTRUCTIONS, &prompt, &path).await?,
+        Provider::Codex => codex::complete(workspace, INSTRUCTIONS, &prompt, Some(&path)).await?,
         Provider::Claude => {
             if !claude::signed_in(workspace).await {
                 return Err("Sign in to Claude Code first.".into());
             }
-            claude::complete(workspace, INSTRUCTIONS, &prompt, &path).await?
+            claude::complete(workspace, INSTRUCTIONS, &prompt, Some(&path)).await?
         }
     };
     parse(&reply).ok_or_else(|| "The model did not suggest three questions.".into())

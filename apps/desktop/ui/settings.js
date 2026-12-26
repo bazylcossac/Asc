@@ -1,10 +1,12 @@
 import { refreshAccount } from "./account.js";
-import { scenes, showScene, titled } from "./appearance.js";
+import { inBrowser, lastIcon, scenes, showScene, titled } from "./appearance.js";
 import { setupLanguages } from "./dictation.js";
+import { language, languages, t, told } from "./i18n.js";
 import { handOff, overlay } from "./overlay.js";
+import { showPlaces } from "./places.js";
 import { node, renderAccounts } from "./providers.js";
 import { setSuggesting, suggesting } from "./suggestions.js";
-import { onSynced, startSettings } from "./synced.js";
+import { onSynced, saveSetting, startSettings } from "./synced.js";
 
 const { core } = window.__TAURI__;
 const ask = (name, args) => core.invoke(name, args);
@@ -57,21 +59,23 @@ const readable = (shortcut) => shortcut.replace("CommandOrControl", apple ? "Cmd
 
 export function showSettings(state) {
   const { shortcut, holdDelay, nextCapture, appIcon, synced } = state.data.settings;
-  startSettings(synced);
+  startSettings(synced, { nextCapture });
+  showNextCapture();
+  showPlaces(state.screens);
   find("#binding").textContent = readable(shortcut).replaceAll(" ", "");
   find("#binding").hidden = !!state.shortcutError;
   find("#shortcut").value = readable(shortcut);
-  find("#shortcut-status").textContent = state.shortcutError || "";
+  find("#shortcut-status").textContent = told(state.shortcutError || "");
   find("#hold-setting").hidden = !state.canHold;
   find("#hold").value = String(holdDelay);
-  find("#next-capture").value = nextCapture;
   find("#dictation-setting").hidden = !state.canDictate;
   if (state.canDictate) setupLanguages(find("#dictation-language")).catch(console.error);
   find("#autostart").checked = state.autostart;
   find("#version").textContent = state.version;
   find("#glass-setting").hidden = !state.glass;
   if (!iconSaving) {
-    showAppIcon(appIcon);
+    // The connector of the dashboard has no icon, so the picture stays.
+    showAppIcon(appIcon ?? selectedIcon);
     iconPicker.disabled = false;
   }
 }
@@ -80,11 +84,12 @@ export const settingsRevision = () => iconRevision;
 
 function showAppIcon(icon) {
   selectedIcon = scenes.includes(icon) ? icon : scenes[0];
-  for (const button of iconOptions.children) button.setAttribute("aria-pressed", String(button.value === selectedIcon));
+  // The next start shows the picture before the settings arrive.
+  localStorage.setItem("lastIcon", selectedIcon);
   showScene(selectedIcon);
 }
 
-async function setAppIcon(icon, useLandscape = false) {
+async function setAppIcon(icon, useLandscape = inBrowser) {
   if (iconSaving || iconPicker.disabled) return;
   const theme = document.documentElement.dataset.theme;
   iconSaving = true;
@@ -96,9 +101,10 @@ async function setAppIcon(icon, useLandscape = false) {
     if (useLandscape && scenes.includes(theme) && theme === document.documentElement.dataset.theme) {
       localStorage.setItem("iconSceneTheme", theme);
     }
+    localStorage.setItem("appIcon", saved);
     showAppIcon(saved);
   } catch (error) {
-    iconResult.textContent = `Could not change the app icon: ${error}`;
+    iconResult.textContent = t("Could not change the app icon: {error}", { error: told(error) });
   } finally {
     iconRevision++;
     iconSaving = false;
@@ -141,7 +147,7 @@ useIcon.onclick = () => {
 
 for (const icon of scenes) {
   const preview = node("img");
-  preview.src = `icons/${icon}.png`;
+  preview.src = inBrowser ? `scenes/${icon}.webp` : `icons/${icon}.png`;
   preview.alt = "";
   const button = node("button", "icon-option", preview, titled(icon));
   button.type = "button";
@@ -149,7 +155,7 @@ for (const icon of scenes) {
   button.onclick = () => setAppIcon(icon);
   iconOptions.append(button);
 }
-showAppIcon(selectedIcon);
+showAppIcon(lastIcon());
 
 find("#shortcut").addEventListener("keydown", async (event) => {
   if (event.key === "Tab" || event.key === "Escape") return;
@@ -170,11 +176,22 @@ find("#shortcut").addEventListener("keydown", async (event) => {
     find("#shortcut").value = readable(shortcut);
     find("#binding").textContent = readable(shortcut).replaceAll(" ", "");
     find("#binding").hidden = false;
-    status.textContent = "Shortcut saved.";
+    status.textContent = t("Shortcut saved.");
   } catch (error) {
-    status.textContent = String(error);
+    status.textContent = told(error);
   }
 });
+
+const languageChoice = find("#language");
+languageChoice.append(...Object.entries(languages).map(([code, name]) => new Option(name, code)));
+languageChoice.value = localStorage.getItem("language") || "";
+languageChoice.addEventListener("change", () => {
+  if (languageChoice.value) localStorage.setItem("language", languageChoice.value);
+  else localStorage.removeItem("language");
+  document.dispatchEvent(new Event("language-changed"));
+});
+// The menu of the Asc icon and the other windows follow this page.
+ask("set_language", { language: language() }).catch(console.error);
 
 find("#hold-key").textContent = apple ? "Cmd" : "Ctrl";
 find("#hold").addEventListener("change", async (event) => {
@@ -183,18 +200,16 @@ find("#hold").addEventListener("change", async (event) => {
   try {
     await ask("set_hold", { delay: Number(event.target.value) });
   } catch (error) {
-    status.textContent = String(error);
+    status.textContent = told(error);
   }
 });
 
-find("#next-capture").addEventListener("change", async (event) => {
-  const status = find("#next-capture-status");
-  status.textContent = "";
-  try {
-    await ask("set_next_capture", { next: event.target.value });
-  } catch (error) {
-    status.textContent = String(error);
-  }
+const showNextCapture = () => { find("#next-capture").value = localStorage.getItem("nextCapture") || "add"; };
+showNextCapture();
+onSynced(["nextCapture"], showNextCapture);
+find("#next-capture").addEventListener("change", (event) => {
+  saveSetting("nextCapture", event.target.value);
+  document.dispatchEvent(new Event("next-capture-changed"));
 });
 
 find("#autostart").addEventListener("change", async (event) => {
@@ -204,7 +219,7 @@ find("#autostart").addEventListener("change", async (event) => {
     event.target.checked = await ask("set_autostart", { enabled });
   } catch (error) {
     event.target.checked = !enabled;
-    result.textContent = String(error);
+    result.textContent = told(error);
   }
 });
 

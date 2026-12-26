@@ -1,4 +1,5 @@
-//! Settings that follow the Asc account: default models, theme, suggestions and favorites.
+//! Settings that follow the Asc account: default models, theme, suggestions, favorites and
+//! where new chats open.
 //!
 //! This is their one copy on the computer. The window, the dashboard and questions from the
 //! browser extension all use it, also without an account. `account.rs` exchanges it with the
@@ -6,7 +7,7 @@
 
 use crate::{
     account,
-    store::{Provider, Store},
+    store::{NextCapture, Provider, Settings, Store},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,6 +25,34 @@ pub struct Synced {
     values: Values,
     /// Changed here, and not yet in the account.
     pending: BTreeSet<String>,
+}
+
+/// A place that the user chose for a chat.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Place {
+    /// 0 is the main screen. The others follow from left to right.
+    pub screen: usize,
+    /// The share of the free space on the left of the chat and above it, from 0 to 1.
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Places {
+    automatic: bool,
+    spots: Vec<Place>,
+}
+
+impl Places {
+    fn read(value: &Value) -> Option<Self> {
+        let places: Self = serde_json::from_value(value.clone()).ok()?;
+        let fits = |spot: &Place| {
+            spot.screen < 16 && (0. ..=1.).contains(&spot.x) && (0. ..=1.).contains(&spot.y)
+        };
+        ((1..=5).contains(&places.spots.len()) && places.spots.iter().all(fits)).then_some(places)
+    }
 }
 
 fn name(value: &Value, length: usize) -> bool {
@@ -50,6 +79,8 @@ fn valid(key: &str, value: &Value) -> bool {
         "favorites" => value
             .as_array()
             .is_some_and(|list| list.len() <= 50 && list.iter().all(|item| name(item, 140))),
+        "nextCapture" => NextCapture::deserialize(value).is_ok(),
+        "places" => Places::read(value).is_some(),
         _ => false,
     }
 }
@@ -107,6 +138,44 @@ impl Synced {
         let effort = choice["effort"].as_str().map(str::to_owned);
         Some((choice["model"].as_str()?.to_owned(), effort))
     }
+
+    pub fn theme(&self) -> Option<&str> {
+        self.values.get("theme")?.as_str()
+    }
+
+    /// What a new screenshot does while a chat is open, once the user chose it.
+    pub fn next_capture(&self) -> Option<NextCapture> {
+        NextCapture::deserialize(self.values.get("nextCapture")?).ok()
+    }
+
+    fn saved_places(&self) -> Option<Places> {
+        self.values.get("places").and_then(Places::read)
+    }
+
+    /// Where new chats open. Empty when Asc picks the place itself.
+    pub fn places(&self) -> Vec<Place> {
+        self.saved_places()
+            .filter(|places| !places.automatic)
+            .map(|places| places.spots)
+            .unwrap_or_default()
+    }
+
+    /// The places to change in the settings, also while Asc picks the place itself.
+    pub fn spots(&self) -> Vec<Place> {
+        self.saved_places()
+            .map(|places| places.spots)
+            .unwrap_or_default()
+    }
+}
+
+/// Runs in a new window before its page, which reads the look from localStorage. So the first
+/// paint already has the theme and the picture that the user chose, and nothing changes later.
+pub fn first_look(settings: &Settings) -> String {
+    let mut look = serde_json::json!({ "lastIcon": settings.app_icon });
+    if let Some(theme) = settings.synced.theme() {
+        look["theme"] = theme.into();
+    }
+    format!("for (const [key, value] of Object.entries({look})) localStorage.setItem(key, value);")
 }
 
 /// Saves a change of these settings and shows it in every window and open dashboard.
@@ -147,6 +216,7 @@ pub fn save_settings(app: AppHandle, values: Values, adopted: bool) -> Result<Sy
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app_icon::AppIcon;
     use serde_json::json;
 
     fn values(value: Value) -> Values {
@@ -207,6 +277,47 @@ mod tests {
     }
 
     #[test]
+    fn chosen_places_count_only_while_they_are_on() {
+        let spots = json!([{"screen": 1, "x": 0, "y": 0.5}]);
+        let chosen =
+            |automatic| saved(json!({"places": {"automatic": automatic, "spots": spots}})).places();
+        let place = Place {
+            screen: 1,
+            x: 0.,
+            y: 0.5,
+        };
+        assert_eq!(chosen(false), [place]);
+        assert_eq!(
+            saved(json!({"places": {"automatic": true, "spots": spots}})).spots(),
+            [place]
+        );
+        assert!(chosen(true).is_empty() && Synced::default().places().is_empty());
+        assert_eq!(Synced::default().next_capture(), None);
+        assert_eq!(
+            saved(json!({"nextCapture": "window"})).next_capture(),
+            Some(NextCapture::Window)
+        );
+    }
+
+    #[test]
+    fn a_window_starts_with_the_saved_look() {
+        let mut settings = Settings::default();
+        settings.app_icon = AppIcon::Sakura;
+        let start = |settings: &Settings| {
+            let script = first_look(settings);
+            let (_, rest) = script.split_once("entries(").unwrap();
+            serde_json::from_str::<Value>(rest.split_once("))").unwrap().0).unwrap()
+        };
+        // Without a choice, the page keeps the theme that it has.
+        assert_eq!(start(&settings), json!({"lastIcon": "sakura"}));
+        settings.synced = saved(json!({"theme": "light"}));
+        assert_eq!(
+            start(&settings),
+            json!({"lastIcon": "sakura", "theme": "light"})
+        );
+    }
+
+    #[test]
     fn unknown_or_damaged_settings_are_refused() {
         for wrong in [
             json!({"shortcut": "CommandOrControl+9"}),
@@ -214,6 +325,10 @@ mod tests {
             json!({"model:codex": {"model": "x", "effort": null, "more": 1}}),
             json!({"suggestions": "off"}),
             json!({"favorites": vec!["x"; 51]}),
+            json!({"nextCapture": "close"}),
+            json!({"places": {"automatic": false, "spots": []}}),
+            json!({"places": {"automatic": false, "spots": [{"screen": 0, "x": 1.1, "y": 0}]}}),
+            json!({"places": {"automatic": false, "spots": [{"screen": 0, "x": 1}]}}),
         ] {
             assert!(Synced::default().change(values(wrong), false).is_err());
         }

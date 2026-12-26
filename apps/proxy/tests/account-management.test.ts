@@ -2,6 +2,7 @@ import { beforeEach, afterEach, describe, expect, spyOn, test } from "bun:test";
 import { readFile, readdir } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 import { createDeviceAuth, issuePairingGrant, type SqlQuery } from "@asc/auth";
+import { deleteAccount } from "@asc/auth/accounts";
 import {
   createSessionManagement,
   parseSessionTarget,
@@ -11,6 +12,7 @@ import {
   authConfiguration,
   logAuthEvent,
 } from "../../website/utils/auth-config";
+import { deletionProblem } from "../../website/utils/account-deletion-check";
 import { isAccountMutationAllowed } from "../../website/utils/account-authorization";
 
 const extensionId = "a".repeat(32);
@@ -240,5 +242,49 @@ describe("website auth configuration", () => {
         "https://asc.example",
       ),
     ).toBe(true);
+  });
+});
+
+describe("account deletion", () => {
+  const rows = async (sql: string) => (await database.query(sql)).rows;
+
+  test("removes everything of the account, also with connected devices, and nothing of others", async () => {
+    await database.exec(`
+      INSERT INTO "User" (id, username, email, password, premium) VALUES
+        ('one', 'One', 'one@example.com', 'old', false), ('two', 'Two', 'two@example.com', 'old', false);
+      INSERT INTO "account" (id, "userId", "providerId", "accountId") VALUES ('a1', 'one', 'google', '1');
+      INSERT INTO "accountSettings" ("userId", "values") VALUES ('one', '{"theme":"dark"}'), ('two', '{}');
+      INSERT INTO "device" ("deviceId", "userId", "operatingSystem") VALUES (1, 'one', 'mac'), (2, 'two', 'mac');`);
+    const deviceId = crypto.randomUUID();
+    const mine = await auth.exchange(await pairing("one", "current", deviceId));
+    // A used refresh token and an unused pairing code belong to the account too.
+    await auth.refresh({ refreshToken: mine.refreshToken });
+    await pairing();
+    await auth.exchange(await pairing("two", "foreign"));
+    expect(await rows('SELECT 1 FROM "extensionUsedRefreshToken"')).toHaveLength(1);
+
+    expect(await deleteAccount(query, "one")).toBe(true);
+    const owned = (await rows(
+      `SELECT table_name AS name FROM information_schema.columns WHERE table_schema = 'public' AND column_name = 'userId'`,
+    )) as { name: string }[];
+    expect(owned.length).toBeGreaterThan(5);
+    for (const { name } of owned)
+      expect([name, await rows(`SELECT 1 FROM "${name}" WHERE "userId" = 'one'`)]).toEqual([name, []]);
+    expect(await rows('SELECT 1 FROM "extensionUsedRefreshToken"')).toEqual([]);
+    for (const name of ["user", "User"])
+      expect(await rows(`SELECT id FROM "${name}"`)).toEqual([{ id: "two" }]);
+    for (const name of ["session", "accountSettings", "device", "extensionSession"])
+      expect([name, await rows(`SELECT 1 FROM "${name}" WHERE "userId" = 'two'`)]).toHaveProperty("1.length", 1);
+    expect(await deleteAccount(query, "one")).toBe(false);
+  });
+
+  test("needs the typed email and a recent sign-in", () => {
+    const now = Date.now();
+    const recent = new Date(now - 60_000);
+    expect(deletionProblem("One@example.com", recent, " one@EXAMPLE.com ", now)).toBeUndefined();
+    for (const typed of [undefined, null, "", "two@example.com", ["one@example.com"]])
+      expect(deletionProblem("one@example.com", recent, typed, now)).toBe("Type the email of this account.");
+    for (const signedIn of [new Date(now - 11 * 60_000), "not a date"])
+      expect(deletionProblem("one@example.com", signedIn, "one@example.com", now)).toContain("sign in again");
   });
 });

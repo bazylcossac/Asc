@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" class="placing">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Places of chats</title>
+    <link rel="stylesheet" href="themes.css">
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="placing.css">
+    <script src="language.js"></script>
+    <script src="placing.js" type="module"></script>
+  </head>
+  <body>
+    <main id="stand-in" class="stand-in" tabindex="0" data-tauri-drag-region aria-describedby="stand-in-hint" hidden>
+      <header><strong id="stand-in-name"></strong></header>
+      <p id="stand-in-hint">A new chat opens here</p>
+      <div class="stand-in-field" aria-hidden="true"></div>
+      <button id="remove" class="icon-button" type="button" aria-label="Remove this place" title="Remove this place">×</button>
+    </main>
+    <main id="bar" class="bar" data-tauri-drag-region hidden>
+      <p id="bar-hint"></p>
+      <p id="bar-error" class="error" role="alert"></p>
+      <div class="bar-buttons">
+        <button id="add" class="button secondary" type="button">Add a place</button>
+        <button id="cancel" class="button secondary" type="button">Cancel</button>
+        <button id="done" class="button primary" type="button">Done</button>
+      </div>
+    </main>
+  </body>
+</html>

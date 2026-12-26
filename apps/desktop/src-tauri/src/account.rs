@@ -6,6 +6,7 @@
 //! Google's own tokens never leave the website.
 
 use crate::{
+    language::Language,
     store::Store,
     synced::{self, Synced, Values},
 };
@@ -269,6 +270,7 @@ impl Client {
         &self,
         access: &tokio::sync::Mutex<()>,
         provider: &str,
+        language: Language,
         open: impl FnOnce(&str) -> Result<(), String>,
     ) -> Result<(), String> {
         let listener = TcpListener::bind(("127.0.0.1", 0))
@@ -297,9 +299,10 @@ impl Client {
             self.exchange(&code, &verifier, &redirect).await
         }
         .await;
+        let texts = language.texts();
         let page = match &result {
-            Ok(()) => "You are signed in. Return to Asc Desktop.",
-            Err(_) => "Sign-in did not finish. Return to Asc Desktop and try again.",
+            Ok(()) => texts.signed_in,
+            Err(_) => texts.sign_in_failed,
         };
         // The app already knows the outcome, even if this tab was closed.
         let _ = respond(&mut browser, "200 OK", page).await;
@@ -486,13 +489,14 @@ pub async fn asc_sign_in(window: WebviewWindow, provider: String) -> Result<bool
         .lock()
         .map_err(|error| error.to_string())?
         .replace(sender);
+    let language = app.state::<Store>().settings()?.language;
     let open = |url: &str| {
         tauri_plugin_opener::open_url(url, None::<&str>)
             .map_err(|error| format!("Could not open the browser: {error}"))
     };
     tokio::select! {
         _ = cancelled => return Ok(false),
-        result = tokio::time::timeout(SIGN_IN_TIME, client.sign_in(&state.access, &provider, open)) => {
+        result = tokio::time::timeout(SIGN_IN_TIME, client.sign_in(&state.access, &provider, language, open)) => {
             result.map_err(|_| "Sign-in took too long. Try again.")??;
         }
     }
@@ -696,7 +700,10 @@ mod tests {
             query["codeChallenge"].clone()
         };
         let access = tokio::sync::Mutex::new(());
-        let (result, expected) = tokio::join!(client.sign_in(&access, "google", open), browser);
+        let (result, expected) = tokio::join!(
+            client.sign_in(&access, "google", Language::En, open),
+            browser
+        );
         result.unwrap();
 
         let request = requests.await.unwrap().remove(0);
@@ -797,7 +804,10 @@ mod tests {
             tokio::spawn(reqwest::get(url.to_owned()));
             Ok(())
         };
-        client.sign_in(&access, "google", open).await.unwrap();
+        client
+            .sign_in(&access, "google", Language::En, open)
+            .await
+            .unwrap();
         assert!(matches!(
             client.status().await,
             Ok(Account::Connected { .. })

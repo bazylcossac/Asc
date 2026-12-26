@@ -1,3 +1,5 @@
+import { t } from "./i18n.js";
+
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
 const { label } = window.__TAURI__.window.getCurrentWindow();
@@ -64,10 +66,10 @@ export function fit(reveal = false) {
   const width = Math.ceil((box.width + 2 * margin()) * zoom);
   const height = Math.ceil((bottom + margin()) * zoom);
   const under = glass(zoom);
-  const size = JSON.stringify([width, height, under]);
+  const size = JSON.stringify([width, height, margin() * zoom, under]);
   if (size === fitted && !reveal) return;
   fitted = size;
-  invoke("fit_overlay", { width, height, reveal, glass: under }).catch(console.error);
+  invoke("fit_overlay", { width, height, margin: margin() * zoom, reveal, glass: under }).catch(console.error);
 }
 
 /** Folds the card into a small bar that waits for the reply. */
@@ -88,7 +90,7 @@ export function showStatus({ running, asking, name, title }) {
   const state = asking ? "asks" : running ? "working" : busy && folded() ? "ready" : folded() ? pill.dataset.state : "";
   busy = running;
   pill.dataset.state = state;
-  find("#pill-status").textContent = { asks: `${name} has a question`, working: `${name} is answering…`, ready: "Reply ready" }[state] || title;
+  find("#pill-status").textContent = { asks: t("{provider} has a question", { provider: name }), working: t("{provider} is answering…", { provider: name }), ready: t("Reply ready") }[state] || title;
 }
 
 if (overlay) {

@@ -1,5 +1,6 @@
 import { isExtensionId } from "@asc/contracts";
 import { html } from "@/generated/dashboard";
+import { readTheme } from "@/utils/account-settings";
 import { auth } from "@/utils/auth-server";
 import { extensionStore } from "@/utils/extension-download";
 
@@ -23,8 +24,10 @@ export async function GET(
   // Old addresses, such as /dashboard/models, are parts of this page now.
   if (path && path !== "settings") return redirect("/dashboard");
   const extension = process.env.NEXT_PUBLIC_ASC_EXTENSION_ID;
+  const theme = await readTheme(session.user.id);
   return new Response(
     html
+      .replace("{{theme}}", theme)
       .replace("{{extension}}", isExtensionId(extension) ? extension : "")
       .replace("{{extension-store}}", extensionStore()),
     { headers: { "Content-Type": "text/html; charset=utf-8" } },

@@ -1,3 +1,4 @@
+import { t, told } from "./i18n.js";
 import { markdown } from "./markdown.js";
 import { overlay } from "./overlay.js";
 import { icon, node } from "./providers.js";
@@ -15,6 +16,8 @@ let status = { state: "unknown" };
 let answering = false;
 let unsent = false;
 let shown;
+/** The version whose card was closed. Opening the window again brings the card back. */
+let dismissed;
 
 /** A restart would end a reply that is still being written. */
 export function setAnswering(value) {
@@ -31,16 +34,17 @@ export function noteDraft(value) {
 }
 
 function line({ state, checking, error, percent, release }) {
-  if (checking) return "Checking for updates…";
-  if (error) return error;
+  if (checking) return t("Checking for updates…");
+  if (error) return told(error);
+  const { version } = release || {};
   return {
-    unknown: "Asc looks for new versions by itself.",
-    current: "You have the latest version.",
-    unpublished: "No public releases found. The Asc repository on GitHub is private or has no releases yet.",
-    manual: `Version ${release?.version} is available.`,
-    downloading: `Downloading version ${release?.version}…${percent ? ` ${percent}%` : ""}`,
-    ready: `Version ${release?.version} is ready.` + (answering ? " You can restart after this reply." : ""),
-    installing: `Installing version ${release?.version}…`,
+    unknown: t("Asc looks for new versions by itself."),
+    current: t("You have the latest version."),
+    unpublished: t("No public releases found. The Asc repository on GitHub is private or has no releases yet."),
+    manual: t("Version {version} is available.", { version }),
+    downloading: t("Downloading version {version}…", { version }) + (percent ? ` ${percent}%` : ""),
+    ready: t("Version {version} is ready.", { version }) + (answering ? " " + t("You can restart after this reply.") : ""),
+    installing: t("Installing version {version}…", { version }),
   }[state];
 }
 
@@ -51,14 +55,14 @@ function button(label, style, run) {
   return item;
 }
 
-/** Tells about a version once. Afterwards a dot in the sidebar and the restart button stay. */
+/** Tells about a new version whenever the window opens. After that a dot in the sidebar and the restart button stay. */
 function announce() {
   const version = status.release?.version;
   for (const row of document.querySelectorAll("#settings, [data-open=updates]")) {
     row.classList.toggle("has-update", !!version);
-    row.title = version ? `Version ${version} is available` : "";
+    row.title = version ? t("Version {version} is available.", { version }) : "";
   }
-  const news = !!version && localStorage.getItem("update-seen") !== version;
+  const news = !!version && dismissed !== version;
   restart.classList.toggle("later", news);
   if (!news) return card.replaceChildren();
   // It waits for the sign-in screen and for an open dialog.
@@ -66,19 +70,19 @@ function announce() {
   if (covered || card.firstChild?.dataset.version === version) return;
   const close = node("button", "icon-button", icon("close"));
   close.type = "button";
-  close.title = "Dismiss";
-  close.setAttribute("aria-label", "Dismiss");
+  close.title = t("Dismiss");
+  close.setAttribute("aria-label", t("Dismiss"));
   close.onclick = () => {
     seen();
     find("#prompt").focus();
   };
-  const box = node("div", "update-card", node("span", "", `Version ${version} is available`), button("Update", "primary", () => openSettings("updates")), close);
+  const box = node("div", "update-card", node("span", "", t("Version {version} is available.", { version })), button(t("Update"), "primary", () => openSettings("updates")), close);
   box.dataset.version = version;
   card.replaceChildren(box);
 }
 
 function seen() {
-  if (status.release) localStorage.setItem("update-seen", status.release.version);
+  if (status.release) dismissed = status.release.version;
   announce();
 }
 
@@ -89,7 +93,7 @@ function render() {
   const waits = state === "ready" || installing;
   restart.hidden = !waits;
   restart.disabled = answering || installing;
-  restart.title = answering ? "You can restart after this reply" : release ? `Update to version ${release.version}` : "";
+  restart.title = answering ? t("You can restart after this reply.") : release ? t("Update to version {version}", { version: release.version }) : "";
   find("#update-status").textContent = line(status);
   check.disabled = checking || installing || state === "downloading";
   find("#update-progress").hidden = state !== "downloading";
@@ -99,20 +103,20 @@ function render() {
   const key = JSON.stringify([release, state, error, answering]);
   if (!release || key === shown) return;
   shown = key;
-  const open = (url) => () => ask("open_link", { url }).catch((problem) => { find("#update-status").textContent = String(problem); });
-  const actions = node("div", "actions", button("View on GitHub", "secondary", open(release.pageUrl)));
+  const open = (url) => () => ask("open_link", { url }).catch((problem) => { find("#update-status").textContent = told(problem); });
+  const actions = node("div", "actions", button(t("View on GitHub"), "secondary", open(release.pageUrl)));
   if (release.downloadUrl && (state === "manual" || (waits && error))) {
-    actions.prepend(button("Download installer", waits ? "secondary" : "primary", open(release.downloadUrl)));
+    actions.prepend(button(t("Download installer"), waits ? "secondary" : "primary", open(release.downloadUrl)));
   }
   if (waits) {
-    const update = button(installing ? "Installing…" : "Restart to update", "primary", () => install());
+    const update = button(installing ? t("Installing…") : t("Restart to update"), "primary", () => install());
     update.disabled = restart.disabled;
     actions.append(update);
   }
   if (details.dataset.version !== release.version) {
     details.dataset.version = release.version;
-    const notes = node("div", "markdown", ...markdown(release.notes || "This release has no notes."));
-    details.replaceChildren(node("strong", "", `What’s new in ${release.version}`), notes, actions);
+    const notes = node("div", "markdown", ...markdown(release.notes || t("This release has no notes.")));
+    details.replaceChildren(node("strong", "", t("What’s new in {version}", { version: release.version })), notes, actions);
   } else {
     details.lastChild.replaceWith(actions);
   }
@@ -139,7 +143,7 @@ if (!overlay) {
     dialog.close();
     void install(true);
   };
-  check.onclick = () => ask("check_update").catch((error) => { find("#update-status").textContent = String(error); });
+  check.onclick = () => ask("check_update").catch((error) => { find("#update-status").textContent = told(error); });
   const show = (next) => {
     status = next;
     render();

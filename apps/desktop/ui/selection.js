@@ -1,3 +1,6 @@
+import { t, told } from "./i18n.js";
+import "./translate.js";
+
 const { invoke } = window.__TAURI__.core;
 const screen = document.querySelector("#capture-screen");
 const region = document.querySelector("#region");
@@ -50,7 +53,7 @@ document.body.addEventListener("pointerup", async (event) => {
     return;
   }
   sending = true;
-  hint.textContent = "Attaching screenshot…";
+  hint.textContent = t("Attaching screenshot…");
   try {
     await invoke("finish_capture", {
       region: { left: left / innerWidth, top: top / innerHeight, right: right / innerWidth, bottom: bottom / innerHeight },
@@ -58,12 +61,12 @@ document.body.addEventListener("pointerup", async (event) => {
   } catch (error) {
     sending = false;
     region.hidden = true;
-    hint.textContent = String(error);
+    hint.textContent = told(error);
   }
 });
 
 try {
   screen.src = await invoke("capture_preview");
 } catch (error) {
-  hint.textContent = String(error);
+  hint.textContent = told(error);
 }

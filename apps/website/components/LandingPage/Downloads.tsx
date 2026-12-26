@@ -1,6 +1,7 @@
 import { useState, useSyncExternalStore } from "react";
 import * as Select from "@radix-ui/react-select";
 import { ArrowDownToLine, Check, ChevronDown } from "lucide-react";
+import { useLanguage } from "@/lang/LanguageProvider";
 import styles from "./landing.module.css";
 
 const systems = ["Windows", "macOS", "Linux"] as const;
@@ -45,6 +46,7 @@ function PlatformIcon({ system }: { system: Platform }) {
 }
 
 export function DownloadPicker({ downloads }: { downloads: Downloads }) {
+  const { t } = useLanguage();
   const detected = useSyncExternalStore(
     subscribe,
     detectPlatform,
@@ -58,12 +60,12 @@ export function DownloadPicker({ downloads }: { downloads: Downloads }) {
     variants.find(({ label }) => label === choices[system]) ??
     variants.find(({ href }) => href) ??
     variants[0];
-  const pickerLabel = system === "macOS" ? "Mac processor" : "Linux package";
-  const unavailable = `${system} build unavailable`;
+  const pickerLabel = system === "macOS" ? t("Mac processor") : t("Linux package");
+  const unavailable = t("{system} build unavailable", { system });
 
   return (
-    <section className={styles.downloads} aria-label="Download Asc">
-      <div className={styles.tabs} role="group" aria-label="Operating system">
+    <section className={styles.downloads} aria-label={t("Download Asc")}>
+      <div className={styles.tabs} role="group" aria-label={t("Operating system")}>
         <span
           style={{ transform: `translateX(${systems.indexOf(system) * 100}%)` }}
         />
@@ -81,7 +83,7 @@ export function DownloadPicker({ downloads }: { downloads: Downloads }) {
       <div className={styles.action}>
         {build.href && (
           <a href={build.href} download>
-            <ArrowDownToLine size={20} /> Download for {system}
+            <ArrowDownToLine size={20} /> {t("Download for {system}", { system })}
           </a>
         )}
         {!build.href && variants.length === 1 && <span>{unavailable}</span>}
@@ -123,7 +125,7 @@ export function DownloadPicker({ downloads }: { downloads: Downloads }) {
                     </Select.ItemIndicator>
                     <Select.ItemText>{label}</Select.ItemText>
                     {!href && (
-                      <span className={styles.status}>Unavailable</span>
+                      <span className={styles.status}>{t("Unavailable")}</span>
                     )}
                   </Select.Item>
                 ))}

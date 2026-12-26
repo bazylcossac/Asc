@@ -1,6 +1,7 @@
 import { Suspense } from "react";
 import { parsePairingRequest } from "@asc/contracts";
 import AuthScreen from "@/components/AuthScreen/AuthScreen";
+import { T } from "@/lang/LanguageProvider";
 import ConnectMain from "@/features/Connect/components/ConnectMain";
 import { readProvider } from "@/utils/sign-in-methods";
 
@@ -31,7 +32,7 @@ export default function ConnectPage({
 }) {
   return (
     <AuthScreen>
-      <Suspense fallback={<p>Loading connection…</p>}>
+      <Suspense fallback={<p><T>Loading connection…</T></p>}>
         <ConnectionRequest searchParams={searchParams} />
       </Suspense>
     </AuthScreen>

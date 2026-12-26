@@ -3,11 +3,12 @@ import { isProvider, type Provider } from "@asc/contracts";
 import { PROVIDER_NAMES } from "@/lib/providers";
 import { Brand, IconButton } from "./Icon";
 import { useAppContext } from "./Providers/AppProvider";
-import { useChat } from "./Providers/ChatProvider";
+import { useAccount } from "./Providers/AccountProvider";
 
 const Settings = () => {
-  const { closeSettings, notice } = useAppContext();
-  const { preferences, chooseProvider, isPending, openAccount } = useChat();
+  const { closeSettings } = useAppContext();
+  const { preferences, chooseProvider, openAccount, accountNotice } =
+    useAccount();
   const providers: Provider[] = preferences.desktop
     ? ["asc", "codex", "claude"]
     : ["asc"];
@@ -26,7 +27,7 @@ const Settings = () => {
   }, [closeSettings]);
 
   return (
-    <div className="card-place centered">
+    <div className="card-place centered above">
       <div className="shell collapsed" role="dialog" aria-label="Asc settings">
         <header className="titlebar">
           <Brand />
@@ -53,7 +54,6 @@ const Settings = () => {
               <select
                 id="answer-with"
                 value={preferences.provider}
-                disabled={isPending}
                 onChange={(event) => {
                   const { value } = event.target;
                   if (event.nativeEvent.isTrusted && isProvider(value))
@@ -83,9 +83,9 @@ const Settings = () => {
               </button>
             </div>
           </div>
-          {notice && (
+          {accountNotice && (
             <p className="notice error" role="alert">
-              {notice}
+              {accountNotice}
             </p>
           )}
         </div>

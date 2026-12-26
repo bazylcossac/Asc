@@ -1,5 +1,6 @@
 import { Suspense } from "react";
 import AuthScreen from "@/components/AuthScreen/AuthScreen";
+import { T } from "@/lang/LanguageProvider";
 import LoginForm from "@/features/Connect/components/LoginForm";
 import { isDesktopSignIn, safeReturnTo } from "@/utils/extension-client";
 import { readProvider, signInError, signInMethods } from "@/utils/sign-in-methods";
@@ -33,7 +34,7 @@ export default function LoginPage(props: {
 }) {
   return (
     <AuthScreen>
-      <Suspense fallback={<p role="status">Loading sign-in…</p>}>
+      <Suspense fallback={<p role="status"><T>Loading sign-in…</T></p>}>
         <LoginContent {...props} />
       </Suspense>
     </AuthScreen>

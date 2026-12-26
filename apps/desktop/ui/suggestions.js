@@ -1,3 +1,4 @@
+import { locale, t } from "./i18n.js";
 import { canSend, info, node, outOfUsage } from "./providers.js";
 import { saveSetting } from "./synced.js";
 
@@ -6,9 +7,9 @@ const fold = document.querySelector("#suggestions");
 const list = fold.querySelector(".suggestions");
 /** Used when the model gives nothing. A prompt with a space at the end waits for the rest. */
 const general = [
-  ["Explain", "Explain what’s on this screen."],
-  ["Extract text", "Extract the text from this screenshot."],
-  ["Translate", "Translate the text in this screenshot into "],
+  [t("Explain"), t("Explain what’s on this screen.")],
+  [t("Extract text"), t("Extract the text from this screenshot.")],
+  [t("Translate"), t("Translate the text in this screenshot into") + " "],
 ];
 /** The first screenshot of a message and its questions, which are missing while the model works. */
 let shot = {};
@@ -23,7 +24,7 @@ async function request(provider) {
   asked.requested = true;
   try {
     const { image } = asked;
-    const found = await core.invoke("suggest_questions", { provider, image, language: navigator.language });
+    const found = await core.invoke("suggest_questions", { provider, image, language: localStorage.getItem("language") ? locale() : navigator.language });
     asked.questions = found.map((question) => [question, question]);
   } catch (error) {
     console.warn("No suggestions:", error);

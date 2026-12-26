@@ -4,6 +4,7 @@ import { redirect } from "next/navigation";
 import { auth } from "@/utils/auth-server";
 import { isDesktopSignIn, safeReturnTo } from "@/utils/extension-client";
 import AuthScreen from "@/components/AuthScreen/AuthScreen";
+import { T } from "@/lang/LanguageProvider";
 import SignInComplete from "@/features/Connect/components/SignInComplete";
 
 async function Completion({
@@ -25,7 +26,7 @@ async function Completion({
   } catch {
     return (
       <p role="alert">
-        Could not verify sign-in. Please refresh this page to retry.
+        <T>Could not verify sign-in. Please refresh this page to retry.</T>
       </p>
     );
   }
@@ -40,7 +41,7 @@ export default function CompletePage(props: {
 }) {
   return (
     <AuthScreen>
-      <Suspense fallback={<p role="status">Completing sign-in…</p>}>
+      <Suspense fallback={<p role="status"><T>Completing sign-in…</T></p>}>
         <Completion {...props} />
       </Suspense>
     </AuthScreen>

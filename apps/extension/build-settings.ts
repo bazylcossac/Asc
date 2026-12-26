@@ -5,7 +5,7 @@ import { resolve } from "node:path";
 import { parseWebOrigin } from "@asc/contracts";
 
 const desktopUi = resolve(import.meta.dirname, "../desktop/ui");
-const ICONS = "attach capture check claude close codex copy down min new settings up".split(" ");
+const ICONS = "attach capture check claude close codex copy down min new reply settings up".split(" ");
 
 /** Lets the window on a page use the styles, Markdown and icons of Asc Desktop. */
 export const desktopParts = {

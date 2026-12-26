@@ -31,7 +31,7 @@ const unusedByPairing = {
   preferences: async () => { throw new Error("Not used by pairing"); },
   setPreferences: async () => { throw new Error("Not used by pairing"); },
   desktopStatus: async () => { throw new Error("Not used by pairing"); },
-  theme: async () => null,
+  settings: async () => ({}),
 };
 
 const extensionId = "a".repeat(32);
@@ -579,11 +579,18 @@ describe("database-backed pairing and session lifecycle", () => {
       "model:codex": null,
       theme: "light",
     });
+    const places = { automatic: false, spots: [{ screen: 1, x: 0.3333, y: 1 }] };
+    await laptop({ places, nextCapture: "window" });
+    expect(await desktop()).toEqual({ "model:codex": null, theme: "light", places, nextCapture: "window" });
     expect(await stranger()).toEqual({});
     for (const wrong of [
       { shortcut: "Cmd+9" },
       { "model:codex": { model: "" } },
       { favorites: Array(51).fill("codex:x") },
+      { nextCapture: "close" },
+      { places: { automatic: false, spots: [] } },
+      { places: { automatic: false, spots: Array(6).fill({ screen: 0, x: 0, y: 0 }) } },
+      { places: { automatic: true, spots: [{ screen: 0, x: 2, y: 0 }] } },
       [],
     ])
       expect(await desktop(wrong)).toBe(400);

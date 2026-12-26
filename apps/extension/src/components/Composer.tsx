@@ -2,8 +2,9 @@ import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { FILE_TYPES, readFile } from "@/lib/image";
 import { Icon, IconButton } from "./Icon";
 import ProviderPicker from "./ProviderPicker";
-import { MAX_IMAGES, useAppContext } from "./Providers/AppProvider";
-import { useChat } from "./Providers/ChatProvider";
+import { useAccount } from "./Providers/AccountProvider";
+import { MAX_IMAGES } from "./Providers/AppProvider";
+import { MAX_QUESTION, useChat } from "./Providers/ChatProvider";
 
 /** The same as in Asc Desktop. One with a space at the end waits for the rest. */
 const SUGGESTIONS = [
@@ -24,9 +25,16 @@ const Composer = ({
 }: {
   inputRef: RefObject<HTMLTextAreaElement | null>;
 }) => {
-  const { images, setImages, notice, setNotice, startSelection } =
-    useAppContext();
+  const { preferences, connectionState, openAccount, accountNotice } =
+    useAccount();
   const {
+    images,
+    setImages,
+    notice: chatNotice,
+    setNotice,
+    quote,
+    setQuote,
+    addRegion,
     messages,
     ask,
     canAsk,
@@ -34,10 +42,8 @@ const Composer = ({
     stop,
     hasLink,
     toggleLink,
-    preferences,
-    connectionState,
-    openAccount,
   } = useChat();
+  const notice = chatNotice || accountNotice;
   const [text, setText] = useState("");
   const file = useRef<HTMLInputElement>(null);
   const suggesting = !messages.length && !!images.length && !text;
@@ -154,10 +160,23 @@ const Composer = ({
               </div>
             </div>
           )}
+          {quote && (
+            <div className="reply-to">
+              <blockquote className="quoted">{quote}</blockquote>
+              <IconButton
+                icon="close"
+                label="Remove quote"
+                onClick={() => {
+                  setQuote("");
+                  inputRef.current?.focus();
+                }}
+              />
+            </div>
+          )}
           <textarea
             ref={inputRef}
             rows={1}
-            maxLength={8000}
+            maxLength={MAX_QUESTION}
             aria-label="Message"
             placeholder={
               images.length > 1
@@ -200,7 +219,7 @@ const Composer = ({
               label="Add another region to this thread"
               disabled={isPending}
               onClick={(event) => {
-                if (event.nativeEvent.isTrusted) startSelection();
+                if (event.nativeEvent.isTrusted) addRegion();
               }}
             />
             <IconButton

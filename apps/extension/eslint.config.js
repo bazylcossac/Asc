@@ -17,7 +17,7 @@ export default defineConfig([
         ...reactRefresh.configs.vite.rules,
         'react-refresh/only-export-components': ['error', {
           allowConstantExport: true,
-          allowExportNames: ['useChat', 'useAppContext', 'buttonVariants'],
+          allowExportNames: ['useChat', 'useAccount', 'useAppContext', 'buttonVariants'],
         }],
       } },
     ],

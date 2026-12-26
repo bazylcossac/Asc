@@ -1,7 +1,7 @@
 use crate::{
     dashboard,
     overlay::{self, Area},
-    store::{NextCapture, Store},
+    placing,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 #[cfg(any(not(target_os = "macos"), test))]
@@ -179,6 +179,10 @@ pub fn start(app: AppHandle) {
 }
 
 pub fn start_for(app: AppHandle, origin: String) {
+    // The stand-ins of the chats would be in the picture.
+    if placing::active(&app) {
+        return;
+    }
     let state = app.state::<Selection>();
     if state.busy.swap(true, Ordering::AcqRel) {
         return;
@@ -426,14 +430,6 @@ pub fn dismiss(app: &AppHandle) {
         frame.take();
     }
     restore(app, state.take_hidden());
-}
-
-#[tauri::command(async)]
-pub fn set_next_capture(app: AppHandle, next: NextCapture) -> Result<(), String> {
-    app.state::<Store>().update(|data| {
-        data.settings.next_capture = next;
-        Ok(())
-    })
 }
 
 #[tauri::command]

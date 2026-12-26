@@ -1,5 +1,6 @@
 use crate::{
-    chat::{path_dirs, stream, Connection, Reply, Turn, CHAT_INSTRUCTIONS},
+    access::{Access, Approval, Outcome, Step},
+    chat::{note, path_dirs, settle, stream, Connection, Reply, RunState, Turn},
     questions,
     usage::{strings, text, Limit, Model, Status, Usage},
 };
@@ -12,10 +13,10 @@ use std::{
     sync::Mutex,
     time::{Duration, Instant},
 };
-use tauri::AppHandle;
+use tauri::{AppHandle, Manager};
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::Command,
+    process::{Child, ChildStdin, Command},
 };
 use uuid::Uuid;
 
@@ -31,7 +32,14 @@ pub fn find_program() -> Option<PathBuf> {
         .find(|path| path.is_file())
 }
 
+/// Without the user's own settings, such as hooks and servers.
 fn command(workspace: &Path) -> Result<Command, String> {
+    let mut command = own_command(workspace)?;
+    command.arg("--safe-mode");
+    Ok(command)
+}
+
+fn own_command(workspace: &Path) -> Result<Command, String> {
     let mut command = Command::new(find_program().ok_or("Install Claude Code first.")?);
     #[cfg(target_os = "windows")]
     command.creation_flags(0x0800_0000);
@@ -40,7 +48,6 @@ fn command(workspace: &Path) -> Result<Command, String> {
     }
     command
         .current_dir(workspace)
-        .arg("--safe-mode")
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .stdout(Stdio::piped())
@@ -65,20 +72,113 @@ fn connection(value: &Value) -> Connection {
     }
 }
 
-/// Settings shared by every `stream-json` run. Built-in tools stay off.
-const STREAM: [&str; 11] = [
+/// Settings shared by every run.
+const STREAM: [&str; 6] = [
     "--print",
     "--verbose",
     "--input-format",
     "stream-json",
     "--output-format",
     "stream-json",
+];
+/// Built-in tools stay off.
+const NO_TOOLS: [&str; 5] = [
     "--tools",
     "",
     "--strict-mcp-config",
     "--permission-mode",
     "dontAsk",
 ];
+/// What Claude Code can do when the user allows every action.
+const ASK_TOOLS: [&str; 9] = [
+    "Bash",
+    "Read",
+    "Edit",
+    "Write",
+    "NotebookEdit",
+    "Glob",
+    "Grep",
+    "WebFetch",
+    "WebSearch",
+];
+
+/// How `Access` looks to Claude Code.
+fn access_arguments(access: Access) -> Vec<String> {
+    let own = |arguments: &[&str]| arguments.iter().map(|&it| it.to_owned()).collect();
+    match access {
+        Access::Chat => own(&NO_TOOLS),
+        Access::Ask => {
+            // Without the rule Claude Code reads the working folder, here the whole home
+            // folder, without asking. Without the empty sources the user's own rules for the
+            // terminal would allow commands here too.
+            let rules = json!({"permissions": {"ask": ASK_TOOLS}}).to_string();
+            own(&[
+                "--tools",
+                &ASK_TOOLS.join(","),
+                "--strict-mcp-config",
+                "--setting-sources",
+                "",
+                "--settings",
+                &rules,
+                "--permission-mode",
+                "default",
+                "--permission-prompt-tool",
+                "stdio",
+            ])
+        }
+        // A rule of the user that asks still reaches Asc. Asc has its own tool for questions.
+        Access::Full => own(&[
+            "--allow-dangerously-skip-permissions",
+            "--permission-mode",
+            "bypassPermissions",
+            "--permission-prompt-tool",
+            "stdio",
+            "--disallowedTools",
+            "AskUserQuestion,EnterPlanMode,ExitPlanMode",
+        ]),
+    }
+}
+
+/// How long Claude Code may take to stop its commands and exit.
+const EXIT: Duration = Duration::from_secs(5);
+
+/// A running reply.
+struct Session(Option<(Child, ChildStdin)>);
+
+impl Session {
+    async fn write(&mut self, text: &str) -> Result<(), String> {
+        let (_, input) = self.0.as_mut().ok_or("Claude Code has exited.")?;
+        let written = input.write_all(text.as_bytes()).await;
+        written.map_err(|error| error.to_string())
+    }
+
+    /// Lets Claude finish writing the session before the next --resume.
+    async fn finish(mut self) -> Result<(), String> {
+        let (mut child, input) = self.0.take().ok_or("Claude Code has exited.")?;
+        drop(input);
+        child.wait().await.map_err(|error| error.to_string())?;
+        Ok(())
+    }
+}
+
+impl Drop for Session {
+    /// Killing Claude Code or closing its input would leave the commands it runs behind.
+    /// It stops them itself when it is interrupted.
+    fn drop(&mut self) {
+        if let Some((mut child, mut input)) = self.0.take() {
+            tauri::async_runtime::spawn(async move {
+                let stop = async {
+                    let _ = input
+                        .write_all(control("stop", "interrupt").as_bytes())
+                        .await;
+                    drop(input);
+                    child.wait().await
+                };
+                let _ = tokio::time::timeout(EXIT, stop).await;
+            });
+        }
+    }
+}
 
 /// Checking the account starts the CLI, which takes a moment. Asc also checks after every
 /// reply, so a recent result is enough to send the next message.
@@ -146,6 +246,7 @@ pub async fn details(workspace: &Path) -> Result<Status, String> {
 async fn read_details(workspace: &Path, status: &mut Status) -> Result<(), String> {
     let mut child = command(workspace)?
         .args(STREAM)
+        .args(NO_TOOLS)
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|error| error.to_string())?;
@@ -313,6 +414,10 @@ impl Response {
         {
             self.session = Some(id);
         }
+        // The work of a subagent is not a part of the reply.
+        if !message["parent_tool_use_id"].is_null() {
+            return Ok(None);
+        }
         match message["type"].as_str() {
             Some("assistant") => {
                 if let Some(model) = message["message"]["model"].as_str() {
@@ -372,8 +477,46 @@ impl Response {
     }
 }
 
+/// What one message says about actions on the computer. Those of a subagent count too.
+enum Report {
+    Started(Step),
+    Ended(String, Outcome),
+}
+
+fn reports(message: &Value) -> Vec<Report> {
+    let blocks = message["message"]["content"].as_array();
+    let blocks = blocks.into_iter().flatten();
+    let read = |block: &Value| match block["type"].as_str()? {
+        "tool_use" => {
+            let id = block["id"].as_str()?;
+            Step::from_claude(id, block["name"].as_str()?, &block["input"]).map(Report::Started)
+        }
+        "tool_result" => {
+            let outcome = match block["is_error"] == true {
+                true => Outcome::Failed,
+                false => Outcome::Done,
+            };
+            Some(Report::Ended(
+                block["tool_use_id"].as_str()?.to_owned(),
+                outcome,
+            ))
+        }
+        _ => None,
+    };
+    blocks.filter_map(read).collect()
+}
+
+fn note_steps(app: &AppHandle, thread: Uuid, message: &Value) {
+    for report in reports(message) {
+        match report {
+            Report::Started(step) => note(app, thread, step),
+            Report::Ended(id, outcome) => settle(app, thread, &id, outcome),
+        }
+    }
+}
+
 /// Asc serves its tools as an MCP server over the CLI's own input and output.
-async fn answer_mcp(app: &AppHandle, message: &Value) -> Value {
+async fn answer_mcp(app: &AppHandle, thread: Uuid, message: &Value) -> Value {
     let params = &message["params"];
     let result = match message["method"].as_str() {
         Some("initialize") => json!({
@@ -384,7 +527,7 @@ async fn answer_mcp(app: &AppHandle, message: &Value) -> Value {
         Some("tools/list") => json!({"tools": questions::tools()}),
         Some("tools/call") => {
             let name = params["name"].as_str().unwrap_or_default();
-            let result = questions::call(app, name, &params["arguments"]).await;
+            let result = questions::call(app, thread, name, &params["arguments"]).await;
             let failed = result.is_err();
             let text = result.unwrap_or_else(|error| error);
             json!({"content": [{"type": "text", "text": text}], "isError": failed})
@@ -395,28 +538,47 @@ async fn answer_mcp(app: &AppHandle, message: &Value) -> Value {
     json!({"jsonrpc": "2.0", "id": message.get("id").unwrap_or(&json!(0)), "result": result})
 }
 
-async fn answer_control(app: &AppHandle, message: &Value) -> String {
+async fn answer_control(
+    app: &AppHandle,
+    turn: &Turn<'_>,
+    message: &Value,
+) -> Result<String, String> {
     let id = &message["request_id"];
     let request = &message["request"];
     let response = if request["subtype"] == "mcp_message" {
-        let reply = answer_mcp(app, &request["message"]).await;
+        let reply = answer_mcp(app, turn.conversation_id, &request["message"]).await;
         json!({"subtype": "success", "request_id": id, "response": {"mcp_response": reply}})
+    } else if request["subtype"] == "can_use_tool" && turn.access.acts() {
+        let tool = request["tool_name"].as_str().unwrap_or_default();
+        let approval = Approval::from_claude(tool, &request["input"]);
+        let step = request["tool_use_id"].as_str().unwrap_or_default();
+        let decision = if questions::approve(app, turn.conversation_id, step, approval).await? {
+            json!({"behavior": "allow", "updatedInput": request["input"]})
+        } else {
+            json!({"behavior": "deny", "message": "The user did not allow this."})
+        };
+        json!({"subtype": "success", "request_id": id, "response": decision})
     } else {
         json!({"subtype": "error", "request_id": id, "error": "Unsupported request in Asc chat"})
     };
-    json!({"type": "control_response", "response": response}).to_string() + "\n"
+    Ok(json!({"type": "control_response", "response": response}).to_string() + "\n")
 }
 
-/// Answers one question about an image with the small model and saves no session.
+/// Answers one question, also about an image, with the small model and saves no session.
 pub async fn complete(
     workspace: &Path,
     instructions: &str,
     prompt: &str,
-    image: &Path,
+    image: Option<&Path>,
 ) -> Result<String, String> {
-    let png = fs::read(image).map_err(|error| error.to_string())?;
+    let png = image.map(fs::read).transpose();
+    let pngs: Vec<_> = png
+        .map_err(|error| error.to_string())?
+        .into_iter()
+        .collect();
     let mut child = command(workspace)?
         .args(STREAM)
+        .args(NO_TOOLS)
         .args([
             "--no-session-persistence",
             "--disable-slash-commands",
@@ -431,7 +593,7 @@ pub async fn complete(
         .spawn()
         .map_err(|error| error.to_string())?;
     let mut stdin = child.stdin.take().ok_or("No input.")?;
-    let input = format!("{}\n", user_message(prompt, &[png]));
+    let input = format!("{}\n", user_message(prompt, &pngs));
     stdin
         .write_all(input.as_bytes())
         .await
@@ -452,12 +614,16 @@ pub async fn run_turn(
     turn: Turn<'_>,
     session: Option<Uuid>,
 ) -> Result<Reply, String> {
-    let mut command = command(turn.workspace)?;
-    command.args(STREAM).args([
+    let mut command = match turn.access {
+        Access::Chat | Access::Ask => command(turn.workspace)?,
+        Access::Full => own_command(turn.workspace)?,
+    };
+    command.args(STREAM).args(access_arguments(turn.access));
+    command.args([
         "--include-partial-messages",
         "--disable-slash-commands",
         "--append-system-prompt",
-        CHAT_INSTRUCTIONS,
+        &turn.access.instructions(),
         "--mcp-config",
         r#"{"mcpServers":{"asc":{"type":"sdk","name":"asc"}}}"#,
         "--allowedTools",
@@ -487,14 +653,10 @@ pub async fn run_turn(
         .stdin(Stdio::piped())
         .spawn()
         .map_err(|error| format!("Could not start Claude Code: {error}"))?;
-    let mut stdin = child
+    let stdin = child
         .stdin
         .take()
         .ok_or("Could not open Claude Code input.")?;
-    stdin
-        .write_all(input.as_bytes())
-        .await
-        .map_err(|_| "Claude Code rejected the input. Check your CLI version.")?;
     let mut lines = BufReader::new(
         child
             .stdout
@@ -502,6 +664,11 @@ pub async fn run_turn(
             .ok_or("Could not read Claude Code output.")?,
     )
     .lines();
+    let mut running = Session(Some((child, stdin)));
+    running
+        .write(&input)
+        .await
+        .map_err(|_| "Claude Code rejected the input. Check your CLI version.")?;
     let mut response = Response {
         resumed: session.is_some(),
         session,
@@ -512,22 +679,20 @@ pub async fn run_turn(
             continue;
         };
         if message["type"] == "control_request" {
-            let reply = answer_control(app, &message).await;
-            stdin
-                .write_all(reply.as_bytes())
-                .await
-                .map_err(|error| error.to_string())?;
+            let reply = answer_control(app, &turn, &message).await?;
+            running.write(&reply).await?;
             continue;
         }
-        if let Some(text) = response.accept(&message, |text| {
+        note_steps(app, turn.conversation_id, &message);
+        let answer = response.accept(&message, |text| {
             stream(app, turn.conversation_id, text);
-        })? {
+        });
+        app.state::<RunState>()
+            .opened(turn.conversation_id, response.session);
+        if let Some(text) = answer? {
             // The answer is complete. Missing context details must not turn it into an error.
-            if stdin
-                .write_all(control("context", "get_context_usage").as_bytes())
-                .await
-                .is_ok()
-            {
+            let context = control("context", "get_context_usage");
+            if running.write(&context).await.is_ok() {
                 let context = tokio::time::timeout(Duration::from_secs(3), async {
                     while let Ok(Some(line)) = lines.next_line().await {
                         let message = serde_json::from_str::<Value>(&line).unwrap_or_default();
@@ -548,9 +713,7 @@ pub async fn run_turn(
                     }
                 }
             }
-            drop(stdin);
-            // Let Claude finish writing the session before the next --resume.
-            child.wait().await.map_err(|error| error.to_string())?;
+            running.finish().await?;
             let id = response
                 .session
                 .ok_or("Claude Code did not return a session ID.")?;
@@ -568,6 +731,23 @@ pub async fn run_turn(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn steps_come_from_tool_calls_and_their_results() {
+        let message =
+            |block: Value| json!({"message": {"content": [block]}, "parent_tool_use_id": "agent"});
+        let started = reports(&message(
+            json!({"type": "tool_use", "id": "1", "name": "Bash", "input": {"command": "ls"}}),
+        ));
+        assert!(matches!(&started[..], [Report::Started(step)] if step.detail == "ls"));
+        for (error, outcome) in [(true, Outcome::Failed), (false, Outcome::Done)] {
+            let ended = reports(&message(
+                json!({"type": "tool_result", "tool_use_id": "1", "is_error": error}),
+            ));
+            assert!(matches!(&ended[..], [Report::Ended(id, how)] if id == "1" && *how == outcome));
+        }
+        assert!(reports(&json!({"message": {"content": "text"}})).is_empty());
+    }
 
     #[test]
     fn a_confirmed_account_is_checked_again_after_a_while() {
@@ -724,5 +904,120 @@ mod tests {
                 |_| {}
             )
             .is_err());
+    }
+
+    #[test]
+    fn only_full_access_does_not_ask() {
+        let arguments = |access| access_arguments(access).join(" ");
+        assert_eq!(arguments(Access::Chat), NO_TOOLS.join(" "));
+        let ask = arguments(Access::Ask);
+        assert!(ask.contains("--permission-mode default") && !ask.contains("bypass"));
+        assert!(ask.contains("--strict-mcp-config --setting-sources  --settings"));
+        for tool in ASK_TOOLS {
+            assert!(ask.contains(&format!("\"{tool}\"")), "{tool}");
+        }
+        assert!(arguments(Access::Full).contains("bypassPermissions"));
+    }
+
+    /// Starts one real reply. The caller reads the messages.
+    #[cfg(unix)]
+    async fn start(
+        folder: &Path,
+        access: Access,
+        prompt: &str,
+    ) -> (
+        Session,
+        tokio::io::Lines<BufReader<tokio::process::ChildStdout>>,
+    ) {
+        let mut command = match access {
+            Access::Full => own_command(folder).unwrap(),
+            _ => command(folder).unwrap(),
+        };
+        let mut child = command
+            .args(STREAM)
+            .args(access_arguments(access))
+            .args(["--no-session-persistence", "--model", "haiku"])
+            .args(["--append-system-prompt", &access.instructions()])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let input = child.stdin.take().unwrap();
+        let mut running = Session(Some((child, input)));
+        let first = control("start", "initialize") + &format!("{}\n", user_message(prompt, &[]));
+        running.write(&first).await.unwrap();
+        (running, lines)
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "requires a signed-in Claude Code and sends one short prompt"]
+    async fn asking_runs_only_what_the_user_allows() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("note.txt"), "blue").unwrap();
+        let prompt = "Do three steps and continue when one is not allowed. 1. Run with Bash: echo one > allowed.txt 2. Run with Bash: echo two > refused.txt 3. Read note.txt with the Read tool.";
+        let (mut running, mut lines) = start(root.path(), Access::Ask, prompt).await;
+        let mut asked = Vec::new();
+        let work = async {
+            while let Some(line) = lines.next_line().await.unwrap() {
+                let message: Value = serde_json::from_str(&line).unwrap_or_default();
+                if message["type"] == "result" {
+                    return;
+                }
+                let request = &message["request"];
+                if request["subtype"] != "can_use_tool" {
+                    continue;
+                }
+                let tool = request["tool_name"].as_str().unwrap();
+                let approval = Approval::from_claude(tool, &request["input"]);
+                let decision = match approval.detail.contains("refused") {
+                    true => json!({"behavior": "deny", "message": "The user did not allow this."}),
+                    false => json!({"behavior": "allow", "updatedInput": request["input"]}),
+                };
+                asked.push(approval.detail);
+                let reply = json!({"type": "control_response", "response": {
+                    "subtype": "success", "request_id": message["request_id"], "response": decision
+                }});
+                running.write(&format!("{reply}\n")).await.unwrap();
+            }
+        };
+        let done = tokio::time::timeout(Duration::from_secs(55), work).await;
+        done.unwrap();
+        assert!(root.path().join("allowed.txt").exists());
+        assert!(!root.path().join("refused.txt").exists());
+        assert!(
+            asked.iter().any(|detail| detail.ends_with("note.txt")),
+            "{asked:?}"
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    #[ignore = "requires a signed-in Claude Code and sends one short prompt"]
+    async fn stopping_ends_the_commands_of_full_access() {
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("started");
+        let prompt =
+            "Run exactly this with Bash in the foreground: echo $$ > started; sleep 600; true";
+        let (running, _lines) = start(root.path(), Access::Full, prompt).await;
+        let shell = async {
+            loop {
+                match fs::read_to_string(&file) {
+                    Ok(id) if id.ends_with('\n') => return id.trim().to_owned(),
+                    _ => tokio::time::sleep(Duration::from_millis(200)).await,
+                }
+            }
+        };
+        let shell = tokio::time::timeout(Duration::from_secs(50), shell).await;
+        let shell = shell.unwrap();
+        let runs = || {
+            let mut kill = std::process::Command::new("kill");
+            kill.args(["-0", &shell]).stderr(Stdio::null());
+            kill.status().unwrap().success()
+        };
+        assert!(runs());
+        drop(running);
+        tokio::time::sleep(EXIT).await;
+        assert!(!runs());
     }
 }

@@ -22,7 +22,9 @@ Drugi przełącznik, **Use Asc Desktop in the dashboard**, pozwala [dashboardowi
 
 ## Okienko na stronie
 
-Okienko wygląda i działa jak nakładka Asc Desktop. Otwiera się obok zaznaczenia, można je przeciągnąć za górny pasek i zwinąć do małego paska. Esc zamyka je, a w trakcie odpowiedzi zwija. Strona pod spodem pozostaje dostępna. Kolejne użycie **Alt+V** dodaje następny fragment do tej samej rozmowy.
+Okienko wygląda i działa jak nakładka Asc Desktop. Otwiera się obok zaznaczenia, można je przeciągnąć za górny pasek i zwinąć do małego paska. Esc zamyka je, a w trakcie odpowiedzi zwija. Strona pod spodem pozostaje dostępna. Kolejne użycie **Alt+V** dodaje następny fragment do tej samej rozmowy albo otwiera następne okienko, zależnie od ustawienia **When a chat is already open** na koncie.
+
+Miejsca okienek też pochodzą z konta (**Where a chat opens** w dashboardzie lub Asc Desktop). Wtyczka rysuje w obrębie strony, więc stosuje położenie miejsca do okna strony, a numer ekranu pomija. Bez zalogowania okienko otwiera się obok zaznaczenia.
 
 Style, ikony i Markdown pochodzą wprost z `apps/desktop/ui`. Dołącza je `desktopParts` w `build-settings.ts`, więc po zmianie wyglądu apki wystarczy zbudować rozszerzenie. Różnice potrzebne na stronie są w `src/window.css`. Motyw pochodzi z konta Asc, a bez zalogowanego rozszerzenia jest ciemny.
 

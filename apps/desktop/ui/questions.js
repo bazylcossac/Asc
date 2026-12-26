@@ -1,8 +1,11 @@
+import { t, told } from "./i18n.js";
 import { markdown } from "./markdown.js";
 import { icon, node } from "./providers.js";
 
 const form = document.querySelector("#question");
 const apple = navigator.platform.startsWith("Mac");
+/** What Asc calls a question that the model gave no name. */
+const names = ["Question", "Private value"];
 let card;
 
 function button(className, label, onclick, ...children) {
@@ -15,6 +18,15 @@ function button(className, label, onclick, ...children) {
   }
   return item;
 }
+
+/** What the user is asked to allow. */
+const actions = {
+  command: ["terminal", t("Run this command?")],
+  change: ["rename", t("Make this change?")],
+  read: ["search", t("Read this?")],
+  web: ["open", t("Use the web for this?")],
+  tool: ["settings", t("Use this tool?")],
+};
 
 const current = () => ({ question: card.pending.questions[card.index], entry: card.entries[card.index] });
 
@@ -54,11 +66,13 @@ async function send(answers) {
     if (card !== sent) return;
     sent.busy = false;
     draw(true);
-    form.append(node("p", "failed small", String(error)));
+    form.append(node("p", "failed small", told(error)));
   }
 }
 
 function advance() {
+  // Only the button itself allows an action.
+  if (current().question.approval) return;
   const { question, entry } = current();
   if (!answerOf(question, entry).length) return;
   if (card.index < card.pending.questions.length - 1) {
@@ -97,24 +111,49 @@ function update() {
   form.querySelector("[type=submit]").disabled = !answerOf(question, entry).length;
 }
 
+/** One action that waits for a yes. Enter does nothing here, because it could belong to a message in progress. */
+function drawApproval({ action, detail, folder, reason }) {
+  const [symbol, title] = actions[action];
+  const lines = detail.split("\n").map((line) => {
+    const sign = action === "change" && { "+": "added", "-": "removed" }[line[0]];
+    return node("span", sign || "", line + "\n");
+  });
+  const code = node("pre", "approval-detail", ...lines);
+  code.tabIndex = 0;
+  code.setAttribute("aria-label", title);
+  const body = node("div", "question-body", code);
+  if (folder) body.append(node("div", "muted small", t("Folder: {folder}", { folder })));
+  if (reason) body.append(node("div", "muted small", t("The model says: {reason}", { reason })));
+  const buttons = node("div", "question-actions",
+    button("button", "", card.actions.stop, t("Stop")),
+    button("button", "", () => send(null), t("Don’t allow")),
+    button("button primary", "", () => send([["allow"]]), t("Allow")));
+  form.replaceChildren(node("div", "question-head", icon(symbol), node("strong", "", title)), body, node("div", "question-foot", buttons));
+  form.classList.remove("secret");
+  form.classList.add("approval");
+  if (!document.querySelector("dialog[open]")) code.focus({ preventScroll: true });
+}
+
 function draw(focus) {
   const { questions } = card.pending;
   const { question, entry } = current();
+  if (question.approval) return drawApproval(question.approval);
+  form.classList.remove("approval");
   const { secret } = question;
   const last = card.index === questions.length - 1;
 
-  const head = node("div", "question-head", icon(secret ? "key" : "question"), node("strong", "", question.header || "Question"));
+  const head = node("div", "question-head", icon(secret ? "key" : "question"), node("strong", "", names.includes(question.header) ? t(question.header) : question.header || t("Question")));
   if (secret) {
-    head.append(node("span", "private", icon("shield"), "Hidden from the model"));
+    head.append(node("span", "private", icon("shield"), t("Hidden from the model")));
   } else {
     if (questions.length > 1) head.append(node("span", "muted small", `${card.index + 1}/${questions.length}`));
-    head.append(button("icon-button", "Skip without answering", () => send(null), icon("close")));
+    head.append(button("icon-button", t("Skip without answering"), () => send(null), icon("close")));
   }
 
   const body = node("div", "question-body");
   // The reason for a private value stays plain text, so it cannot hide a link.
   body.append(node("div", secret ? "muted" : "markdown", ...(secret ? [question.question] : markdown(question.question))));
-  if (secret) body.append(node("p", "muted small", "Asc keeps the value until you quit and fills it in when you copy code from the reply."));
+  if (secret) body.append(node("p", "muted small", t("Asc keeps the value until you quit and fills it in when you copy code from the reply.")));
   if (question.options.length) {
     const rows = question.options.map((option, index) => {
       const text = node("span", "", node("strong", "", option.label));
@@ -135,8 +174,8 @@ function draw(focus) {
   input.spellcheck = !secret;
   input.maxLength = 4000;
   input.value = entry.text;
-  input.placeholder = secret ? "Paste or type the value" : question.options.length ? "Or type your own answer" : "Type your answer";
-  input.setAttribute("aria-label", secret ? question.header : "Your own answer");
+  input.placeholder = secret ? t("Paste or type the value") : question.options.length ? t("Or type your own answer") : t("Type your answer");
+  input.setAttribute("aria-label", secret ? question.header : t("Your own answer"));
   input.oninput = () => {
     clearTimeout(card.timer);
     entry.text = input.value;
@@ -144,11 +183,11 @@ function draw(focus) {
   };
   const field = node("div", "own-field", input);
   if (secret) {
-    const eye = button("icon-button", "Show value", () => {
+    const eye = button("icon-button", t("Show value"), () => {
       const show = input.type === "password";
       input.type = show ? "text" : "password";
       eye.replaceChildren(icon(show ? "eye-off" : "eye"));
-      eye.title = show ? "Hide value" : "Show value";
+      eye.title = show ? t("Hide value") : t("Show value");
       eye.setAttribute("aria-label", eye.title);
       input.focus();
     }, icon("eye"));
@@ -156,10 +195,10 @@ function draw(focus) {
   }
 
   const actions = node("div", "question-actions");
-  if (card.index) actions.append(button("button", "", () => { clearTimeout(card.timer); card.index--; draw(true); }, "Back"));
-  if (secret) actions.append(button("button", "", () => send(null), "Decline"));
-  else actions.append(button("button", "", card.actions.stop, "Stop"));
-  const submit = node("button", "button primary", secret ? "Save securely" : last ? "Send" : "Next");
+  if (card.index) actions.append(button("button", "", () => { clearTimeout(card.timer); card.index--; draw(true); }, t("Back")));
+  if (secret) actions.append(button("button", "", () => send(null), t("Decline")));
+  else actions.append(button("button", "", card.actions.stop, t("Stop")));
+  const submit = node("button", "button primary", secret ? t("Save securely") : last ? t("Send") : t("Next"));
   submit.type = "submit";
   actions.append(submit);
 
@@ -182,7 +221,7 @@ form.addEventListener("submit", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if (!card || !form.offsetParent || event.ctrlKey || event.metaKey || event.repeat || document.querySelector("dialog[open], [popover]:popover-open")) return;
+  if (!card || current().question.approval || !form.offsetParent || event.ctrlKey || event.metaKey || event.repeat || document.querySelector("dialog[open], [popover]:popover-open")) return;
   const { target } = event;
   const own = form.querySelector(".own-answer");
   const typing = target.matches("input, textarea, select");
@@ -200,5 +239,5 @@ document.addEventListener("keydown", (event) => {
 /** Questions already answered in this reply. */
 export function answeredList(items) {
   return node("ul", "answered", ...items.map(({ question, answer }) =>
-    node("li", "", node("span", "", question), node("strong", answer == null ? "muted" : "", answer ?? "Skipped"))));
+    node("li", "", node("span", "", question), node("strong", answer == null ? "muted" : "", answer == null ? t("Skipped") : ["Saved privately", "Allowed", "Not allowed"].includes(answer) ? t(answer) : answer))));
 }

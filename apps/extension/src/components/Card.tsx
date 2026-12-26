@@ -1,6 +1,20 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { beside, covers, inside, WIDTH, type Point } from "@/lib/placement";
-import type { Area } from "@/lib/types";
+import {
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
+import {
+  apart,
+  beside,
+  chosen,
+  covers,
+  inside,
+  WIDTH,
+  type Point,
+} from "@/lib/placement";
+import type { Chat } from "@/lib/types";
 import Composer from "./Composer";
 import { Brand, IconButton } from "./Icon";
 import Messages from "./Messages";
@@ -16,7 +30,7 @@ const sizeOf = (card: HTMLElement) => ({
   height: card.offsetHeight,
 });
 
-function put(card: HTMLElement | null, spot: Point | null) {
+function put(card: HTMLElement | null, spot: Point | undefined) {
   if (!card || !spot) return;
   const { x, y } = inside(spot, sizeOf(card), view());
   card.style.left = `${x}px`;
@@ -24,8 +38,10 @@ function put(card: HTMLElement | null, spot: Point | null) {
 }
 
 /** The chat as a card over the page, like the one of Asc Desktop over other apps. */
-const Card = ({ region }: { region: Area }) => {
-  const { screenshot, isCapturing, close: closeCard } = useAppContext();
+const Card = ({ chat }: { chat: Chat }) => {
+  const { id, region, used } = chat;
+  const { screenshot, isCapturing, cards, touch, places, spots, ...app } =
+    useAppContext();
   const { messages, isPending, threadKey, newThread } = useChat();
   const [folded, setFolded] = useState(false);
   /** A reply came while the card was folded. */
@@ -33,13 +49,13 @@ const Card = ({ region }: { region: Area }) => {
   const [wasPending, setWasPending] = useState(isPending);
   const box = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
-  /** Where the card belongs. It moves up from here only while it is too tall to fit. */
-  const spot = useRef<Point>(null);
   const away = !!screenshot || isCapturing;
+  const close = () => app.close(id);
 
-  const close = () => {
-    newThread();
-    closeCard();
+  /** The user or the fold button moves the card. */
+  const moveTo = (point: Point, place?: number) => {
+    spots.current.set(id, { ...point, region, place });
+    put(box.current, spots.current.get(id));
   };
 
   if (wasPending !== isPending) {
@@ -49,28 +65,56 @@ const Card = ({ region }: { region: Area }) => {
 
   useLayoutEffect(() => {
     const card = box.current;
-    if (!card) return;
-    const size = sizeOf(card);
-    // An open card stays, unless the new region is under it.
-    const shown = card.getBoundingClientRect();
-    if (!spot.current || covers(shown, size, region))
-      spot.current = beside(region, { ...size, width: WIDTH }, view());
-    put(card, spot.current);
-  }, [region]);
+    const all = spots.current;
+    const old = all.get(id);
+    if (!card || old?.region === region) return;
+    const size = { ...sizeOf(card), width: WIDTH };
+    const others = [...all].filter(([other]) => other !== id);
+    const place = places.findIndex((_, index) =>
+      others.every(([, other]) => other.place !== index),
+    );
+    // An open card stays, unless the new region is under it. A chosen place always stays.
+    const stays =
+      old &&
+      (places.length ||
+        !covers(card.getBoundingClientRect(), sizeOf(card), region));
+    if (stays) all.set(id, { ...old, region });
+    else {
+      const point =
+        // When all places are taken, the card lies a step away from the last one.
+        places.length
+          ? chosen(places.at(place)!, view())
+          : beside(region, size, view());
+      const points = others.map(([, other]) => other);
+      all.set(id, {
+        ...apart(point, points, size, view()),
+        region,
+        place: place < 0 ? undefined : place,
+      });
+    }
+    put(card, all.get(id));
+  }, [id, region, places, spots]);
 
   useEffect(() => {
-    const fit = () => put(box.current, spot.current);
+    const all = spots.current;
+    const fit = () => put(box.current, all.get(id));
     const observer = new ResizeObserver(fit);
     if (box.current) observer.observe(box.current);
     window.addEventListener("resize", fit);
     return () => {
       observer.disconnect();
       window.removeEventListener("resize", fit);
+      all.delete(id);
     };
-  }, []);
+  }, [id, spots]);
 
+  /** Only the card used last takes the keyboard back after a capture. */
+  const takeFocus = useEffectEvent(() => {
+    if (cards.every((other) => other.used <= used))
+      input.current?.focus({ preventScroll: true });
+  });
   useEffect(() => {
-    if (!away && !folded) input.current?.focus({ preventScroll: true });
+    if (!away && !folded) takeFocus();
   }, [away, folded, region, threadKey]);
 
   const fold = (value: boolean) => {
@@ -79,13 +123,16 @@ const Card = ({ region }: { region: Area }) => {
     setReady(false);
     // The right edge stays, so the button that folds the card also unfolds it.
     requestAnimationFrame(() => {
-      if (!box.current || !spot.current) return;
+      const spot = spots.current.get(id);
+      if (!box.current || !spot) return;
       const shown = box.current.getBoundingClientRect();
-      spot.current = {
-        x: shown.left + before - shown.width,
-        y: value ? shown.top : spot.current.y,
-      };
-      put(box.current, spot.current);
+      moveTo(
+        {
+          x: shown.left + before - shown.width,
+          y: value ? shown.top : spot.y,
+        },
+        spot.place,
+      );
     });
   };
 
@@ -99,6 +146,7 @@ const Card = ({ region }: { region: Area }) => {
         event.key !== "Escape" ||
         !(root instanceof ShadowRoot) ||
         event.target !== root.host ||
+        !box.current?.contains(root.activeElement) ||
         root.querySelector("[popover]:popover-open")
       )
         return;
@@ -124,16 +172,22 @@ const Card = ({ region }: { region: Area }) => {
     const offset = { x: event.clientX - from.left, y: event.clientY - from.top };
     const handle = event.currentTarget;
     handle.setPointerCapture(event.pointerId);
+    let moved = false;
     const move = (next: PointerEvent) => {
-      spot.current = { x: next.clientX - offset.x, y: next.clientY - offset.y };
-      put(card, spot.current);
+      const point = { x: next.clientX - offset.x, y: next.clientY - offset.y };
+      // A click on the title bar leaves the card in its place.
+      if (!moved && Math.hypot(point.x - from.left, point.y - from.top) < 2)
+        return;
+      moved = true;
+      moveTo(point);
     };
     const end = () => {
       handle.removeEventListener("pointermove", move);
       handle.removeEventListener("pointerup", move);
+      if (!moved) return;
       // Dragging past the edge must not count when the card gets smaller later.
       const { left, top } = card.getBoundingClientRect();
-      spot.current = { x: left, y: top };
+      moveTo({ x: left, y: top });
     };
     handle.addEventListener("pointermove", move);
     // A quick drag can end before the page hears about its last move.
@@ -147,7 +201,9 @@ const Card = ({ region }: { region: Area }) => {
     <div
       ref={box}
       className={`card-place${folded ? " overlay folded" : ""}`}
-      style={{ visibility: away ? "hidden" : "visible" }}
+      style={{ visibility: away ? "hidden" : "visible", zIndex: used }}
+      onPointerDownCapture={() => touch(id)}
+      onFocusCapture={() => touch(id)}
     >
       <div
         className="pill"
@@ -189,7 +245,7 @@ const Card = ({ region }: { region: Area }) => {
           </div>
         </header>
         <main className="workspace">
-          <Messages />
+          <Messages onReply={() => input.current?.focus()} />
           <Composer key={threadKey} inputRef={input} />
         </main>
       </div>

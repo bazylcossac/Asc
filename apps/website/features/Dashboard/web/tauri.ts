@@ -11,6 +11,8 @@ export function createTauri(
     /** The email of the website account, or null when signed out. */
     email: () => Promise<string | null>;
     settings: boolean;
+    /** The picture chosen in this browser. */
+    picture: () => string | null;
   },
 ) {
   const handlers = new Map<string, Set<Handler>>();
@@ -26,8 +28,12 @@ export function createTauri(
     fill_secrets: ({ text }) => text,
     install_command: () => null,
     install_cli() {
-      throw "Install it in Asc Desktop, under Settings → Providers.";
+      throw "A web page cannot install programs. Follow the guide, then check again.";
     },
+    // The page keeps the choice itself. The icon of the desktop app stays as it is.
+    set_app_icon: ({ icon }) => icon,
+    // Only Asc Desktop has a menu to translate. main.ts keeps the choice.
+    set_language: () => null,
     // The dashboard has its own sign-in. The account in Asc Desktop stays out of its reach.
     async asc_account() {
       const email = await browser.email();
@@ -54,10 +60,12 @@ export function createTauri(
       command as DashboardCommand,
       Object.keys(args).length ? args : undefined,
     );
+    if (command !== "snapshot") return result;
+    const state = result as { data?: { settings: Args } };
+    const picture = browser.picture();
+    if (picture && state.data) state.data.settings.appIcon = picture;
     // The microphone, a held key and Liquid Glass belong to the desktop window.
-    return command === "snapshot"
-      ? { ...(result as Args), canDictate: false, canHold: false, glass: false }
-      : result;
+    return { ...state, canDictate: false, canHold: false, glass: false };
   }
 
   return {

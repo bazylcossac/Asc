@@ -22,11 +22,18 @@ use tauri_plugin_updater::{Update, UpdaterExt};
 const RELEASES: &str = "https://api.github.com/repos/bazylcossac/Asc/releases?per_page=20";
 /// Added to a release by asc-builds.yml.
 const MANIFEST: &str = "latest.json";
-const FIRST_CHECK: Duration = Duration::from_secs(10);
 const CHECK_EVERY: Duration = Duration::from_secs(4 * 60 * 60);
-/// Timers stop while the computer sleeps, so the clock is read more often. A failed check
-/// is also repeated after this time.
+/// Asc often runs in the background for days, so opening its window also checks. GitHub
+/// allows 60 requests an hour, which this keeps far away.
+const CHECK_ON_OPEN: Duration = Duration::from_secs(10 * 60);
+/// Timers stop while the computer sleeps, so the clock is read more often.
 const TICK: Duration = Duration::from_secs(15 * 60);
+/// After a failed check. The network is often not ready yet when Asc starts with the system.
+const RETRY: [Duration; 3] = [
+    Duration::from_secs(20),
+    Duration::from_secs(60),
+    Duration::from_secs(5 * 60),
+];
 
 #[derive(Deserialize)]
 struct Asset {
@@ -92,6 +99,8 @@ pub struct Updates {
     ready: tokio::sync::Mutex<Option<(Update, Vec<u8>)>>,
     /// The windows with a message that was not sent.
     drafts: Mutex<HashSet<String>>,
+    /// The user came to the window.
+    opened: tokio::sync::Notify,
 }
 
 /// File name endings of the installers built by asc-builds.yml, best match first.
@@ -343,22 +352,45 @@ pub fn just_installed() -> bool {
     marker().and_then(fs::remove_file).is_ok()
 }
 
-/// Checks from now on in the background.
+/// Checks now and from now on in the background. Asc opens without waiting for GitHub.
 pub fn start(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(FIRST_CHECK).await;
+        let updates = app.state::<Updates>();
         let mut checked: Option<SystemTime> = None;
+        let mut failures = 0;
+        let mut limit = CHECK_EVERY;
         loop {
             let fresh = checked
                 .and_then(|time| time.elapsed().ok())
-                .is_some_and(|age| age < CHECK_EVERY);
-            if !fresh && refresh(&app).await {
-                checked = Some(SystemTime::now());
+                .is_some_and(|age| age < limit);
+            if !fresh {
+                if refresh(&app).await {
+                    checked = Some(SystemTime::now());
+                    failures = 0;
+                } else {
+                    checked = None;
+                    failures += 1;
+                }
             }
-            tokio::time::sleep(TICK).await;
+            limit = tokio::select! {
+                () = tokio::time::sleep(pause(failures)) => CHECK_EVERY,
+                () = updates.opened.notified() => CHECK_ON_OPEN,
+            };
         }
     });
+}
+
+fn pause(failures: usize) -> Duration {
+    match failures {
+        0 => TICK,
+        _ => RETRY.get(failures - 1).copied().unwrap_or(TICK),
+    }
+}
+
+/// The user opened the window or came back to it. A check that is already running is enough.
+pub fn opened(app: &AppHandle) {
+    app.state::<Updates>().opened.notify_waiters();
 }
 
 fn require_main(window: &WebviewWindow) -> Result<(), String> {
@@ -515,6 +547,15 @@ mod tests {
             (found.version.as_str(), found.manifest_url),
             ("0.2.0", None)
         );
+    }
+
+    #[test]
+    fn a_failed_check_is_repeated_soon_and_then_less_often() {
+        assert_eq!(pause(0), TICK);
+        let pauses: Vec<_> = (1..=5).map(pause).collect();
+        assert_eq!(pauses[..3], RETRY);
+        assert!(pauses.is_sorted());
+        assert_eq!(pauses[4], TICK);
     }
 
     #[test]

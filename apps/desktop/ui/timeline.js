@@ -1,6 +1,8 @@
 import { canMove, slide } from "./appearance.js";
+import { t } from "./i18n.js";
 import { overlay } from "./overlay.js";
 import { icon, node } from "./providers.js";
+import { splitQuote } from "./quote.js";
 
 const { core } = window.__TAURI__;
 const find = (selector) => document.querySelector(selector);
@@ -34,12 +36,12 @@ export function loadImage(id) {
 function picture(id, alt = "") {
   const image = node("img");
   image.alt = alt;
-  loadImage(id).then((source) => { image.src = source; }, () => image.replaceWith(node("span", "muted small", "Image unavailable")));
+  loadImage(id).then((source) => { image.src = source; }, () => image.replaceWith(node("span", "muted small", t("Image unavailable"))));
   return image;
 }
 
 export function view(id) {
-  viewer.querySelector("img").replaceWith(picture(id, "Screenshot at full size"));
+  viewer.querySelector("img").replaceWith(picture(id, t("Screenshot at full size")));
   viewer.showModal();
 }
 viewer.onclick = () => viewer.close();
@@ -82,7 +84,7 @@ messages.addEventListener("scroll", () => {
 
 function showCard(button, { text, imageIds }) {
   const more = imageIds.length - 1;
-  card.replaceChildren(...imageIds.slice(0, 1).map((id) => picture(id)), ...(more > 0 ? [node("small", "muted", `+${more} more`)] : []), node("p", text ? "" : "muted", text || "Screenshot without a question"));
+  card.replaceChildren(...imageIds.slice(0, 1).map((id) => picture(id)), ...(more > 0 ? [node("small", "muted", t("+{count} more", { count: more }))] : []), node("p", text ? "" : "muted", text || t("Screenshot without a question")));
   card.hidden = false;
   const tick = button.getBoundingClientRect();
   const place = () => {
@@ -132,7 +134,11 @@ export function renderTimeline(id, saved) {
   const used = new Set(saved.flatMap(({ imageIds }) => imageIds));
   images = new Map([...images].filter(([image]) => used.has(image)));
   if (overlay) return;
-  turns = saved.flatMap(({ role, text, imageIds }, index) => role === "user" ? [{ index, text: text.trim().slice(0, 240), imageIds }] : []);
+  turns = saved.flatMap(({ role, text, imageIds }, index) => {
+    if (role !== "user") return [];
+    const { quote, text: question } = splitQuote(text);
+    return [{ index, text: (question.trim() || quote).slice(0, 240), imageIds }];
+  });
   const key = JSON.stringify([id, turns]);
   if (key === drawn) return mark();
   if (!drawn.startsWith(`["${id}"`)) covering = false;
@@ -144,7 +150,7 @@ export function renderTimeline(id, saved) {
     const button = node("button");
     button.type = "button";
     button.dataset.index = turn.index;
-    button.setAttribute("aria-label", turn.text.slice(0, 80) || "Screenshot");
+    button.setAttribute("aria-label", turn.text.slice(0, 80) || t("Screenshot"));
     button.onclick = () => jump(turn.index);
     button.onpointerenter = button.onfocus = () => showCard(button, turn);
     return button;
@@ -153,17 +159,17 @@ export function renderTimeline(id, saved) {
   const shots = turns.flatMap(({ index, text, imageIds }) => imageIds.map((imageId) => ({ index, text, imageId })));
   find("#shots-count").textContent = shots.length;
   find("#shots-list").replaceChildren(...shots.map(({ index, text, imageId }) => {
-    const open = node("button", "shot", picture(imageId), node("span", text ? "" : "muted", text || "Without a question"));
+    const open = node("button", "shot", picture(imageId), node("span", text ? "" : "muted", text || t("Without a question")));
     open.type = "button";
     open.dataset.index = index;
-    open.title = "Show in the conversation";
+    open.title = t("Show in the conversation");
     open.onclick = () => {
       jump(index);
       if (narrow.matches) toggle.click();
     };
     const zoom = node("button", "icon-button", icon("zoom"));
     zoom.type = "button";
-    zoom.title = "View full size";
+    zoom.title = t("View full size");
     zoom.setAttribute("aria-label", zoom.title);
     zoom.onclick = () => view(imageId);
     return node("div", "shot-item", open, zoom);

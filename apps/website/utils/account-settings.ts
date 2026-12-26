@@ -17,6 +17,12 @@ const userOf = async (request: Request) =>
     })
   )?.user.id;
 
+/** The theme goes into the dashboard itself, so its first paint has the right colors and picture. */
+export async function readTheme(userId: string): Promise<string> {
+  const { theme = "" } = await store.read(userId).catch(() => ({ theme: undefined }));
+  return /^[a-z]+$/.test(theme) ? theme : "";
+}
+
 /** The dashboard uses this while Asc Desktop has no account of its own. */
 export async function readSettings(request: Request) {
   try {

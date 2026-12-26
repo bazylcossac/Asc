@@ -1,13 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useLanguage } from "@/lang/LanguageProvider";
 import {
   detectExtension,
   openExtensionConnection,
 } from "@/utils/extension-client";
 
 export default function ConnectionStatus() {
+  const { t } = useLanguage();
   const [status, setStatus] = useState("Checking extension installation…");
+  const [version, setVersion] = useState("");
   const [installed, setInstalled] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
@@ -16,8 +19,9 @@ export default function ConnectionStatus() {
       .then((result) => {
         if (controller.signal.aborted) return;
         setInstalled(true);
+        setVersion(result.version);
         setStatus(
-          `Asc extension ${result.version} detected. Manage the account in its private connection page.`,
+          "Asc extension {version} detected. Manage the account in its private connection page.",
         );
       })
       .catch(() => {
@@ -32,7 +36,7 @@ export default function ConnectionStatus() {
 
   return (
     <div className="space-y-3 text-sm">
-      <p role="status">{status}</p>
+      <p role="status">{t(status, { version })}</p>
       {installed && (
         <button
           className="rounded-lg bg-blue-600 px-4 py-2"
@@ -49,7 +53,7 @@ export default function ConnectionStatus() {
             }
           }}
         >
-          Open extension account
+          {t("Open extension account")}
         </button>
       )}
       <button
@@ -59,7 +63,7 @@ export default function ConnectionStatus() {
           setAttempt((value) => value + 1);
         }}
       >
-        Check again
+        {t("Check again")}
       </button>
     </div>
   );

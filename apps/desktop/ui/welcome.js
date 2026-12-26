@@ -1,4 +1,5 @@
 import { currentScene, setTheme } from "./appearance.js";
+import { t, told } from "./i18n.js";
 import { overlay } from "./overlay.js";
 import { canSend, providers, setupRow } from "./providers.js";
 import { startScenery } from "./scenery.js";
@@ -44,7 +45,7 @@ async function showMethods() {
 
 function open() {
   find("#welcome-error").textContent = "";
-  find("#welcome-skip").textContent = firstStart ? "Continue without an account" : "Not now";
+  find("#welcome-skip").textContent = firstStart ? t("Continue without an account") : t("Not now");
   show("closed");
   screen.dataset.theme = currentScene();
   if (!screen.open) screen.showModal();
@@ -52,6 +53,7 @@ function open() {
   void showMethods();
   stopScenery ??= startScenery(find(".welcome-show"), {
     folder: "scenes/",
+    t,
     first: currentScene(),
     onScene: (name) => { screen.dataset.theme = name; },
     onUse: setTheme,
@@ -78,7 +80,7 @@ async function signIn(provider) {
   try {
     finished = await core.invoke("asc_sign_in", { provider });
   } catch (error) {
-    find("#welcome-error").textContent = String(error);
+    find("#welcome-error").textContent = told(error);
   }
   // A new capture closes this screen, while the browser may still be open.
   if (!screen.open) return document.dispatchEvent(new Event("account-changed"));

@@ -12,7 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
-    // Made by scripts/build-dashboard.ts from apps/desktop/ui.
+    // Made by scripts/build-dashboard.ts.
+    "public/local.js",
     "public/dashboard-ui/**",
     "generated/**",
   ]),

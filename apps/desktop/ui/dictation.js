@@ -1,3 +1,4 @@
+import { language, locale, t } from "./i18n.js";
 import { icon, node } from "./providers.js";
 
 const { core, event } = window.__TAURI__;
@@ -23,8 +24,8 @@ function draw() {
   prompt.readOnly = !!current;
   button.disabled = phase === "starting" || phase === "finishing";
   button.replaceChildren(icon(current ? "stop" : "mic"));
-  const label = { starting: "Starting the microphone", listening: "Stop dictation", finishing: "Writing the last words" }[phase]
-    || `Dictate (${apple ? "⌘" : "Ctrl "}D)`;
+  const label = { starting: t("Starting the microphone"), listening: t("Stop dictation"), finishing: t("Writing the last words") }[phase]
+    || `${t("Dictate")} (${apple ? "⌘" : "Ctrl "}D)`;
   button.title = label;
   button.setAttribute("aria-label", label);
 }
@@ -159,10 +160,10 @@ export async function setupDictation(showError) {
 /** The languages come from the system, so they load with the first settings. */
 export async function setupLanguages(select) {
   if (select.options.length > 1) return;
-  const names = new Intl.DisplayNames("en", { type: "language", languageDisplay: "standard" });
+  const names = new Intl.DisplayNames(locale(), { type: "language", languageDisplay: "standard" });
   const languages = (await ask("dictation_languages")).map((code) => [names.of(code), code]);
-  languages.sort(([a], [b]) => a.localeCompare(b, "en"));
-  select.replaceChildren(new Option("System language", ""), ...languages.map(([name, code]) => new Option(name, code)));
+  languages.sort(([a], [b]) => a.localeCompare(b, language()));
+  select.replaceChildren(new Option(t("System language"), ""), ...languages.map(([name, code]) => new Option(name, code)));
   select.value = localStorage.getItem("dictationLanguage") || "";
   select.onchange = () => localStorage.setItem("dictationLanguage", select.value);
 }
