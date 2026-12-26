@@ -1,0 +1,3 @@
+<!doctype html><meta charset="utf-8"><style>body{margin:0}</style><div id="d" class="doc"></div><script type="module">
+import { DOCS, CSS } from "./docs.js"; const s = document.createElement("style"); s.textContent = CSS; document.head.append(s);
+const { size: [w, h], html } = DOCS[new URLSearchParams(location.search).get("id")]; d.style.cssText = `width:${w}px;height:${h}px`; d.innerHTML = html; await document.fonts.ready; await Promise.all([...document.fonts].map((f) => f.load())); document.title = "ready";</script>
