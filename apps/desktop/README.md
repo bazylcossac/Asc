@@ -157,7 +157,9 @@ Workflow **Asc downloads** dołącza paczki desktopowe do artefaktów w zakładc
 
 Build z taga podpisuje paczki aktualizacji i dołącza do wydania `latest.json` (tworzy go `latest-json.sh`). Asc przyjmuje tylko paczki z podpisem pasującym do klucza publicznego w `tauri.conf.json` i do ogłoszonej wersji. Klucz prywatny i hasło są w sekretach repozytorium `TAURI_SIGNING_PRIVATE_KEY` i `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Bez nich build z taga się nie uda, a zwykłe buildy i pull requesty działają bez klucza. Utrata klucza oznacza, że zainstalowane kopie nie przyjmą kolejnych aktualizacji, więc trzymaj jego kopię zapasową poza repozytorium.
 
-Na macOS paczki nie mają certyfikatu Apple, dlatego po aktualizacji system może ponownie poprosić o zgodę na nagrywanie ekranu i mikrofon.
+Paczki macOS z taga i z ręcznie uruchomionego workflow podpisuje własny certyfikat **Asc Desktop Signing**, ważny do 2051 roku. macOS wiąże z nim zgody na nagrywanie ekranu i mikrofon, więc zostają one po aktualizacji. Certyfikat (`.p12` w base64) i jego hasło są w sekretach `MACOS_CERTIFICATE` i `MACOS_CERTIFICATE_PASSWORD`, a jego odcisk SHA-1 w `asc-builds.yml`. Bez sekretów te buildy się nie udadzą. Trzymaj kopię zapasową certyfikatu poza repozytorium, bo po zmianie na inny każdy użytkownik musi nadać zgody od nowa.
+
+To nie jest certyfikat Apple, dlatego przy pierwszej instalacji macOS nadal ostrzega przed apką. Wersje do 0.8.0 miały podpis ad hoc. Po przejściu z nich na nowszą wersję trzeba nadać zgodę jeszcze raz. Jeśli Asc jest już na liście, ale zrzuty nie działają, zamknij Asc, uruchom `tccutil reset ScreenCapture com.asc.desktop` i nadaj zgodę ponownie.
 
 - Paczki desktopowe mają logowanie do Asc, jeśli w repozytorium są zmienne `ASC_WEB_ORIGIN` i `ASC_PROXY_ORIGIN`.
 - `asc-extension-local.zip` łączy się z lokalnym webem i proxy Asc. Uruchom je przed parowaniem.
