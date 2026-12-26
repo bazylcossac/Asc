@@ -3,18 +3,19 @@
 
 /**
  * focus: the part of the picture to keep in view when it is cropped, from 0 to 1.
- * wind, water: the height where grass starts to sway and water starts to ripple.
- * land: where the shore covers the water, right of this place, or left of it when negative.
+ * anchored: keep the focus at the same fraction of the window width instead of centering it.
+ * wind: the height where plants start to sway. horizon: the height where the water begins.
+ * swell: 1 for a sea with waves, 0 for a calm lake or river. sky: 1 when the sky itself moves.
  * spot: center and size of what gets captured. low: the conversation goes below it.
  */
 const SCENES = {
   meadow: { focus: .74, wind: .72, air: 1, stars: 1, spot: [.782, .29, .075, .13], low: true,
     ask: "What moon phase is this?", answer: "A waxing crescent. It sets a few hours after the sun, so catch it early in the evening." },
-  coast: { focus: .8, wind: .86, water: .74, land: .82, stars: 1, lamp: [.826, .497], spot: [.826, .56, .085, .27],
+  coast: { focus: .8, wind: .64, horizon: .784, swell: 1, stars: 1, lamp: [.826, .497], spot: [.826, .56, .085, .27],
     ask: "Why does it flash?", answer: "Every lighthouse has its own rhythm. Sailors time the flashes to know which one they see." },
-  sakura: { focus: .22, wind: .12, water: .86, land: -.3, air: 2, spot: [.27, .6, .16, .2],
+  sakura: { focus: .22, wind: .12, horizon: .834, air: 2, spot: [.27, .6, .16, .2],
     ask: "When do these bloom?", answer: "Cherry trees usually open in late March or April. The flowers last about a week." },
-  aurora: { focus: .82, water: .81, land: .9, sky: 1, stars: 1, spot: [.87, .22, .17, .24], low: true,
+  aurora: { focus: .82, horizon: .805, sky: 1, stars: 1, spot: [.87, .22, .17, .24], low: true,
     ask: "What makes these colors?", answer: "Particles from the sun hitting the air. Oxygen glows green, nitrogen adds blue and purple." },
   sunset: { focus: .8, wind: .7, air: 4, spot: [.79, .7, .17, .17],
     ask: "Why is the sunset red?", answer: "Low sunlight crosses more air. Blue light scatters away on the way, and red gets through." },
@@ -22,8 +23,38 @@ const SCENES = {
     ask: "What are these cracks?", answer: "Crevasses. Ice splits where the glacier bends or speeds up. Snow can hide them." },
   fireflies: { focus: .15, wind: .66, air: 1, spot: [.087, .83, .085, .15],
     ask: "Can I eat these?", answer: "Don’t decide that from a picture. Several poisonous mushrooms look just like edible ones." },
-  canyon: { focus: .82, wind: .88, water: .83, air: 4, spot: [.945, .675, .12, .15],
+  canyon: { focus: .82, wind: .74, horizon: .825, air: 4, spot: [.945, .675, .12, .15],
     ask: "How did this form?", answer: "Water and wind wore away the soft rock. A hard layer on top protected what is left." },
+  dark: { focus: .716, anchored: true, horizon: .839, stars: .42, spot: [.716, .574, .075, .13],
+    ask: "What moon phase is this?", answer: "A full moon. The entire side facing us is lit by the Sun." },
+  light: { focus: .288, anchored: true, wind: .7, spot: [.48, .85, .19, .13],
+    ask: "Why is there mist in the valley?", answer: "Cool air settles in the valley overnight. As it cools, water vapor condenses into tiny droplets." },
+};
+/**
+ * Outlines in percent of the picture. Only `water` ripples, so the shores and rocks stay still.
+ * `plants` are what the wind moves. A scene without them lets it move everything but the water.
+ */
+const OUTLINES = {
+  dark: {
+    water: ["26 84 80 84 93 85 87 93 81 96 76 100 27 100 22 97 14 93 11 94 12 89 9 91 8 85"],
+  },
+  light: {
+    plants: ["0 72 8 80 7 87 14 85 16 93 22 87 21 94 35 99 35 100 0 100", "72 100 82 96 84 91 85 95 87 85 91 88 95 80 100 79 100 100"],
+  },
+  coast: {
+    water: ["0 78 3 76.5 6 75 10 73 14 74 17 77 19 78.4 60 78.8 68.5 79.2 68 81.5 66.5 84 66.5 86 72 86 74 82.5 78.5 81.5 77 85 76 86.5 75 86 73 87 71.5 89 72 90 79 90 78 91 74 90.5 72.5 90.3 71 91.5 68 89.5 66 88.2 63 88.2 61.5 90 60 93.5 58.5 93 56 92.2 54 92.2 52 94.2 50 96.5 48 96 46 97 48 98 50 97.6 55 97.5 58.5 98 64 97 68 93 66 98.5 65.5 100 0 100"],
+    plants: ["75 71.2 80 69.8 86 69.5 94 65.5 100 62 100 72 90 72 82 78 83 73", "79 92 79.5 86 84 82 88 79 90 73 97 72 100 76 100 100 89 100 92 90 87 88 82 92"],
+  },
+  sakura: {
+    water: ["13 83.5 86 83.5 84.5 86 82 87.2 88 88 100 88.2 100 100 42 100 36 97 40 94 31 91.5 26 93 24 92 22 90 18 88.5 16 86.5"],
+  },
+  aurora: {
+    water: ["18 80.6 77 80.6 75.3 82.1 88 82.1 87 83 84 84 81.5 86 86 86 86.5 86.5 91.5 86.6 91.5 87.6 100 87.7 100 89.5 97 90 93 92 91 93.5 89.5 94.5 88.5 96 86 96 84 97 82.5 98.5 79 100 24.5 100 23 98.5 21 98 19.5 98.2 18 96 16.5 94.6 14 94.1 12.2 94.8 11.5 93.5 9.5 92.5 8 90 4 90 2 88 0 88 0 87 5 86.7 12 86.3 11 85 9.5 84 13.5 83.8 13 83.3 20.5 83 18.5 81.6"],
+  },
+  canyon: {
+    water: ["66 82.6 60.5 83.6 59 84.2 59 84.8 62 85.3 66 85.6 69 86 71.7 87.2 70.5 88 66 89 62 90 57 91.5 55 92.3 56 93.5 60 94.3 66 94.6 71 95.2 74.5 96.3 73 98.2 70 100 59 100 57.5 99.5 57.5 97.2 49.5 97 49 94 46.5 93.5 43.5 93.8 43 95.5 41 94.5 40 93 42 91.5 47 90.3 50 89.7 56 88.8 61 88 64 87.7 65.3 87 64 86.3 60 85.6 56.5 84.9 55 84.3 58 83.4 62 83.2"],
+    plants: ["0 72 8 75 11 87 17 90 17 98 9 97 0 90", "27 92 32 92 38 98 29 99", "40 95 47 98 46 100 41 100", "90 82 94 78 97 78 100 82 100 96 90 96", "74 98 78 93 83 91 90 87 90 92 82 94 80 100 72 100"],
+  },
 };
 export const sceneNames = Object.keys(SCENES);
 const nameOf = (scene) => scene[0].toUpperCase() + scene.slice(1);
@@ -37,11 +68,11 @@ const SCENE_TIME = 11_500;
 const CHANGE_TIME = 1700;
 
 const SHADER = `precision highp float;
-uniform sampler2D oldPicture, newPicture;
+uniform sampler2D oldPicture, newPicture, oldPlaces, newPlaces;
 uniform vec4 oldView, newView, oldMove, newMove;
 uniform vec3 oldLamp, newLamp, accent;
 uniform vec2 oldAir, newAir, pan;
-uniform float change, time, ratio;
+uniform float change, time, ratio, shade;
 varying vec2 at;
 
 float hash(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
@@ -84,32 +115,52 @@ vec3 particles(vec2 p, float kind) {
   }
   return light;
 }
-/* view: visible part of the picture. move: wind, water, sky and land. air: particles and stars. */
-vec3 picture(sampler2D source, vec4 view, vec4 move, vec2 air, vec3 lamp) {
+/* view: visible part of the picture. places: red is water, green is what the wind moves.
+   move: wind, horizon, sky and swell. air: particles and stars. */
+vec3 picture(sampler2D source, sampler2D places, vec4 view, vec4 move, vec2 air, vec3 lamp) {
   vec2 uv = view.xy + at * view.zw;
   /* Near things move more than far ones. */
   uv -= pan * vec2(mix(.3, 1., uv.y), .4);
   vec2 still = uv;
-  float wind = smoothstep(move.x, move.x + .45, uv.y);
+  vec2 here = texture2D(places, uv).rg;
+  float water = here.r, wind = here.g * smoothstep(move.x, move.x + .45, uv.y);
   float gust = noise(vec2(uv.x * 4. - time * .5, uv.y * 3. + time * .1));
   uv.x += wind * (sin(time * 1.7 + uv.x * 38. + uv.y * 14.) * .25 + sin(time * .9 + uv.x * 11.) * .5 + (gust - .5) * 1.8) * .0042;
-  float land = move.w > 0. ? smoothstep(move.w - .08, move.w, uv.x) : smoothstep(.08 - move.w, -move.w, uv.x);
-  float water = smoothstep(move.y, move.y + .04, uv.y) * (1. - land);
-  float wave = noise(vec2(uv.x * 22. + time * .3, uv.y * 90. - time * 1.1));
-  uv += water * vec2((wave - .5) * .009, (noise(vec2(uv.x * 14., uv.y * 60. + time)) - .5) * .004);
+  /* The rows of ripples get closer and calmer towards the horizon, and come towards the viewer. */
+  float depth = clamp((still.y - move.y) / (1. - move.y), 0., 1.), near = .12 + .88 * depth, row = 1. / (depth + .2);
+  float ripple = sin(row * 9. + time * 1.1 + sin(still.x * 9. + time * .35) * 1.2) * .6 + sin(row * 17. + time * .8 + still.x * 13.) * .4;
+  vec2 shift = vec2(ripple * .0022 * (1. - .8 * move.w), 0.);
+  /* On a sea the water goes round in circles while the wave passes to the shore. */
+  float swell = still.x * 8. + depth * 5. - time * .75, chop = still.x * 19. - depth * 9. - time * 1.15;
+  shift += move.w * (vec2(cos(swell), sin(swell)) * .0045 + vec2(cos(chop), sin(chop)) * .0016);
+  shift *= near;
+  /* Next to a rock the picture must not come from the rock. */
+  uv += water * texture2D(places, uv + shift).r * shift;
   float sky = move.z * (1. - smoothstep(.2, .44, uv.y));
-  uv += sky * vec2((noise(vec2(uv.x * 7. + time * .16, time * .13)) - .5) * .05, (noise(vec2(uv.x * 5. - time * .12, 4. + time * .1)) - .5) * .05);
+  uv += sky * vec2(sin(uv.y * 5. + uv.x * 4. + time * .35) * .006 + sin(uv.x * 9. - time * .28) * .005, sin(uv.x * 6. + time * .4) * .008);
   vec3 color = texture2D(source, clamp(uv, .001, .999)).rgb;
-  color *= 1. + sky * (noise(vec2(uv.x * 16. - time * .5, time * .25)) - .45) * .95;
-  color += color * water * pow(noise(vec2(still.x * 60. + time * .4, still.y * 170. - time * 1.4)), 5.) * 2.6;
+  /* Foam drifts a little and starts again. Two copies take turns, so the start never shows. */
+  if (move.w * water > .01) {
+    vec2 drift = vec2(.006, .002) * near * move.w * water;
+    float first = fract(time * .14), second = fract(first + .5);
+    vec2 one = drift * (first - .5), two = drift * (second - .5);
+    one *= texture2D(places, uv - one).r;
+    two *= texture2D(places, uv - two).r;
+    color = mix(texture2D(source, clamp(uv - one, .001, .999)).rgb, texture2D(source, clamp(uv - two, .001, .999)).rgb, abs(1. - 2. * first));
+  }
+  color *= 1. + sky * (noise(vec2(uv.x * 22. - time * .35, time * .2)) - .45) * .6;
+  /* Light on the water glitters where the picture already has it. A power keeps gold from turning green. */
+  float bright = smoothstep(.2, .7, dot(color, vec3(.33)));
+  float glitter = water * (1. - .85 * move.w) * (noise(vec2(still.x * 24. + time * .2, row * 13. + time * .9)) - .5);
+  color = pow(color, vec3(1. - glitter * (.2 + .8 * bright)));
   /* Only dark sky gets stars, so they never shine through a tree or a hill. */
   vec2 grid = still * vec2(RATIO, 1.) * 46.;
   float star = hash(floor(grid)), dark = 1. - smoothstep(.1, .26, dot(color, vec3(.33)));
   vec2 place = fract(grid) - .5 - (vec2(hash(floor(grid) + 2.), hash(floor(grid) + 5.)) - .5) * .6;
   color += air.y * step(.955, star) * dark * (1. - smoothstep(.3, .52, still.y)) * smoothstep(.075, 0., length(place)) * (.25 + .75 * pow(.5 + .5 * sin(time * (1. + star) * 1.4 + star * 90.), 3.));
-  float run = fract(time / 9.) * 9., row = floor(time / 9.);
+  float run = fract(time / 9.) * 9., count = floor(time / 9.);
   if (air.y > .5 && run < .9) {
-    vec2 head = vec2(.25 + .5 * hash(vec2(row, 2.)), .06 + .14 * hash(vec2(row, 6.))) + vec2(-.34, .13) * run;
+    vec2 head = vec2(.25 + .5 * hash(vec2(count, 2.)), .06 + .14 * hash(vec2(count, 6.))) + vec2(-.34, .13) * run;
     vec2 away = (at - head) * vec2(ratio, 1.), way = normalize(vec2(.34 * ratio, -.13));
     float along = dot(away, way), off = abs(dot(away, vec2(-way.y, way.x)));
     color += smoothstep(.0028, 0., off) * step(0., along) * smoothstep(.2, 0., along) * sin(run / .9 * 3.14) * .85;
@@ -121,14 +172,14 @@ vec3 picture(sampler2D source, vec4 view, vec4 move, vec2 air, vec3 lamp) {
   return color + particles(at * vec2(ratio, 1.), air.x);
 }
 void main() {
-  vec3 color = change < 1. ? picture(oldPicture, oldView, oldMove, oldAir, oldLamp) : vec3(0);
+  vec3 color = change < 1. ? picture(oldPicture, oldPlaces, oldView, oldMove, oldAir, oldLamp) : vec3(0);
   if (change > 0.) {
     float order = (1. - at.y) * .45 + at.x * .3 + noise(at * vec2(ratio, 1.) * 4.) * .3 + noise(at * 15.) * .07;
     float shown = change >= 1. ? 1. : smoothstep(order - .02, order + .16, change * 1.3 - .02);
-    color = mix(color, picture(newPicture, newView, newMove, newAir, newLamp), shown);
+    color = mix(color, picture(newPicture, newPlaces, newView, newMove, newAir, newLamp), shown);
     color += accent * shown * (1. - shown) * 1.1;
   }
-  color *= 1. - .3 * smoothstep(.75, 1., at.y) - .22 * smoothstep(.14, 0., at.y);
+  color *= 1. - shade * (.3 * smoothstep(.75, 1., at.y) + .22 * smoothstep(.14, 0., at.y));
   gl_FragColor = vec4(color, 1.);
 }`.replaceAll("RATIO", RATIO.toFixed(4));
 
@@ -137,6 +188,23 @@ function element(tag, name, ...children) {
   if (name) item.className = "scenery-" + name;
   item.append(...children);
   return item;
+}
+
+/** Paints the outlines of a scene for the shader. The small size makes their edges soft. */
+function paintPlaces(name) {
+  const { water = [], plants } = OUTLINES[name] || {};
+  const canvas = document.createElement("canvas");
+  canvas.width = 192;
+  canvas.height = 108;
+  const pen = canvas.getContext("2d");
+  pen.fillStyle = plants ? "#000" : "#0f0";
+  pen.fillRect(0, 0, canvas.width, canvas.height);
+  pen.scale(canvas.width / 100, canvas.height / 100);
+  for (const [color, outlines] of [["#f00", water], ["#0f0", plants || []]]) {
+    pen.fillStyle = color;
+    for (const outline of outlines) pen.fill(new Path2D(`M${outline}Z`));
+  }
+  return canvas;
 }
 
 /** Returns `null` without WebGL. The picture then stays still. */
@@ -164,6 +232,11 @@ function createPainter(canvas) {
   const places = {};
   const place = (name) => places[name] ??= gl.getUniformLocation(program, name);
   const textures = new Map();
+  const outlines = new Map();
+  const placesOf = (name) => {
+    if (!outlines.has(name)) outlines.set(name, paintPlaces(name));
+    return outlines.get(name);
+  };
   function texture(image) {
     if (!textures.has(image)) {
       textures.set(image, gl.createTexture());
@@ -175,13 +248,15 @@ function createPainter(canvas) {
     return textures.get(image);
   }
   function use(slot, prefix, { image, name }, view) {
-    const { wind = 2, water = 2, land = 2, sky = 0, air = 0, stars = 0, lamp } = SCENES[name];
-    const picture = texture(image);
-    gl.activeTexture(gl.TEXTURE0 + slot);
-    gl.bindTexture(gl.TEXTURE_2D, picture);
-    gl.uniform1i(place(prefix + "Picture"), slot);
+    const { wind = 2, horizon = .9, swell = 0, sky = 0, air = 0, stars = 0, lamp } = SCENES[name];
+    for (const [part, unit, source] of [["Picture", slot, image], ["Places", slot + 2, placesOf(name)]]) {
+      const made = texture(source);
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, made);
+      gl.uniform1i(place(prefix + part), unit);
+    }
     gl.uniform4f(place(prefix + "View"), ...view);
-    gl.uniform4f(place(prefix + "Move"), wind, water, sky, land);
+    gl.uniform4f(place(prefix + "Move"), wind, horizon, sky, swell);
     gl.uniform2f(place(prefix + "Air"), air, stars);
     gl.uniform3f(place(prefix + "Lamp"), ...(lamp || [0, 0]), lamp ? 1 : 0);
   }
@@ -192,6 +267,8 @@ function createPainter(canvas) {
       use(0, "old", from.scene, from.view);
       use(1, "new", to.scene, to.view);
       gl.uniform1f(place("change"), change);
+      // Keep the white sky and mist bright at the edges of the light theme.
+      gl.uniform1f(place("shade"), (from.scene.name === "light" ? 0 : 1 - change) + (to.scene.name === "light" ? 0 : change));
       gl.uniform1f(place("time"), time);
       gl.uniform1f(place("ratio"), canvas.width / canvas.height);
       gl.uniform2f(place("pan"), ...pan);
@@ -202,13 +279,152 @@ function createPainter(canvas) {
   };
 }
 
+/** The visible part of the picture as left, top, width and height from 0 to 1. */
+function viewOf(name, width, height) {
+  const across = Math.min(1, width / height / RATIO) / ZOOM;
+  const down = Math.min(1, RATIO / (width / height)) / ZOOM;
+  const edge = (1 - 1 / ZOOM) / 2;
+  // Keep the sun and moon off-center even when the window is narrow.
+  const { focus, anchored } = SCENES[name];
+  const origin = focus - across * (anchored ? focus : .5);
+  const left = Math.max(edge, Math.min(1 - edge - across, origin));
+  return [left, 1 - edge - down, across, down];
+}
+
+const pictureOf = (folder, name) => {
+  const image = new Image();
+  image.src = `${folder}${name}.webp`;
+  return image.decode().then(() => ({ name, image }));
+};
+
+/**
+ * The shortest time between two pictures. A little under 1/60 s, so a screen shows every first,
+ * second, third or fourth of its frames, always the same one: 60 of 60, 120 or 240 Hz, 72 of 144 Hz.
+ */
+const FRAME_TIME = 13;
+/** The timer ends this much earlier, because timers can be late. */
+const TIMER_SPARE = 2;
+/** The movement slows down and starts again in this time instead of stopping at once. */
+const EASE_TIME = 450;
+
+/**
+ * Calls `step` with the milliseconds since the last picture, about 60 times a second. A fast
+ * screen would wake the page for each of its frames, so a timer waits between the pictures.
+ * With `rests` the movement stops while the user works in another window.
+ */
+function animate(step, rests) {
+  let frame = 0, timer = 0, last = 0, seen = 0, speed = 1, fast = false, on = true, focused = !rests || document.hasFocus();
+  if (!focused) speed = 0;
+
+  function tick(now) {
+    frame = 0;
+    const gap = now - seen;
+    seen = now;
+    if (now - last < FRAME_TIME) return ask();
+    // A hidden window skips frames. The scene continues where it was.
+    const passed = Math.min(50, now - last);
+    last = now;
+    speed = Math.max(0, Math.min(1, speed + (focused ? passed : -passed) / EASE_TIME));
+    if (speed) step(passed * speed);
+    if (!on || (!focused && !speed)) return;
+    // Two frames close together show a fast screen. After a late timer it has to show that again.
+    fast = gap < FRAME_TIME / 2 || (fast && gap < 2 * FRAME_TIME);
+    if (fast) timer = setTimeout(ask, Math.max(0, FRAME_TIME - TIMER_SPARE - (performance.now() - now)));
+    else ask();
+  }
+  function ask() {
+    timer = 0;
+    frame ||= requestAnimationFrame(tick);
+  }
+  function wake() {
+    if (on && !frame && !timer) ask();
+  }
+  function sleep() {
+    cancelAnimationFrame(frame);
+    clearTimeout(timer);
+    frame = timer = 0;
+  }
+  const focus = () => {
+    focused = true;
+    wake();
+  };
+  const blur = () => { focused = false; };
+  if (rests) {
+    window.addEventListener("focus", focus);
+    window.addEventListener("blur", blur);
+  }
+  if (focused) wake();
+  return {
+    /** Stops at once and starts at once, for a pause button. */
+    run(value) {
+      on = value;
+      if (on) wake();
+      else sleep();
+    },
+    end() {
+      on = false;
+      sleep();
+      window.removeEventListener("focus", focus);
+      window.removeEventListener("blur", blur);
+    },
+  };
+}
+
+/**
+ * Puts one scene in `host`, without the demonstration. Without WebGL it adds nothing, so the page
+ * shows its own picture. Returns a function that removes the scene.
+ * @param {HTMLElement} host
+ * @param {{ folder: string, name: string, moving: boolean, rests?: boolean }} options
+ * `rests` stops the movement while another window is in use.
+ */
+export function startBackdrop(host, { folder, name, moving, rests = false }) {
+  const canvas = element("canvas", "canvas");
+  const painter = createPainter(canvas);
+  if (!painter) return () => {};
+  host.append(canvas);
+  let scene, clock = 0, width = 0, height = 0;
+
+  function draw() {
+    if (!scene || !width) return;
+    const side = { scene, view: viewOf(name, width, height) };
+    const pan = [Math.sin(clock / 5200) * .008, Math.sin(clock / 7100) * .005];
+    painter.draw({ from: side, to: side, change: 1, time: clock / 1000, pan, accent: [1, 1, 1] });
+    canvas.dataset.ready = "";
+  }
+  // The settings hide the chat, and then there is no size and nothing to draw.
+  const resize = new ResizeObserver(([{ contentRect }]) => {
+    ({ width, height } = contentRect);
+    if (!width || !height) return void (width = 0);
+    canvas.width = Math.round(width);
+    canvas.height = Math.round(height);
+    draw();
+  });
+  resize.observe(host);
+  pictureOf(folder, name).then((loaded) => {
+    scene = loaded;
+    draw();
+  }, () => {});
+  const movement = moving && animate((passed) => {
+    clock += passed;
+    draw();
+  }, rests);
+
+  return function stop() {
+    if (movement) movement.end();
+    resize.disconnect();
+    painter.end();
+    canvas.remove();
+  };
+}
+
 /**
  * Fills `host` with the moving scene.
  * @param {HTMLElement} host
- * @param {{ folder: string, t?: (text: string, values?: Record<string, unknown>) => string, first?: string, onScene?: (name: string) => void, onUse?: (name: string) => void }} options
+ * @param {{ folder: string, t?: (text: string, values?: Record<string, unknown>) => string, first?: string, onScene?: (name: string) => void, onUse?: (name: string) => void, rests?: boolean }} options
+ * `rests` stops the movement while another window is in use.
  * `onScene` hears about every scene shown. `onUse` adds a button that picks the scene as the theme.
  */
-export function startScenery(host, { folder, t = (text) => text, first = "meadow", onScene = () => {}, onUse }) {
+export function startScenery(host, { folder, t = (text) => text, first = "meadow", onScene = () => {}, onUse, rests = false }) {
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const canvas = element("canvas", "canvas");
   const marks = element("div", "marks", element("i"), element("i"), element("i"), element("i"));
@@ -244,7 +460,7 @@ export function startScenery(host, { folder, t = (text) => text, first = "meadow
   let painter = createPainter(canvas);
   if (!painter) canvas.hidden = true;
   const images = new Map();
-  let current, previous, changedAt = 0, clock = 0, last = 0, frame = 0, turn = 0;
+  let current, previous, changedAt = 0, clock = 0, movement, turn = 0;
   let paused = false, ended = false, width = 1, height = 1, accent = [1, 1, 1];
   let lean = [0, 0], aim = [0, 0], pan = [0, 0];
   /** Waits measured in scene time, so a pause also stops the demonstration. */
@@ -252,22 +468,11 @@ export function startScenery(host, { folder, t = (text) => text, first = "meadow
   const wait = (time) => new Promise((resolve) => waits.push([clock + time, resolve]));
 
   function load(name) {
-    if (!images.has(name)) {
-      const image = new Image();
-      image.src = `${folder}${name}.webp`;
-      images.set(name, image.decode().then(() => ({ name, image })));
-    }
+    if (!images.has(name)) images.set(name, pictureOf(folder, name));
     return images.get(name);
   }
 
-  /** The visible part of the picture as left, top, width and height from 0 to 1. */
-  function view(name) {
-    const across = Math.min(1, width / height / RATIO) / ZOOM;
-    const down = Math.min(1, RATIO / (width / height)) / ZOOM;
-    const edge = (1 - 1 / ZOOM) / 2;
-    const left = Math.max(edge, Math.min(1 - edge - across, SCENES[name].focus - across / 2));
-    return [left, 1 - edge - down, across, down];
-  }
+  const view = (name) => viewOf(name, width, height);
 
   /** Where the captured thing is on the screen now, following the camera. */
   function spot() {
@@ -396,12 +601,7 @@ export function startScenery(host, { folder, t = (text) => text, first = "meadow
     });
   }
 
-  function tick(now) {
-    frame = requestAnimationFrame(tick);
-    // A hidden window skips frames. The scene continues where it was.
-    const passed = Math.min(50, now - (last || now));
-    last = now;
-    if (paused) return;
+  function move(passed) {
     clock += passed;
     lean = lean.map((value, side) => value + (aim[side] - value) * Math.min(1, passed / 500));
     pan = [Math.sin(clock / 5200) * .01 + lean[0] * .012, Math.sin(clock / 7100) * .006 + lean[1] * .008];
@@ -413,6 +613,7 @@ export function startScenery(host, { folder, t = (text) => text, first = "meadow
 
   function setPaused(next) {
     paused = next;
+    movement?.run(!paused);
     host.dataset.paused = paused;
     pause.setAttribute("aria-label", paused ? t("Play animation") : t("Pause animation"));
     pause.innerHTML = paused ? '<svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7Z"/></svg>' : '<svg viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>';
@@ -437,13 +638,13 @@ export function startScenery(host, { folder, t = (text) => text, first = "meadow
     draw();
   });
   resize.observe(host);
-  if (!still) frame = requestAnimationFrame(tick);
+  if (!still) movement = animate(move, rests);
   void play(sceneNames.includes(first) ? first : "meadow");
 
   return function stop() {
     ended = true;
     turn++;
-    cancelAnimationFrame(frame);
+    movement?.end();
     resize.disconnect();
     window.removeEventListener("pointermove", follow);
     painter?.end();

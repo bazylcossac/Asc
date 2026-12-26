@@ -12,7 +12,7 @@ Copy the command from the dashboard and run it. You need Node.js 20 or newer and
 node -e "fetch('https://<website>/local.js').then(r=>r.text()).then(eval)" https://<website>
 ```
 
-The dashboard opens and asks once whether to connect this browser. If it asks you to sign in first, open the link from the terminal again afterwards. You can close the terminal. Asc keeps running until you restart the computer or select **Settings → Account → Disconnect** in the dashboard. Running the line again replaces the running copy with the newest one.
+The dashboard opens and asks once whether to connect this browser. If it asks you to sign in first, open the link from the terminal again afterwards. You can close the terminal. Asc keeps running until you restart the computer or select **Settings → Account and data → Disconnect** in the dashboard. Running the line again replaces the running copy with the newest one.
 
 - `--port 47615` uses another port when this one is taken.
 - `--no-open` only prints the link.

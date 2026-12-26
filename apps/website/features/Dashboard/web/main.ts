@@ -96,11 +96,6 @@ function render() {
     openExtension: () => void openExtension().catch(() => undefined),
     paired: isPaired(),
   });
-  // Only Asc Desktop can capture the screen.
-  const title = document.querySelector("#empty h2");
-  const hint = document.querySelector("#empty p")?.firstChild;
-  if (title) title.textContent = local ? t("Ask anything") : t("Ask about your screen");
-  if (hint) hint.nodeValue = `${local ? t("Attach an image or paste one with") : t("Capture a region or paste an image with")} `;
   account?.showExtension(extensionState);
   account?.showComputer(local && state === "connected");
   showExtensionNotice(extensionState, () =>
@@ -190,7 +185,7 @@ document.addEventListener("DOMContentLoaded", () => {
     theme.removeAttribute("title");
   for (const [panel, text] of [
     ["#provider-defaults", t("The models come from Codex and Claude Code on your computer. Connect them in the chat to choose.")],
-    ["#connections, #accounts", t("Codex and Claude Code run on your computer. Connect them in the chat to see them here.")],
+    ["#accounts", t("Codex and Claude Code run on your computer. Connect them in the chat to see them here.")],
   ])
     for (const item of document.querySelectorAll(panel))
       item.before(node("p", "muted small needs-app", text));

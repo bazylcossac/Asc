@@ -840,6 +840,32 @@ pub fn image(app: &AppHandle, id: Uuid) -> Result<String, String> {
     Ok(format!("data:image/png;base64,{}", STANDARD.encode(bytes)))
 }
 
+/// The pictures of all threads that are still on the disk, the newest first.
+#[tauri::command(async)]
+pub fn list_screenshots(window: WebviewWindow) -> Result<Vec<threads::Shot>, String> {
+    require_chat(&window)?;
+    let store = window.state::<Store>();
+    let mut shots = store.view(threads::shots)?;
+    shots.retain_mut(|shot| {
+        let saved = fs::metadata(store.image_path(shot.id)).and_then(|file| file.modified());
+        let Ok(saved) = saved else { return false };
+        shot.saved_at = saved
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |time| time.as_secs());
+        true
+    });
+    shots.sort_by_key(|shot| std::cmp::Reverse(shot.saved_at));
+    Ok(shots)
+}
+
+/// Shows the pictures in the file manager.
+#[tauri::command(async)]
+pub fn open_screenshots(window: WebviewWindow) -> Result<(), String> {
+    require_chat(&window)?;
+    let folder = window.state::<Store>().screenshots();
+    tauri_plugin_opener::open_path(folder, None::<&str>).map_err(|error| error.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

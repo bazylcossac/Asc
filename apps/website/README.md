@@ -2,7 +2,9 @@
 
 ## Instalatory na stronie głównej
 
-Przed uruchomieniem lub zbudowaniem strony umieść paczki w lokalnym katalogu `apps/website/public/downloads` albo ustaw publiczne adresy HTTPS w zmiennych środowiskowych. Adres ma pierwszeństwo. Brak pliku i adresu oznacza niedostępny wariant. Po zmianie paczek ponownie zbuduj stronę produkcyjną.
+Domyślnie przycisk prowadzi do `/download/desktop?file=…`. Serwer wybiera najnowsze stabilne [wydanie Asc](https://github.com/bazylcossac/Asc/releases) z instalatorem dla wybranego systemu i architektury. Lista wydań jest odświeżana co godzinę. Gdy API GitHuba nie odpowiada lub brakuje paczki, otworzy się lista wydań. Nowa wersja aplikacji nie wymaga przebudowy strony.
+
+Opcjonalnie można zastąpić pobieranie z GitHuba publicznym adresem HTTPS w zmiennej środowiskowej lub plikiem w `apps/website/public/downloads`. Adres ma pierwszeństwo przed plikiem. Po zmianie tych ustawień ponownie zbuduj stronę produkcyjną.
 
 | Plik | Zmienna |
 | --- | --- |
@@ -46,7 +48,7 @@ Komenda łącznika:
 node -e "fetch('https://<adres strony>/local.js').then(r=>r.text()).then(eval)" https://<adres strony>
 ```
 
-Komenda pobiera [łącznik](../connector/README.md), uruchamia go i otwiera dashboard z adresem i tokenem po znaku `#`. Przy pierwszym połączeniu i przy zamianie na inny łącznik strona pyta o zgodę. Łącznik działa potem w tle, bez okna, więc terminal można zamknąć. Kończy się po restarcie komputera albo po kliknięciu **Disconnect** w **Settings → Account**. Ponowne wklejenie komendy zastępuje działającą kopię najnowszą, a ta sama przeglądarka łączy się sama. Połączenie należy do konta, które je utworzyło. Gdy w tej przeglądarce zaloguje się inne konto, strona je usuwa i trzeba wkleić komendę ponownie. Chrome może raz zapytać o dostęp do aplikacji na urządzeniu. Safari blokuje takie połączenia ze stron HTTPS.
+Komenda pobiera [łącznik](../connector/README.md), uruchamia go i otwiera dashboard z adresem i tokenem po znaku `#`. Przy pierwszym połączeniu i przy zamianie na inny łącznik strona pyta o zgodę. Łącznik działa potem w tle, bez okna, więc terminal można zamknąć. Kończy się po restarcie komputera albo po kliknięciu **Disconnect** w **Settings → Account and data**. Ponowne wklejenie komendy zastępuje działającą kopię najnowszą, a ta sama przeglądarka łączy się sama. Połączenie należy do konta, które je utworzyło. Gdy w tej przeglądarce zaloguje się inne konto, strona je usuwa i trzeba wkleić komendę ponownie. Chrome może raz zapytać o dostęp do aplikacji na urządzeniu. Safari blokuje takie połączenia ze stron HTTPS.
 
 Plik `public/local.js` tworzy `scripts/build-dashboard.ts` z `apps/connector`. Kod strony jest w `features/Dashboard/web/local.ts`.
 
@@ -58,7 +60,7 @@ Potrzebne są:
 2. Zainstalowane Asc Desktop, uruchomione co najmniej raz.
 3. Włączone w ustawieniach rozszerzenia **Send questions to Asc Desktop** i **Use Asc Desktop in the dashboard**.
 
-Gdy w Chrome lub Edge nie ma wtyczki, nad czatem wisi ostrzeżenie z przyciskiem pobierania. Zamknięte wraca po odświeżeniu strony. Informacja jest też w **Settings → Account**. Przycisk prowadzi do `/download/extension`, czyli do `asc-extension.zip` z najnowszego wydania na GitHubie, które ma ten plik. Obok są kroki instalacji. Workflow `asc-builds.yml` dodaje plik, gdy repozytorium ma zmienne `ASC_WEB_ORIGIN` i `ASC_PROXY_ORIGIN`. Po publikacji w Chrome Web Store wpisz adres wtyczki do `ASC_EXTENSION_STORE_URL`. Przycisk otworzy wtedy sklep, a kroki znikną. Po dodaniu wtyczki trzeba odświeżyć stronę.
+Gdy w Chrome lub Edge nie ma wtyczki, nad czatem wisi ostrzeżenie z przyciskiem pobierania. Zamknięte wraca po odświeżeniu strony. Informacja jest też w **Settings → Account and data**. Przycisk prowadzi do `/download/extension`, czyli do `asc-extension.zip` z najnowszego wydania na GitHubie, które ma ten plik. Obok są kroki instalacji. Workflow `asc-builds.yml` dodaje plik, gdy repozytorium ma zmienne `ASC_WEB_ORIGIN` i `ASC_PROXY_ORIGIN`. Po publikacji w Chrome Web Store wpisz adres wtyczki do `ASC_EXTENSION_STORE_URL`. Przycisk otworzy wtedy sklep, a kroki znikną. Po dodaniu wtyczki trzeba odświeżyć stronę.
 
 ### Dane i ustawienia
 
@@ -68,7 +70,7 @@ Wątki i zrzuty pozostają na komputerze i nie trafiają na serwer Asc. Dyktowan
 
 Bez połączenia działają konto, sesje i ustawienia, a zamiast czatu widać komendę łącznika. Lista modeli pochodzi z CLI, więc modele domyślne wybierzesz dopiero po połączeniu.
 
-**Delete account** w **Settings → Account** usuwa konto, sesje, urządzenia i ustawienia. Wymaga wpisania adresu email i logowania sprzed najwyżej 10 minut. Zastępuje ono hasło, bo konta Asc loguje tylko Google i GitHub. Wątki i zrzuty na komputerze zostają. Kod jest w `utils/account-deletion.ts` i `packages/auth/src/accounts.ts`.
+**Delete account** w **Settings → Account and data** usuwa konto, sesje, urządzenia i ustawienia. Wymaga wpisania adresu email i logowania sprzed najwyżej 10 minut. Zastępuje ono hasło, bo konta Asc loguje tylko Google i GitHub. Wątki i zrzuty na komputerze zostają. Kod jest w `utils/account-deletion.ts` i `packages/auth/src/accounts.ts`.
 
 Modele domyślne, motyw, ulubione modele, propozycje pytań, zachowanie po nowym zrzucie i miejsca okienek są zapisywane na koncie w tabeli `accountSettings`. Bez Asc Desktop strona czyta je i zapisuje bezpośrednio przez `/api/account/settings`. Gdy aplikacja jest połączona, ale niezalogowana, strona wymienia ustawienia między nią a kontem. Zalogowana aplikacja robi to sama. Kod jest w `features/Dashboard/web/settings.ts`. Listę ekranów zna tylko Asc Desktop. Bez niego edytor miejsc pokazuje ekran, na którym jest przeglądarka.
 

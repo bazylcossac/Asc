@@ -157,6 +157,36 @@ pub fn search(data: &Data, query: &str) -> Vec<Hit> {
     data.conversations.iter().filter_map(find).collect()
 }
 
+/// A picture from any thread, for the page with all of them.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Shot {
+    pub id: Uuid,
+    thread: Uuid,
+    title: String,
+    /// The message with the picture.
+    index: usize,
+    /// In seconds. The messages do not have it, so it comes from the file.
+    pub saved_at: u64,
+}
+
+pub fn shots(data: &Data) -> Vec<Shot> {
+    let of_thread = |thread: &Conversation| {
+        let messages = thread.messages.iter().enumerate();
+        let ids = messages
+            .flat_map(|(index, message)| message.image_ids.iter().map(move |id| (index, *id)));
+        ids.map(|(index, id)| Shot {
+            id,
+            thread: thread.id,
+            title: thread.title.clone(),
+            index,
+            saved_at: 0,
+        })
+        .collect::<Vec<_>>()
+    };
+    data.conversations.iter().flat_map(of_thread).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -218,6 +248,19 @@ mod tests {
         assert!(!serde_json::to_string(&overview)
             .unwrap()
             .contains("Restart"));
+    }
+
+    #[test]
+    fn every_picture_knows_its_message() {
+        let data = data();
+        let shots = shots(&data);
+        let thread = &data.conversations[0];
+        assert!(shots.iter().all(|shot| shot.thread == thread.id));
+        assert_eq!(
+            shots.iter().map(|shot| shot.index).collect::<Vec<_>>(),
+            [0, 0, 0, 0, 2, 2, 2]
+        );
+        assert_eq!(shots[4].id, thread.messages[2].image_ids[0]);
     }
 
     #[test]

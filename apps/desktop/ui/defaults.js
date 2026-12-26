@@ -82,7 +82,7 @@ function providerRow(provider) {
   if (!models.length && state !== "checking") {
     const open = node("button", "button secondary", t("Connect"));
     open.type = "button";
-    open.onclick = () => document.dispatchEvent(new CustomEvent("open-settings", { detail: "providers" }));
+    open.onclick = () => document.dispatchEvent(new CustomEvent("open-settings", { detail: "models" }));
     return node("div", "setting", node("span", "", name, node("span", "", state === "connected" ? t("The CLI did not list any models.") : planName(provider))), open);
   }
   const saved = fixed(provider);

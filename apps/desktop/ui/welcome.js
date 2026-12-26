@@ -1,4 +1,4 @@
-import { currentScene, setTheme } from "./appearance.js";
+import { currentScene, inBrowser, setTheme } from "./appearance.js";
 import { t, told } from "./i18n.js";
 import { overlay } from "./overlay.js";
 import { canSend, providers, setupRow } from "./providers.js";
@@ -57,6 +57,7 @@ function open() {
     first: currentScene(),
     onScene: (name) => { screen.dataset.theme = name; },
     onUse: setTheme,
+    rests: !inBrowser,
   });
   screen.focus();
   // The closed state has to be drawn once, so there is something to move from.

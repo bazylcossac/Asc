@@ -1,18 +1,20 @@
 import "./translate.js";
 import { newAccess, renderAccess, setupAccess } from "./access.js";
 import { canMove, setupSidebarResize, slide, syncLook } from "./appearance.js";
+import { showBackdrop } from "./backdrop.js";
 import { newChoice, pickHolds, rememberChoice, threadChoice } from "./defaults.js";
 import { copyButton, growingMarkdown, markdown } from "./markdown.js";
 import { dictating, finishDictation, leaveDictation, setupDictation, toggleDictation } from "./dictation.js";
 import { language, locale, t, told } from "./i18n.js";
 import { closeMenu, openMenu } from "./menu.js";
 import { fit, fold, folded, handOff, hide, overlay, showStatus, useGlass } from "./overlay.js";
-import { hidePeek, peekOn } from "./peek.js";
+import { coverOf, hidePeek, peekOn } from "./peek.js";
 import { renderTriggers, setupPicker } from "./picker.js";
 import { canSend, formatCost, formatTokens, icon, info, logo, modelName, node, outOfUsage, planName, providerName, providers, refreshProviders, renderAccounts, setHistoryUsage } from "./providers.js";
 import { answeredList, showQuestion } from "./questions.js";
 import { takeReplies } from "./replies.js";
 import { stepList } from "./steps.js";
+import "./gallery.js";
 import { closeSettings, openSettings, settingsOpen, settingsRevision, showSettings } from "./settings.js";
 import { setupReply, splitQuote, withQuote } from "./quote.js";
 import { showSuggestions } from "./suggestions.js";
@@ -122,6 +124,7 @@ document.addEventListener("defaults-changed", () => {
   followDefaults(pending);
   followDefaults(active);
   updateSend();
+  if (rows.size) renderThreads();
 });
 
 // Two answers can come in the wrong order, and the older one must not win.
@@ -239,6 +242,7 @@ function updatePreview() {
   const shown = fresh && images.length > 0;
   find("#empty").hidden = !fresh || shown;
   find("#preview").hidden = !shown;
+  showBackdrop(!overlay && fresh && !shown);
   if (overlay) prompt.placeholder = images.length > 1 ? t("Ask about these regions") : images.length ? t("Ask about this region") : t("Ask anything");
   // The same pictures stay in the page, so they do not blink. The overlay shows only the small ones.
   if (!overlay && previewed !== images) {
@@ -252,7 +256,8 @@ function updatePreview() {
     target.replaceChildren(new Option(t("Add to thread"), ""));
     target.options[0].disabled = true;
     for (const thread of conversations) {
-      const option = new Option(thread.title + " · " + providerName(thread.provider), thread.id);
+      const option = new Option(thread.title, thread.id);
+      option.dataset.icon = thread.provider;
       const saved = drafts.get(thread.id);
       option.disabled = !!(saved?.images.length || saved?.text);
       target.add(option);
@@ -348,7 +353,7 @@ function updateNotice(key) {
   const button = notice.querySelector("button");
   button.textContent = other ? t("Use {provider}", { provider: providerName(other) }) : spent ? t("View limits") : state === "missing" ? t("Install {provider}", { provider: providerName(key) }) : t("Manage account");
   button.onclick = () => {
-    if (!other) return openSettings(spent ? "limits" : "providers");
+    if (!other) return openSettings("models");
     Object.assign(draft(), newChoice(other), { picked: Date.now() });
     localStorage.setItem("provider", other);
     updateSend();
@@ -362,6 +367,7 @@ document.addEventListener("providers-changed", () => {
   for (const label of document.querySelectorAll("[data-model]")) {
     label.textContent = modelName(currentProvider(), label.dataset.model);
   }
+  if (rows.size) renderThreads();
 });
 
 function choose(id, match = -1) {
@@ -458,6 +464,8 @@ function threadMenu(event, thread) {
   ], focusRow);
 }
 
+const threadModel = (thread) => modelName(thread.provider, threadChoice(thread).model);
+
 function threadRow(thread, hit) {
   const button = node("button", "thread");
   button.type = "button";
@@ -465,8 +473,8 @@ function threadRow(thread, hit) {
   // The desktop window shows a card instead of a tooltip.
   if (overlay) button.title = thread.title + " · " + providerName(thread.provider);
   if (thread.id === active) button.setAttribute("aria-current", "true");
-  const title = document.createElement("span");
-  title.textContent = thread.title;
+  const cover = node("span", "thread-cover", ...thread.images.slice(0, 1).map(coverOf), logo(thread.provider));
+  const title = node("span", "thread-title", thread.title);
   const running = reply(thread.id);
   const time = node("small", running ? (running.question ? "running asks" : "running") : "", running ? (running.question ? t("Question") : t("Working")) : asleep(thread) ? returnLabel(thread.snoozedUntil) : timeLabel(usedAt(thread)));
   if (thread.snoozedUntil && !running) {
@@ -474,9 +482,12 @@ function threadRow(thread, hit) {
     time.classList.toggle("returned", !asleep(thread));
     time.title = asleep(thread) ? t("Snoozed until {time}", { time: returnLabel(thread.snoozedUntil) }) : t("Back from a snooze");
   }
-  if (thread.imageCount) time.prepend(icon("picture"));
-  button.append(logo(thread.provider), title, time);
-  if (hit) button.append(node("small", "", hit.snippet));
+  time.classList.add("thread-time");
+  const details = node("span", "thread-details", node("span", "", threadModel(thread)));
+  if (thread.imageCount) details.append(node("small", "", icon("picture"), String(thread.imageCount)));
+  details.append(time);
+  button.append(cover, title, details);
+  if (hit) button.append(node("small", "thread-snippet", hit.snippet));
   button.addEventListener("click", () => choose(thread.id, hit?.index));
 
   const pin = node("button", "icon-button thread-pin", icon("pin"));
@@ -549,6 +560,17 @@ function moreRows(hidden) {
   return button;
 }
 
+/** A new thread offers the way back to the last one. */
+function showLast() {
+  const last = conversations.filter((thread) => !asleep(thread)).sort((a, b) => usedAt(b) - usedAt(a))[0];
+  const row = find("#empty-last");
+  row.hidden = !last;
+  if (!last) return;
+  row.querySelector("span").textContent = t("Continue “{title}”", { title: last.title });
+  row.querySelector("small").textContent = timeLabel(usedAt(last));
+  row.onclick = () => choose(last.id);
+}
+
 function renderThreads() {
   const query = search.value.trim().toLocaleLowerCase();
   // The list stays as it is until the messages have been searched.
@@ -558,7 +580,7 @@ function renderThreads() {
   const next = new Map();
   const row = (thread, hit) => {
     const running = reply(thread.id) && (reply(thread.id).question ? "asks" : "runs");
-    const key = JSON.stringify([thread, hit, thread.id === active, running, asleep(thread), today]);
+    const key = JSON.stringify([thread, hit, threadModel(thread), thread.id === active, running, asleep(thread), today]);
     const old = rows.get(thread.id);
     const item = old?.key === key ? old : { key, node: threadRow(thread, hit) };
     next.set(thread.id, item);
@@ -601,6 +623,7 @@ function renderThreads() {
     if (nav.children[index] !== item) nav.insertBefore(item, nav.children[index] || null);
   }
   waitForSnoozed();
+  showLast();
   find("#results-label").textContent = query ? `${t("Results")} (${count})` : imagesOnly ? t("With screenshots") : t("Threads");
   const empty = find("#no-threads");
   empty.hidden = count > 0;
@@ -728,19 +751,32 @@ function bubble(message) {
 function toBottom() {
   messages.scrollTop = messages.scrollHeight;
   atEnd = true;
+  noteScroll();
 }
 
-const nearBottom = () => messages.scrollHeight - messages.scrollTop - messages.clientHeight < 70;
 let drawn = { id: null, items: [] };
-// A thread read to its end stays there when the window, the zoom or the composer changes size.
+// A thread read to its end stays there while a reply grows and when the window, the zoom or the composer changes size.
 let atEnd = true;
 let lastTop = 0;
+let lastEnd = 0;
+const scrollEnd = () => messages.scrollHeight - messages.clientHeight;
+function noteScroll() {
+  lastEnd = scrollEnd();
+  // macOS can pull the page past its end and lets it spring back.
+  lastTop = Math.min(messages.scrollTop, lastEnd);
+}
 messages.addEventListener("scroll", () => {
-  // A picture that just loaded also leaves room below, but only the user moves up.
-  if (nearBottom()) atEnd = true;
-  else if (messages.scrollTop < lastTop) atEnd = false;
-  lastTop = messages.scrollTop;
+  const { scrollTop } = messages;
+  const end = scrollEnd();
+  // Even the smallest move up is the user's, unless the text got shorter and the page moved with its end.
+  if (scrollTop < lastTop && (end >= lastEnd || scrollTop < end - 1)) atEnd = false;
+  else if (scrollTop > lastTop && end - scrollTop < 70) atEnd = true;
+  noteScroll();
 });
+// The next piece of a reply can arrive before the page starts to move.
+messages.addEventListener("wheel", (event) => {
+  if (event.deltaY < 0 && !event.ctrlKey && messages.scrollTop > 0) atEnd = false;
+}, { passive: true });
 // The thread also opens before its pictures have a height.
 const keepEnd = new ResizeObserver(() => { if (atEnd && transcript.children.length && !find(".found")) toBottom(); });
 keepEnd.observe(messages);
@@ -756,7 +792,7 @@ function renderMessages() {
   find("#title").textContent = conversation?.title || t("New thread");
   updatePreview();
   const same = drawn.id === active;
-  const follow = !same || nearBottom();
+  const follow = !same || atEnd;
   const stored = savedMessages();
   const growingReply = live && { role: "assistant", text: live.text, answers: live.answered, steps: live.steps, question: live.question, live: true };
   const had = same ? drawn.items.filter((item) => !item.live).length : Infinity;
@@ -987,6 +1023,8 @@ document.addEventListener("keydown", (event) => {
     // A reply to this window stays in sight as a small bar.
     return reply()?.sending && !folded() ? fold(true) : void hide();
   }
+  // Escape closes only the dialog or the screenshot that covers the settings.
+  if (event.key === "Escape" && document.querySelector("dialog[open]")) return;
   if (event.key === "Escape" && settingsOpen() && event.target.id !== "shortcut") return closeSettings();
   if (document.querySelector("dialog[open]") || !(apple ? event.metaKey : event.ctrlKey) || event.altKey || event.shiftKey) return;
   switch (event.key.toLowerCase()) {
@@ -1013,7 +1051,7 @@ search.addEventListener("keydown", (event) => {
   }
 });
 find("#cancel").addEventListener("click", stopReply);
-find("#attach").addEventListener("click", () => find("#file").click());
+for (const button of ["#attach", "#empty-attach"]) find(button).addEventListener("click", () => find("#file").click());
 find("#file").addEventListener("change", (event) => {
   const [file] = event.target.files;
   if (file) void addImage(file);
@@ -1044,7 +1082,7 @@ document.addEventListener("paste", (event) => {
   }
 });
 
-for (const button of ["#capture", "#empty-capture"]) {
+for (const button of ["#recapture", "#empty-capture"]) {
   find(button).addEventListener("click", () => ask("begin_capture").catch(showError));
 }
 
@@ -1068,7 +1106,7 @@ if (overlay) {
       showError(error);
     }
   };
-  find("#recapture").onclick = () => ask("begin_capture").catch(showError);
+  setLabel(find("#recapture"), t("Add another region to this thread"));
 }
 
 let drawing = 0;
@@ -1085,7 +1123,7 @@ function drawStream() {
     drawnAt = now;
     const waits = live.text.length - (live.shown || 0);
     live.shown = live.text.length - (waits > 4 ? Math.floor(waits * .7) : 0);
-    const follow = nearBottom();
+    const follow = atEnd;
     if (growing.target !== target) growing = { target, draw: growingMarkdown(target) };
     growing.draw(live.text.slice(0, live.shown));
     if (follow) toBottom();
@@ -1105,6 +1143,7 @@ function startAgain(settings) {
   }
   location.reload();
 }
+document.addEventListener("open-thread", ({ detail: { id, index } }) => choose(id, index));
 document.addEventListener("language-changed", () => startAgain("general"));
 
 await setupDictation(showError);
@@ -1123,7 +1162,7 @@ await event.listen("asc:step", ({ payload }) => {
   if (payload.index > live.steps.length) return void refresh().catch(showError);
   live.steps[payload.index] = payload.step;
   if (active !== payload.conversationId) return;
-  const follow = nearBottom();
+  const follow = atEnd;
   drawSteps();
   if (follow) toBottom();
 });

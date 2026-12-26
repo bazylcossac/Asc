@@ -1,10 +1,12 @@
+#[cfg(windows)]
+use crate::region_windows;
 use crate::{
-    dashboard,
+    dashboard, escape,
     overlay::{self, Area},
     placing,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(target_os = "linux", test))]
 use serde::Deserialize;
 use serde::Serialize;
 use std::{
@@ -16,14 +18,13 @@ use std::{
     },
 };
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+#[cfg(target_os = "linux")]
+use tauri::{WebviewUrl, WebviewWindowBuilder};
 use xcap::image::{DynamicImage, ImageFormat, ImageReader, Limits};
 #[cfg(not(target_os = "macos"))]
-use {
-    std::time::Duration,
-    tauri::{Monitor, WebviewUrl, WebviewWindowBuilder},
-};
+use {std::time::Duration, tauri::Monitor};
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 struct Frame {
     image: DynamicImage,
     preview: String,
@@ -44,7 +45,7 @@ pub struct Selection {
     origin: Mutex<String>,
     /// The windows that made room for the selection. The last one goes back on top.
     hidden: Mutex<Vec<String>>,
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     frame: Mutex<Option<Frame>>,
     result: Mutex<Option<Capture>>,
     error: Mutex<Option<String>>,
@@ -128,7 +129,7 @@ extern "C" {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn frame_at(point: Option<(i32, i32)>) -> Result<Frame, String> {
+fn screen_at(point: Option<(i32, i32)>) -> Result<DynamicImage, String> {
     let monitor = match point {
         Some((x, y)) => xcap::Monitor::from_point(x, y).map_err(|error| error.to_string())?,
         None => xcap::Monitor::all()
@@ -137,14 +138,44 @@ fn frame_at(point: Option<(i32, i32)>) -> Result<Frame, String> {
             .find(|monitor| monitor.is_primary().unwrap_or(false))
             .ok_or("No screen found.")?,
     };
-    let image = DynamicImage::ImageRgba8(monitor.capture_image().map_err(|error| {
+    let image = monitor.capture_image().map_err(|error| {
         format!("Screen capture failed. Check your system’s screen capture permission. {error}")
-    })?);
+    })?;
+    Ok(DynamicImage::ImageRgba8(image))
+}
+
+#[cfg(target_os = "linux")]
+fn frame_at(point: Option<(i32, i32)>) -> Result<Frame, String> {
+    let image = screen_at(point)?;
     let preview = png_data(&image.thumbnail(1600, 1600))?;
     Ok(Frame { image, preview })
 }
 
+/// The screen with the mouse and the mouse itself, or the main screen without a point.
 #[cfg(not(target_os = "macos"))]
+fn pointed_screen(app: &AppHandle) -> Result<(Monitor, Option<(i32, i32)>), String> {
+    let cursor = app.cursor_position().ok();
+    let monitor = cursor.and_then(|point| app.monitor_from_point(point.x, point.y).ok().flatten());
+    let point = cursor
+        .filter(|_| monitor.is_some())
+        .map(|point| (point.x as i32, point.y as i32));
+    monitor
+        .or_else(|| app.primary_monitor().ok().flatten())
+        .map(|monitor| (monitor, point))
+        .ok_or("No screen found.".into())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn crop(image: &DynamicImage, x: u32, y: u32, width: u32, height: u32) -> Result<String, String> {
+    let cropped = image.crop_imm(x, y, width, height);
+    if width.max(height) > 2400 {
+        png_data(&cropped.thumbnail(2400, 2400))
+    } else {
+        png_data(&cropped)
+    }
+}
+
+#[cfg(target_os = "linux")]
 fn surface(app: &AppHandle, monitor: &Monitor) -> Result<(), String> {
     let window =
         WebviewWindowBuilder::new(app, "selection", WebviewUrl::App("selection.html".into()))
@@ -172,6 +203,11 @@ fn surface(app: &AppHandle, monitor: &Monitor) -> Result<(), String> {
     Ok(())
 }
 
+/// The user selects a region now.
+pub fn selecting(app: &AppHandle) -> bool {
+    app.state::<Selection>().busy.load(Ordering::Acquire)
+}
+
 /// Captures for the overlay. Only the desktop window's own button captures for that window.
 pub fn start(app: AppHandle) {
     let origin = overlay::target(&app);
@@ -187,6 +223,8 @@ pub fn start_for(app: AppHandle, origin: String) {
     if state.busy.swap(true, Ordering::AcqRel) {
         return;
     }
+    // From now on Esc cancels the selection, also when cards stay on the screen.
+    escape::sync(&app);
     // The dashboard is a page in the browser, so it has no window to hide.
     let mut windows = if overlay::is_card(&origin) {
         overlay::open_cards(&app)
@@ -242,6 +280,7 @@ fn deliver(
     });
     // Nothing is left to bring back when the selection closes.
     state.busy.store(false, Ordering::Release);
+    escape::sync(app);
     if origin == "main" {
         super::open_chat(app).map_err(|error| error.to_string())?;
         let _ = app.emit_to("main", "asc:capture-ready", ());
@@ -261,7 +300,7 @@ fn deliver(
     overlay::request(app, &origin)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
 fn start_selection(app: AppHandle) {
     // The chat loads while the user selects, so it can appear right after.
     let origin = app.state::<Selection>().origin();
@@ -329,6 +368,47 @@ async fn select_region(
     Ok(data.map(|data| (data, monitor.map(|monitor| (monitor, region)))))
 }
 
+#[cfg(windows)]
+async fn select_region(
+    app: &AppHandle,
+) -> Result<Option<(String, Option<(tauri::Monitor, Area)>)>, String> {
+    let (monitor, point) = pointed_screen(app)?;
+    let state = app.state::<Selection>();
+    if state.hidden.lock().is_ok_and(|hidden| !hidden.is_empty()) {
+        // The closing animation of the hidden windows would be in the picture.
+        tokio::time::sleep(Duration::from_millis(180)).await;
+    }
+    let position = *monitor.position();
+    let selected = tauri::async_runtime::spawn_blocking(move || {
+        let image = screen_at(point)?;
+        let screen = image.as_rgba8().ok_or("Screen capture failed.")?;
+        let region = region_windows::select(screen, (position.x, position.y))?;
+        let Some(region_windows::Region {
+            left,
+            top,
+            right,
+            bottom,
+        }) = region
+        else {
+            return Ok(None);
+        };
+        let size = ((right - left) as u32, (bottom - top) as u32);
+        let data = crop(&image, left as u32, top as u32, size.0, size.1)?;
+        let across = |x: i32| f64::from(x) / f64::from(image.width());
+        let down = |y: i32| f64::from(y) / f64::from(image.height());
+        Ok::<_, String>(Some((
+            data,
+            [across(left), down(top), across(right), down(bottom)],
+        )))
+    })
+    .await
+    .map_err(|error| error.to_string())??;
+    Ok(selected.map(|(data, part)| {
+        let area = overlay::part_of(&monitor, part);
+        (data, Some((monitor, area)))
+    }))
+}
+
 #[cfg(target_os = "macos")]
 fn load_native_capture(path: &Path) -> Result<Option<String>, String> {
     let bytes = match std::fs::read(path) {
@@ -347,17 +427,11 @@ fn load_native_capture(path: &Path) -> Result<Option<String>, String> {
     png_data(&image.thumbnail(2400, 2400)).map(Some)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 fn start_selection(app: AppHandle) {
-    let cursor = app.cursor_position().ok();
-    let geometry = cursor.and_then(|point| app.monitor_from_point(point.x, point.y).ok().flatten());
-    let point = cursor
-        .filter(|_| geometry.is_some())
-        .map(|point| (point.x as i32, point.y as i32));
-    let geometry = geometry.or_else(|| app.primary_monitor().ok().flatten());
-    let Some(geometry) = geometry else {
-        report_error(&app, "No screen found.".into());
-        return;
+    let (geometry, point) = match pointed_screen(&app) {
+        Ok(screen) => screen,
+        Err(error) => return report_error(&app, error),
     };
     let origin = app.state::<Selection>().origin();
     tauri::async_runtime::spawn(async move {
@@ -425,11 +499,12 @@ pub fn dismiss(app: &AppHandle) {
     if !state.busy.swap(false, Ordering::AcqRel) {
         return;
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     if let Ok(mut frame) = state.frame.lock() {
         frame.take();
     }
     restore(app, state.take_hidden());
+    escape::sync(app);
 }
 
 #[tauri::command]
@@ -440,7 +515,7 @@ pub fn begin_capture(window: WebviewWindow) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 #[tauri::command]
 pub fn capture_preview(window: WebviewWindow) -> Result<String, String> {
     if window.label() != "selection" {
@@ -456,7 +531,7 @@ pub fn capture_preview(window: WebviewWindow) -> Result<String, String> {
         .ok_or("Capture has expired.".into())
 }
 
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(target_os = "linux", test))]
 #[derive(Deserialize)]
 pub struct Region {
     left: f64,
@@ -465,7 +540,7 @@ pub struct Region {
     bottom: f64,
 }
 
-#[cfg(any(not(target_os = "macos"), test))]
+#[cfg(any(target_os = "linux", test))]
 impl Region {
     fn pixels(&self, width: u32, height: u32) -> Result<(u32, u32, u32, u32), String> {
         let ratios = [self.left, self.top, self.right, self.bottom];
@@ -486,7 +561,7 @@ impl Region {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 #[tauri::command]
 pub async fn finish_capture(window: WebviewWindow, region: Region) -> Result<(), String> {
     if window.label() != "selection" {
@@ -500,16 +575,10 @@ pub async fn finish_capture(window: WebviewWindow, region: Region) -> Result<(),
         let bounds = region.pixels(image.width(), image.height())?;
         (stored.take().ok_or("Capture has expired.")?, bounds)
     };
-    let data = tauri::async_runtime::spawn_blocking(move || {
-        let cropped = frame.image.crop_imm(x, y, width, height);
-        if width.max(height) > 2400 {
-            png_data(&cropped.thumbnail(2400, 2400))
-        } else {
-            png_data(&cropped)
-        }
-    })
-    .await
-    .map_err(|error| error.to_string())??;
+    let data =
+        tauri::async_runtime::spawn_blocking(move || crop(&frame.image, x, y, width, height))
+            .await
+            .map_err(|error| error.to_string())??;
     if !state.busy.load(Ordering::Acquire) {
         return Err("Capture has expired.".into());
     }
@@ -525,7 +594,7 @@ pub async fn finish_capture(window: WebviewWindow, region: Region) -> Result<(),
     deliver(app, data, place)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "linux")]
 #[tauri::command]
 pub fn cancel_capture(window: WebviewWindow) {
     if window.label() == "selection" {

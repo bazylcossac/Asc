@@ -1,7 +1,7 @@
 //! The chat that floats over other apps, next to the captured region.
 
 use crate::{
-    dictation,
+    dictation, escape,
     glass::{self, Glass},
     store::{NextCapture, Store},
     synced::{self, Place},
@@ -34,7 +34,7 @@ pub const MARGIN: f64 = 14.;
 /// A card with a new screenshot and its questions, without the margin. The user chooses the
 /// place of a card with this size.
 pub const CARD: (f64, f64) = (440., 300.);
-/// A reply needs about this much height, so a lower gap is not used for the card.
+/// A reply needs about this much height, so a card prefers a gap with this much room.
 const REPLY_HEIGHT: f64 = 420.;
 
 /// Screen coordinates in the unit the platform uses for windows, which is points on macOS
@@ -65,6 +65,18 @@ impl Area {
             && other.x < self.right()
             && self.y < other.bottom()
             && other.y < self.bottom()
+    }
+    /// How much of the other area this one covers.
+    fn overlap(&self, other: &Area) -> f64 {
+        let across = self.right().min(other.right()) - self.x.max(other.x);
+        let down = self.bottom().min(other.bottom()) - self.y.max(other.y);
+        across.max(0.) * down.max(0.)
+    }
+    fn contains(&self, other: &Area) -> bool {
+        self.x <= other.x
+            && self.y <= other.y
+            && self.right() >= other.right()
+            && self.bottom() >= other.bottom()
     }
 }
 
@@ -171,6 +183,26 @@ pub fn unit_on(monitor: &Monitor) -> f64 {
     monitor.scale_factor() / pixels_per_unit(monitor.scale_factor())
 }
 
+/// The captured region that a card stands next to.
+#[derive(Clone, Copy)]
+struct Beside {
+    region: Area,
+    /// The free space of its monitor.
+    area: Area,
+    unit: f64,
+    /// The card gets its place when it shows, because only then its real size is known.
+    next: Next,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Next {
+    /// A new card always takes the best place.
+    Place,
+    /// A card that was open moves only when it covers the region.
+    Check,
+    Stay,
+}
+
 #[derive(Clone, Copy, Default)]
 struct Spot {
     area: Area,
@@ -192,6 +224,10 @@ struct Spot {
     aimed: Option<(f64, f64)>,
     /// Which of the user's places this card took. It is free again once the card moves away.
     place: Option<usize>,
+    /// Set until the user drags the card.
+    beside: Option<Beside>,
+    /// The card is above the region, so it grows away from it.
+    up: bool,
 }
 
 impl Spot {
@@ -208,6 +244,8 @@ impl Spot {
             share: None,
             aimed: None,
             place: None,
+            beside: None,
+            up: false,
         }
     }
 
@@ -238,43 +276,124 @@ impl Spot {
         (self.shown.0 + self.margin, self.shown.1 + self.margin)
     }
 
+    /// The card itself, without the room for its shadow.
+    fn card(&self) -> Area {
+        Area {
+            x: self.corner().0,
+            y: self.corner().1,
+            width: self.width - 2. * self.margin,
+            height: self.height - 2. * self.margin,
+        }
+    }
+
     fn reserved(&self) -> (f64, f64) {
         self.aimed.unwrap_or_else(|| self.corner())
     }
 
-    /// The side of the region with room for the card, or the corner farthest from the region.
-    fn beside(region: Area, area: Area, unit: f64) -> Self {
-        let (width, height, reply) = (WIDTH * unit, HEIGHT * unit, REPLY_HEIGHT * unit);
+    /// A side of the region with room for a window of this size. Only when no side has it, the
+    /// card covers a part of the region, from the corner where that part is the smallest.
+    fn beside(beside: Beside, (width, height): (f64, f64), margin: f64) -> Self {
+        let Beside {
+            region, area, unit, ..
+        } = beside;
         let top = region.y.min(area.bottom() - height).max(area.y);
+        let start = region.x.min(area.right() - width).max(area.x);
+        let below = area.bottom() - region.bottom() - GAP;
+        let above = region.y - GAP - area.y;
+        let reply = height.max(REPLY_HEIGHT * unit);
+        let mut up = false;
         let (x, y) = if region.right() + GAP + width <= area.right() {
             (region.right() + GAP, top)
         } else if region.x - GAP - width >= area.x {
             (region.x - GAP - width, top)
-        } else if region.bottom() + GAP + reply <= area.bottom() {
-            let x = region.x.min(area.right() - width).max(area.x);
-            (x, region.bottom() + GAP)
+        } else if below >= reply || (below >= height && below >= above) {
+            (start, region.bottom() + GAP)
+        } else if above >= height {
+            up = true;
+            (start, region.y - GAP - height)
         } else {
-            let left = region.x + region.width / 2. > area.x + area.width / 2.;
-            let above = region.y + region.height / 2. > area.y + area.height / 2.;
-            (
-                if left { area.x } else { area.right() - width },
-                if above {
-                    area.y
-                } else {
-                    area.bottom() - height
-                },
-            )
+            let (left, right) = (area.x, area.right() - width);
+            let (top, bottom) = (area.y, area.bottom() - height);
+            let middle = (region.x + region.width / 2., region.y + region.height / 2.);
+            // The corner farthest from the region is first, and wins when all cover the same.
+            let xs = if middle.0 > area.x + area.width / 2. {
+                [left, right]
+            } else {
+                [right, left]
+            };
+            let ys = if middle.1 > area.y + area.height / 2. {
+                [top, bottom]
+            } else {
+                [bottom, top]
+            };
+            let covered = |(x, y): &(f64, f64)| {
+                let window = Area {
+                    x: *x,
+                    y: *y,
+                    width,
+                    height,
+                };
+                window.overlap(&region)
+            };
+            [(0, 0), (1, 0), (0, 1), (1, 1)]
+                .map(|(x, y)| (xs[x], ys[y]))
+                .into_iter()
+                .min_by(|one, other| covered(one).total_cmp(&covered(other)))
+                .unwrap_or((right, bottom))
         };
-        Self::new(area, (x, y), (width, height), MARGIN * unit)
+        Self {
+            beside: Some(beside),
+            up,
+            ..Self::new(area, (x, y), (width, height), margin)
+        }
     }
 
-    /// Keeps the title bar of another card in sight. Cards step right and down while they fit.
-    /// `others` are the corners of the cards.
-    fn apart_from(mut self, others: &[(f64, f64)], step: f64) -> Self {
+    fn covers_region(&self) -> bool {
+        self.beside
+            .is_some_and(|beside| self.card().meets(&beside.region))
+    }
+
+    /// The card is about to show with its real size. `others` are the corners of the cards.
+    fn arrive(&mut self, others: &[(f64, f64)], step: f64) {
+        let Some(mut beside) = self.beside else {
+            return;
+        };
+        let next = std::mem::replace(&mut beside.next, Next::Stay);
+        self.beside = Some(beside);
+        if next == Next::Place || (next == Next::Check && self.covers_region()) {
+            let size = (self.width, self.height);
+            *self = Self::beside(beside, size, self.margin).apart_from(others, step);
+        }
+    }
+
+    /// Keeps the title bar of another card in sight. Cards step right and down while they fit,
+    /// and in another direction when that covers the region. `others` are the corners of the
+    /// cards.
+    fn apart_from(self, others: &[(f64, f64)], step: f64) -> Self {
         let room = step * others.len() as f64;
         let sign = |end: f64, limit: f64| if end + room > limit { -step } else { step };
         let right = sign(self.x + self.width, self.area.right());
         let down = sign(self.y + self.height, self.area.bottom());
+        let first = self.stepped((right, down), others, step);
+        if !first.covers_region() {
+            return first;
+        }
+        [
+            (-right, down),
+            (right, -down),
+            (-right, -down),
+            (0., down),
+            (0., -down),
+            (right, 0.),
+            (-right, 0.),
+        ]
+        .map(|by| self.stepped(by, others, step))
+        .into_iter()
+        .find(|spot| !spot.covers_region() && spot.area.contains(&spot.card()))
+        .unwrap_or(first)
+    }
+
+    fn stepped(mut self, (right, down): (f64, f64), others: &[(f64, f64)], step: f64) -> Self {
         // Each card can be in the way once.
         for _ in others {
             let covers = |(x, y): &(f64, f64)| {
@@ -292,13 +411,7 @@ impl Spot {
 
     /// A card that is already open stays, unless the new region is under it.
     fn clear_of(&self, region: &Area, area: &Area) -> bool {
-        let card = Area {
-            x: self.corner().0,
-            y: self.corner().1,
-            width: self.width - 2. * self.margin,
-            height: self.height - 2. * self.margin,
-        };
-        self.area.meets(area) && !card.meets(region)
+        self.area.meets(area) && !self.card().meets(region)
     }
 
     /// Fits a new size on the screen. The right edge stays, so the button under the cursor
@@ -317,8 +430,17 @@ impl Spot {
             self.x += left * (self.width - width);
             self.y += above * (self.height - height);
         } else if (width - self.width).abs() > 0.01 {
+            let right_of = |beside: &Beside| self.corner().0 >= beside.region.right();
+            let region = self.beside.filter(right_of);
             self.x = self.shown.0 + self.width - width;
             self.y = self.shown.1;
+            // A card that gets wider, as after a zoom, does not grow over the region.
+            if let Some(Beside { region, .. }) = region {
+                self.x = self.x.max(region.right() + GAP);
+            }
+        }
+        if self.up {
+            self.y += self.height - height;
         }
         self.width = width;
         self.height = height;
@@ -340,14 +462,11 @@ impl Spot {
             (self.x, self.y) = position;
             self.shown = position;
             if let Some(room) = room {
-                self.area = room.with(Area {
-                    x: self.corner().0,
-                    y: self.corner().1,
-                    width: self.width - 2. * self.margin,
-                    height: self.height - 2. * self.margin,
-                });
+                self.area = room.with(self.card());
             }
             self.place = None;
+            self.beside = None;
+            self.up = false;
             self.share = None;
             self.aimed = None;
             self.edges = true;
@@ -360,6 +479,8 @@ struct Card {
     spot: Spot,
     /// Set when the page should show itself without a capture.
     requested: bool,
+    /// Only a small bar is on the screen.
+    folded: bool,
     /// The threads last asked from here. Their questions belong here too.
     threads: HashSet<Uuid>,
     /// Grows with each use, so the largest number is the card used last.
@@ -425,6 +546,11 @@ pub fn open_cards(app: &AppHandle) -> Vec<WebviewWindow> {
     let state = app.state::<Overlay>();
     cards.sort_by_key(|window| state.card(window.label(), |card| card.used));
     cards
+}
+
+pub fn is_folded(app: &AppHandle, label: &str) -> bool {
+    let state = app.state::<Overlay>();
+    state.card(label, |card| card.folded).unwrap_or(false)
 }
 
 /// The first card that is not on the screen. Closed cards stay loaded and serve again.
@@ -737,6 +863,16 @@ pub fn start_on(app: &AppHandle, screen: usize, (left, above): (f64, f64)) -> Pl
     place_on(screen, room.whole, corner, unit)
 }
 
+/// The other cards on the screen.
+fn other_spots(app: &AppHandle, label: &str) -> Vec<Spot> {
+    let state = app.state::<Overlay>();
+    open_cards(app)
+        .iter()
+        .filter(|window| window.label() != label)
+        .filter_map(|window| state.card(window.label(), |card| card.spot))
+        .collect()
+}
+
 /// Reserves a place that the user chose, or else the one next to `region`. A card that is
 /// already `open` stays if it can.
 pub fn aim(app: &AppHandle, label: &str, monitor: &Monitor, region: Option<Area>, open: bool) {
@@ -747,11 +883,7 @@ pub fn aim(app: &AppHandle, label: &str, monitor: &Monitor, region: Option<Area>
         .settings()
         .map(|settings| settings.synced.places())
         .unwrap_or_default();
-    let others: Vec<_> = open_cards(app)
-        .iter()
-        .filter(|window| window.label() != label)
-        .filter_map(|window| state.card(window.label(), |card| card.spot))
-        .collect();
+    let others = other_spots(app, label);
     let taken: Vec<_> = others.iter().map(|spot| spot.place).collect();
     let (mut spot, unit) = if let Some((index, place)) = next_place(&places, &taken) {
         // A screen that is not connected leaves the one with the region.
@@ -763,7 +895,13 @@ pub fn aim(app: &AppHandle, label: &str, monitor: &Monitor, region: Option<Area>
     } else {
         let unit = unit_on(monitor);
         let spot = if let Some(region) = region {
-            Spot::beside(region, area, unit)
+            let beside = Beside {
+                region,
+                area,
+                unit,
+                next: Next::Place,
+            };
+            Spot::beside(beside, (WIDTH * unit, HEIGHT * unit), MARGIN * unit)
         } else {
             // Without a region the card opens in the corner next to the menu bar.
             let size = (WIDTH * unit, HEIGHT * unit);
@@ -788,6 +926,12 @@ pub fn aim(app: &AppHandle, label: &str, monitor: &Monitor, region: Option<Area>
                 || region.is_some_and(|region| card.spot.clear_of(&region, &area)));
         if !stays {
             card.spot = spot;
+        } else if let Some(beside) = spot.beside {
+            // The new screenshot makes the card larger.
+            card.spot.beside = Some(Beside {
+                next: Next::Check,
+                ..beside
+            });
         }
         stays
     });
@@ -860,6 +1004,7 @@ pub fn fit_overlay(
     height: f64,
     margin: f64,
     reveal: bool,
+    folded: bool,
     glass: Option<Glass>,
 ) -> Result<(), String> {
     require_card(&window)?;
@@ -879,15 +1024,22 @@ pub fn fit_overlay(
         };
         let unit = scale / pixels_per_unit(scale);
         let state = window.state::<Overlay>();
+        let others: Vec<_> = if reveal {
+            let spots = other_spots(window.app_handle(), window.label());
+            spots.iter().map(Spot::reserved).collect()
+        } else {
+            Vec::new()
+        };
         let place = state.card(window.label(), |card| {
             if let Some((position, room)) = moved {
                 card.spot.follow(position, room);
             }
-            let shown = card.spot.fit(width * unit, height * unit, margin * unit);
+            card.spot.fit(width * unit, height * unit, margin * unit);
             if reveal {
+                card.spot.arrive(&others, STEP * unit);
                 card.spot.share = None;
             }
-            shown
+            card.spot.shown
         });
         let Some((x, y)) = place else {
             return Ok(());
@@ -900,6 +1052,12 @@ pub fn fit_overlay(
     if reveal {
         window.state::<Overlay>().touch(window.label());
         show(&window).map_err(|error| error.to_string())?;
+    }
+    let before = window.state::<Overlay>().card(window.label(), |card| {
+        std::mem::replace(&mut card.folded, folded)
+    });
+    if reveal || before != Some(folded) {
+        escape::sync(window.app_handle());
     }
     Ok(())
 }
@@ -917,7 +1075,9 @@ pub fn overlay_requested(window: WebviewWindow) -> bool {
 pub fn hide_overlay(window: WebviewWindow) -> Result<(), String> {
     require_card(&window)?;
     dictation::leave(window.app_handle(), window.label());
-    window.hide().map_err(|error| error.to_string())
+    window.hide().map_err(|error| error.to_string())?;
+    escape::sync(window.app_handle());
+    Ok(())
 }
 
 /// The card after this one, or before it. The order does not depend on which was used last.
@@ -963,6 +1123,7 @@ pub async fn open_in_app(window: WebviewWindow, handoff: Value) -> Result<(), St
         .map_err(|error| error.to_string())? = Some(handoff);
     dictation::leave(app, window.label());
     window.hide().map_err(|error| error.to_string())?;
+    escape::sync(app);
     super::open_chat(app).map_err(|error| error.to_string())?;
     app.emit_to("main", "asc:handoff", ())
         .map_err(|error| error.to_string())
@@ -1010,7 +1171,16 @@ mod tests {
             width,
             height,
         };
-        Spot::beside(region, SCREEN, 1.)
+        Spot::beside(near(region), (WIDTH, HEIGHT), MARGIN)
+    }
+
+    fn near(region: Area) -> Beside {
+        Beside {
+            region,
+            area: SCREEN,
+            unit: 1.,
+            next: Next::Place,
+        }
     }
 
     #[test]
@@ -1024,6 +1194,99 @@ mod tests {
         // Nothing fits next to a full screen, so the card takes a corner.
         let spot = beside(0., 0., 1440., 900.);
         assert_eq!((spot.x, spot.y), (1440. - WIDTH, 900. - HEIGHT));
+    }
+
+    /// On a Full HD screen with a taskbar.
+    #[test]
+    fn a_card_covers_the_region_only_when_no_side_has_room() {
+        let area = Area {
+            x: 0.,
+            y: 0.,
+            width: 1920.,
+            height: 1032.,
+        };
+        for zoom in [0.5, 1., 1.25, 1.5, 2.] {
+            let (width, height) = (WIDTH * zoom, 330. * zoom);
+            let margin = MARGIN * zoom;
+            for size in [(40., 40.), (300., 200.), (900., 500.), (1700., 300.)] {
+                for (left, above) in (0..=10).flat_map(|x| (0..=10).map(move |y| (x, y))) {
+                    let region = Area {
+                        x: f64::from(left) / 10. * (area.width - size.0),
+                        y: f64::from(above) / 10. * (area.height - size.1),
+                        width: size.0,
+                        height: size.1,
+                    };
+                    let beside = Beside {
+                        area,
+                        ..near(region)
+                    };
+                    // The place before the real size is known, and then the one on the screen.
+                    let mut spot = Spot::beside(beside, (WIDTH, HEIGHT), MARGIN);
+                    spot.fit(width, height, margin);
+                    spot.arrive(&[], STEP);
+                    let across = area.width - region.right();
+                    let down = area.height - region.bottom();
+                    let room =
+                        across.max(region.x) >= width + GAP || down.max(region.y) >= height + GAP;
+                    assert!(area.contains(&spot.card()));
+                    assert!(!room || !spot.covers_region(), "{zoom} {region:?}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_card_next_to_the_region_does_not_grow_over_it() {
+        // To the right of it, folding keeps the right edge and a zoom moves it.
+        let mut spot = beside(100., 200., 200., 100.);
+        spot.arrive(&[], STEP);
+        let right = spot.x + WIDTH;
+        assert_eq!(spot.fit(200., 56., MARGIN).0 + 200., right);
+        assert_eq!(spot.fit(WIDTH, 400., MARGIN).0, 304.);
+        assert_eq!(spot.fit(700., 600., MARGIN).0, 304.);
+        // Above it, a reply grows up.
+        let mut spot = beside(20., 600., 1400., 280.);
+        spot.arrive(&[], STEP);
+        assert_eq!(spot.y + HEIGHT, 596.);
+        assert_eq!(spot.fit(WIDTH, 500., MARGIN).1 + 500., 596.);
+        assert!(!spot.covers_region());
+        // Dragged by the user, it is like any other card.
+        spot.follow((300., 300.), None);
+        assert_eq!(spot.fit(WIDTH, 550., MARGIN), (300., 300.));
+    }
+
+    #[test]
+    fn an_open_card_moves_only_when_it_would_cover_the_new_region() {
+        let mut open = beside(100., 200., 200., 100.);
+        let check = |x, y| Beside {
+            next: Next::Check,
+            ..near(Area {
+                x,
+                y,
+                width: 200.,
+                height: 100.,
+            })
+        };
+        open.beside = Some(check(1000., 600.));
+        let before = open.shown;
+        open.fit(WIDTH, 300., MARGIN);
+        open.arrive(&[], STEP);
+        assert_eq!(open.shown, before);
+        // With one more screenshot it reaches the region below it.
+        open.beside = Some(check(400., 480.));
+        open.fit(WIDTH, 400., MARGIN);
+        assert!(open.covers_region());
+        open.arrive(&[], STEP);
+        assert!(!open.covers_region());
+    }
+
+    #[test]
+    fn a_step_away_from_another_card_does_not_cover_the_region() {
+        // The card is on the left, so a step to the right would.
+        let first = beside(900., 200., 500., 300.);
+        let next = beside(900., 200., 500., 300.).apart_from(&[first.corner()], STEP);
+        assert!(!next.covers_region());
+        assert_eq!(next.shown, (first.x - STEP, first.y + STEP));
     }
 
     #[test]

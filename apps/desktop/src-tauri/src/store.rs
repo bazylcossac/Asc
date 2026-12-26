@@ -10,7 +10,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use std::{
     fs,
     io::Write,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Mutex,
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -70,8 +70,12 @@ pub struct Settings {
     /// The choice of versions before it followed the account. `synced` has the current one.
     #[serde(default)]
     pub next_capture: NextCapture,
+    /// The last icon recognized by older versions of Asc.
     #[serde(default)]
     pub app_icon: AppIcon,
+    /// Keep Dark and Light separate so older versions can still read app_icon.
+    #[serde(default)]
+    pub plain_icon: Option<AppIcon>,
     /// The language of the last page, so the menu has it before a page loads.
     #[serde(default)]
     pub language: Language,
@@ -89,6 +93,7 @@ impl Default for Settings {
             hold_delay: default_hold_delay(),
             next_capture: NextCapture::default(),
             app_icon: AppIcon::default(),
+            plain_icon: None,
             language: Language::default(),
             autostart_offered: false,
             synced: Synced::default(),
@@ -152,12 +157,35 @@ pub struct Data {
 }
 
 const MAX_SNOOZE_HOURS: u64 = 7 * 24;
+/// The user can open this folder, so it has a readable name.
+const SCREENSHOTS: &str = "Screenshots";
+/// Its name up to version 0.8.0.
+const OLD_SCREENSHOTS: &str = "images";
 
 /// Seconds since 1970.
 pub fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |time| time.as_secs())
+}
+
+/// Moves the pictures one by one, because an older version that ran in between can leave some
+/// in both folders. What fails stays for the next start.
+fn move_old_screenshots(root: &Path) -> std::io::Result<()> {
+    let old = root.join(OLD_SCREENSHOTS);
+    let files = match fs::read_dir(&old) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        files => files?,
+    };
+    for file in files {
+        let file = file?;
+        let target = root.join(SCREENSHOTS).join(file.file_name());
+        if !target.exists() {
+            fs::rename(file.path(), target)?;
+        }
+    }
+    // Only an empty folder goes away.
+    fs::remove_dir(old)
 }
 
 pub struct Store {
@@ -169,7 +197,10 @@ pub struct Store {
 
 impl Store {
     pub fn load(root: PathBuf) -> Result<Self, String> {
-        fs::create_dir_all(root.join("images")).map_err(|error| error.to_string())?;
+        fs::create_dir_all(root.join(SCREENSHOTS)).map_err(|error| error.to_string())?;
+        if let Err(error) = move_old_screenshots(&root) {
+            eprintln!("Asc could not move every screenshot to its new folder: {error}");
+        }
         let path = root.join("conversations.json");
         let mut notice = None;
         let data = match fs::read(&path) {
@@ -205,7 +236,11 @@ impl Store {
     }
 
     pub fn image_path(&self, id: Uuid) -> PathBuf {
-        self.root.join("images").join(format!("{id}.png"))
+        self.screenshots().join(format!("{id}.png"))
+    }
+
+    pub fn screenshots(&self) -> PathBuf {
+        self.root.join(SCREENSHOTS)
     }
 
     pub fn workspace(&self) -> PathBuf {
@@ -445,6 +480,22 @@ mod tests {
         );
         store.edit_thread(id, None, None, Some(0)).unwrap();
         assert_eq!(store.read().unwrap().conversations[0].snoozed_until, None);
+    }
+
+    #[test]
+    fn screenshots_of_older_versions_move_to_the_new_folder() {
+        let directory = tempfile::tempdir().unwrap();
+        let old = directory.path().join(OLD_SCREENSHOTS);
+        let [first, second] = [Uuid::new_v4(), Uuid::new_v4()];
+        // The second start follows an older version that made its folder again.
+        for id in [first, second] {
+            fs::create_dir_all(&old).unwrap();
+            fs::write(old.join(format!("{id}.png")), b"png").unwrap();
+            let store = Store::load(directory.path().into()).unwrap();
+            assert_eq!(fs::read(store.image_path(id)).unwrap(), b"png");
+            assert!(store.image_path(first).exists());
+            assert!(!old.exists());
+        }
     }
 
     #[test]

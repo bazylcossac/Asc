@@ -16,14 +16,15 @@ const changes: [string, string][] = [
   [`<link rel="stylesheet" href="style.css">`, `<link rel="stylesheet" href="style.css">\n    <link rel="stylesheet" href="web.css">`],
   [`<script src="startup.js"></script>`, `<script src="web.js"></script>\n    <script src="startup.js"></script>`],
   [`<section data-panel="account" hidden>
-          <h2>Account</h2>`, `<section data-panel="account" hidden>
-          <h2>Account</h2>
+          <h2>Account and data</h2>`, `<section data-panel="account" hidden>
+          <h2>Account and data</h2>
           <div id="account" class="accounts"></div>`],
   [`<main class="workspace chat-only">`, `<main class="workspace chat-only">\n        <div id="extension-notice" class="extension-notice" role="status" hidden></div>\n        <section id="bridge" class="bridge" aria-live="polite"></section>`],
   [`<legend>App icon</legend>`, `<legend>Picture</legend>`],
 ];
 
-let html = await readFile(join(source, "index.html"), "utf8");
+// Git can check the page out with the line ends of Windows.
+let html = (await readFile(join(source, "index.html"), "utf8")).replaceAll("\r\n", "\n");
 for (const [from, to] of changes) {
   // A silent miss would publish a dashboard that cannot connect.
   if (html.split(from).length !== 2)

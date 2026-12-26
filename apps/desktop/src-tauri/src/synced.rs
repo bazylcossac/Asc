@@ -6,7 +6,7 @@
 //! server. The last change of each setting wins. Shortcuts and the like stay on the computer.
 
 use crate::{
-    account,
+    account, app_icon,
     store::{NextCapture, Provider, Settings, Store},
 };
 use serde::{Deserialize, Serialize};
@@ -180,6 +180,17 @@ pub fn first_look(settings: &Settings) -> String {
 
 /// Saves a change of these settings and shows it in every window and open dashboard.
 pub fn update(app: &AppHandle, change: impl FnOnce(&mut Synced)) -> Result<Synced, String> {
+    let (before, after) = replace(app, change)?;
+    if before.theme() != after.theme() {
+        if let Err(error) = app_icon::follow_theme(app) {
+            eprintln!("The app icon does not match the theme: {error}");
+        }
+    }
+    Ok(after)
+}
+
+/// Returns the settings before and after the change.
+fn replace(app: &AppHandle, change: impl FnOnce(&mut Synced)) -> Result<(Synced, Synced), String> {
     // A window and the account can change different settings at the same moment.
     static CHANGING: Mutex<()> = Mutex::new(());
     let _changing = CHANGING.lock().map_err(|error| error.to_string())?;
@@ -197,12 +208,18 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut Synced)) -> Result<Synce
     if after.values != before.values {
         let _ = app.emit("asc:settings", &after.values);
     }
-    Ok(after)
+    Ok((before, after))
 }
 
 pub fn save(app: &AppHandle, values: Values, adopted: bool) -> Result<Synced, String> {
     let mut result = Ok(());
-    let saved = update(app, |synced| result = synced.change(values, adopted))?;
+    let change = |synced: &mut Synced| result = synced.change(values, adopted);
+    let saved = if adopted {
+        // The page had this theme before, so the user's icon stays.
+        replace(app, change)?.1
+    } else {
+        update(app, change)?
+    };
     result?;
     account::sync(app);
     Ok(saved)

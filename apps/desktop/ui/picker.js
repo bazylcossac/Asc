@@ -1,5 +1,5 @@
 import { t } from "./i18n.js";
-import { cardBottom, fit, overlay } from "./overlay.js";
+import { fit, menuArea, overlay, roomOver } from "./overlay.js";
 import { canSend, effortName, formatCost, formatTokens, icon, info, limitRows, logo, meter, modelName, modelOf, node, planName, providerName, providers } from "./providers.js";
 import { onSynced, saveSetting } from "./synced.js";
 
@@ -20,22 +20,20 @@ export function setupPicker(options) {
 }
 
 function place(panel, trigger) {
+  panel.style.maxHeight = "none";
+  const height = roomOver(trigger, 8, panel.offsetHeight);
+  panel.style.maxHeight = `${height}px`;
   const box = trigger.getBoundingClientRect();
-  panel.style.bottom = `${window.innerHeight - box.top + 8}px`;
+  const area = menuArea();
   panel.style.left = "0px";
   const left = panel.dataset.align === "end" ? box.right - panel.offsetWidth : box.left;
-  panel.style.left = `${Math.max(8, Math.min(left, window.innerWidth - panel.offsetWidth - 8))}px`;
-  panel.style.maxHeight = `${box.top - 16}px`;
+  panel.style.left = `${Math.max(area.left, Math.min(left, area.right - panel.offsetWidth))}px`;
   // The panel grows out of its trigger.
   const origin = box.left + box.width / 2 - panel.offsetLeft;
   panel.style.transformOrigin = `${origin}px 100%`;
-  if (!overlay) return;
-  // A short card has no room above its controls, so the menu opens under it and the window grows.
-  panel.style.bottom = "auto";
-  panel.style.maxHeight = "none";
-  const above = box.top - panel.offsetHeight - 8;
-  panel.style.top = `${above >= 8 ? above : cardBottom() + 6}px`;
-  if (above < 8) panel.style.transformOrigin = `${origin}px 0`;
+  // The window of a card can still change its height, so its bottom is no fixed line.
+  panel.style.bottom = overlay ? "auto" : `${window.innerHeight - box.top + 8}px`;
+  if (overlay) panel.style.top = `${box.top - 8 - panel.offsetHeight}px`;
   fit();
 }
 
@@ -149,7 +147,7 @@ export function renderModels() {
       open.type = "button";
       open.onclick = () => {
         popup.hidePopover();
-        document.dispatchEvent(new CustomEvent("open-settings", { detail: "providers" }));
+        document.dispatchEvent(new CustomEvent("open-settings", { detail: "models" }));
       };
       empty.append(open);
     }

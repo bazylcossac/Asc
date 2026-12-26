@@ -71,7 +71,7 @@ Search every message, pin a thread, or snooze it until later. The panel on the r
 
 ### Ten themes
 
-Dark, light, and eight landscapes, each with its own app icon.
+All ten themes have their own landscape and app icon. Dark pairs a full moon with a still lake, and Light opens onto a misty valley.
 
 ![Asc in the Aurora, Sunset, Coast and light themes](docs/assets/screenshots/themes.webp)
 
@@ -94,14 +94,14 @@ Dark, light, and eight landscapes, each with its own app icon.
    | Windows 10 or 11, x64 | `-setup.exe` |
    | Linux x64 | `.deb` or `.AppImage` |
 
-2. Open Asc, go to **Settings → Providers**, and choose **Sign in** next to Codex or Claude Code. **Install** adds the official CLI if you do not have it yet.
+2. Open Asc, go to **Settings → Models and limits**, and choose **Sign in** next to Codex or Claude Code. **Install** adds the official CLI if you do not have it yet.
 
 The packages have no Apple or Microsoft certificate yet, so your system may warn you when you first open one. On macOS, close the warning, then choose **System Settings → Privacy & Security → Open Anyway**. On Windows, choose **More info → Run anyway**.
 
 ## Privacy
 
 - Your threads and screenshots are saved on your computer.
-- A screenshot goes to Codex or Claude Code when you attach it to a new thread, so a small model can suggest questions. Turn off **Settings → Suggest questions** to send it only with your message.
+- A screenshot goes to Codex or Claude Code when you attach it to a new thread, so a small model can suggest questions. Turn off **Settings → Capture → Suggest questions** to send it only with your message.
 - After the first reply, the beginning of your question and of the reply goes to a small model of the same provider, which writes a short title for the thread.
 - You choose what Codex or Claude Code may do when you start a thread in Asc Desktop. The thread keeps that choice, and new threads start with your last one. **Chat only** is the first default and cannot run commands or read your files. **Ask every time** shows you each command, file and change, and does it only when you allow it. **Full access** runs commands, changes files and uses the network without asking you first.
 - Every reply lists the commands, file changes and other actions behind it. The list stays in the thread on your computer.

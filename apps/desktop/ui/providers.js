@@ -222,8 +222,8 @@ export function setupRow(key) {
   return row;
 }
 
-/** Shows how a provider is connected, and with `usage` also what is left of its plan. */
-function accountCard(key, usage) {
+/** Shows how a provider is connected and what is left of its plan. */
+function accountCard(key) {
   const { state, version, plan, limits } = info(key);
   const card = node("section", "card account-card");
   card.dataset.provider = key;
@@ -240,7 +240,7 @@ function accountCard(key, usage) {
     connected: t("Signed in with {account}", { account: accountNames[key] }),
   }[state]);
   const identity = node("div", "", title);
-  if (state !== "connected" || !usage) identity.append(line);
+  if (state !== "connected") identity.append(line);
   const head = node("div", "account-head", logo(key), identity);
   head.append(...setupButtons(key));
   card.append(head);
@@ -253,7 +253,7 @@ function accountCard(key, usage) {
   if (["missing", "signedOut", "otherAuth", "unavailable"].includes(state) && !installing.has(key)) {
     card.append(otherWay(key, state));
   }
-  if (state === "connected" && usage) {
+  if (state === "connected") {
     card.append(limits?.length
       ? node("div", "limits", ...limits.map(limitDetail))
       : node("p", "muted small", t("{provider} did not report limits. Update the CLI and check again.", { provider: names[key] })));
@@ -276,8 +276,7 @@ function accountCard(key, usage) {
 }
 
 export function renderAccounts() {
-  find("#accounts").replaceChildren(...providers.map((key) => accountCard(key, true)));
-  find("#connections").replaceChildren(...providers.map((key) => accountCard(key, false)));
+  find("#accounts").replaceChildren(...providers.map(accountCard));
   const refresh = find("#refresh");
   refresh.disabled = isChecking();
   const time = checkedAt && new Date(checkedAt).toLocaleTimeString(locale(), { hour: "2-digit", minute: "2-digit" });

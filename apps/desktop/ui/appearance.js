@@ -6,7 +6,7 @@ const find = (selector) => document.querySelector(selector);
 const root = document.documentElement;
 const reduced = matchMedia("(prefers-reduced-motion: reduce)");
 /** Every scene has an app icon, a picture and a theme. */
-export const scenes = ["meadow", "fireflies", "sunset", "aurora", "canyon", "glacier", "sakura", "coast"];
+export const scenes = ["dark", "light", "meadow", "fireflies", "sunset", "aurora", "canyon", "glacier", "sakura", "coast"];
 /** The dashboard of the website. It has no app icon, so the user picks only the picture. */
 export const inBrowser = root.classList.contains("web");
 export const titled = (name) => t(name[0].toUpperCase() + name.slice(1));
@@ -38,20 +38,19 @@ export function slide(parts, change) {
 
 const options = find("#theme-options");
 /** What the last visit showed, until the settings arrive. */
-export const lastIcon = () => localStorage.getItem("lastIcon") || localStorage.getItem("appIcon") || scenes[0];
+export const lastIcon = () => localStorage.getItem("lastIcon") || localStorage.getItem("appIcon") || "meadow";
 let appIcon = lastIcon();
 let shown = appIcon;
 export const currentScene = () => shown;
 
-/** Light, Dark and custom combinations use the app icon's landscape. */
+/** Only an explicit picture override replaces the theme's landscape. */
 export function showScene(next = appIcon) {
   appIcon = next;
   const theme = root.dataset.theme;
   shown = scenes.includes(theme) && localStorage.getItem("iconSceneTheme") !== theme ? theme : appIcon;
+  root.dataset.scene = shown;
   root.style.setProperty("--scene", `url("scenes/${shown}.webp")`);
-  for (const button of find("#icon-options").children) {
-    button.setAttribute("aria-pressed", String(button.value === (inBrowser ? shown : appIcon)));
-  }
+  document.dispatchEvent(new Event("scene-changed"));
 }
 
 function showTheme() {
@@ -71,14 +70,11 @@ export function setTheme(theme) {
   else apply();
 }
 
-for (const theme of ["dark", "light", ...scenes]) {
-  let picture = node("span", "theme-lines", node("i"), node("i"));
-  if (scenes.includes(theme)) {
-    picture = node("img");
-    picture.src = `scenes/${theme}.webp`;
-    picture.alt = "";
-    picture.loading = "lazy";
-  }
+for (const theme of scenes) {
+  const picture = node("img");
+  picture.src = `scenes/${theme}.webp`;
+  picture.alt = "";
+  picture.loading = "lazy";
   const preview = node("span", "theme-preview",
     node("span", "theme-side", node("i"), node("i"), node("i")),
     node("span", "theme-chat", picture, node("span", "theme-write", node("i"))));
@@ -86,7 +82,7 @@ for (const theme of ["dark", "light", ...scenes]) {
   const button = node("button", "theme-option", preview, titled(theme));
   button.type = "button";
   button.value = theme;
-  if (scenes.includes(theme)) button.title = t("Right-click to use the icon only");
+  if (!inBrowser) button.title = t("Right-click to use the icon only");
   button.onclick = () => setTheme(theme);
   options.append(button);
 }
@@ -95,11 +91,7 @@ showTheme();
 /** Takes over a theme or zoom chosen in the other window. */
 export function syncLook() {
   root.dataset.theme = localStorage.getItem("theme") || "dark";
-  const next = Number(localStorage.getItem("zoom")) || 1;
-  if (next === zoom) return;
-  zoom = next;
-  window.__TAURI__.webview.getCurrentWebview().setZoom(zoom).catch(() => {});
-  showZoom();
+  syncZoom();
 }
 
 onSynced(["theme"], () => {
@@ -109,28 +101,41 @@ onSynced(["theme"], () => {
 
 const levels = [.5, .67, .75, .8, .9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 const bar = find("#zoom-bar");
-let zoom = Number(localStorage.getItem("zoom")) || 1;
+/** The desktop window and the chat over other apps have their own zoom. */
+const ownZoom = root.classList.contains("overlay") ? "overlayZoom" : "zoom";
+const zoomOf = (name) => Number(localStorage.getItem(name)) || 1;
+/** The settings change the zoom of both. Every other control belongs to its window. */
+const zoomFor = (control) => control.closest("[data-zoom-of]")?.dataset.zoomOf || ownZoom;
+let zoom = zoomOf(ownZoom);
 let hiding;
 
 function showZoom() {
   root.style.setProperty("--zoom", zoom);
   // The bar stays put under the pointer while the view around it changes size.
   bar.style.zoom = 1 / zoom;
-  for (const output of document.querySelectorAll("[data-zoom=value]")) output.textContent = Math.round(zoom * 100) + "%";
-  for (const button of document.querySelectorAll("[data-zoom=out]")) button.disabled = zoom <= levels[0];
-  for (const button of document.querySelectorAll("[data-zoom=in]")) button.disabled = zoom >= levels.at(-1);
+  for (const output of document.querySelectorAll("[data-zoom=value]")) output.textContent = Math.round(zoomOf(zoomFor(output)) * 100) + "%";
+  for (const button of document.querySelectorAll("[data-zoom=out]")) button.disabled = zoomOf(zoomFor(button)) <= levels[0];
+  for (const button of document.querySelectorAll("[data-zoom=in]")) button.disabled = zoomOf(zoomFor(button)) >= levels.at(-1);
 }
 
-/** 1 zooms in, -1 zooms out and 0 resets, like in a browser. */
-function changeZoom(direction) {
-  const next = direction > 0 ? levels.find((level) => level > zoom)
-    : direction < 0 ? levels.findLast((level) => level < zoom) : 1;
-  if (next && next !== zoom) {
+/** Applies the saved zoom, which another window can have changed. */
+function syncZoom() {
+  const next = zoomOf(ownZoom);
+  if (next !== zoom) {
     zoom = next;
-    localStorage.setItem("zoom", zoom);
     window.__TAURI__.webview.getCurrentWebview().setZoom(zoom).catch(() => {});
   }
   showZoom();
+}
+window.addEventListener("storage", ({ key }) => { if (["zoom", "overlayZoom"].includes(key)) syncZoom(); });
+
+/** 1 zooms in, -1 zooms out and 0 resets, like in a browser. */
+function changeZoom(direction, name = ownZoom) {
+  const now = zoomOf(name);
+  const next = direction > 0 ? levels.find((level) => level > now)
+    : direction < 0 ? levels.findLast((level) => level < now) : 1;
+  if (next) localStorage.setItem(name, next);
+  syncZoom();
 }
 
 function showBar() {
@@ -146,7 +151,7 @@ for (const [name, label, direction] of [["out", t("Zoom out"), -1], ["in", t("Zo
     if (direction) button.append(icon(direction > 0 ? "plus" : "min"));
     button.title = label;
     button.setAttribute("aria-label", label);
-    button.onclick = () => changeZoom(direction);
+    button.onclick = () => changeZoom(direction, zoomFor(button));
   }
 }
 showZoom();

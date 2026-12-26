@@ -46,6 +46,16 @@ function browserName(label: string) {
   return system ? t("{browser} on {system}", { browser: name, system }) : name;
 }
 
+/** Asks with the dialog of the shared page. Its Cancel button works in desktop/ui/account.js. */
+function askToSignOut(signOut: () => unknown) {
+  const dialog = document.querySelector<HTMLDialogElement>("#sign-out-dialog")!;
+  document.querySelector<HTMLButtonElement>("#sign-out-anyway")!.onclick = () => {
+    dialog.close();
+    void signOut();
+  };
+  dialog.showModal();
+}
+
 interface WebsiteSession {
   user: { id: string; name: string; email: string };
   session: { createdAt: string };
@@ -102,7 +112,7 @@ export function setupAccount(openExtension: () => Promise<unknown>, disconnect: 
     const found = await websiteSession();
     if (!found) return location.replace("/login");
     user.replaceChildren(
-      row(found.user.name, found.user.email, button(t("Sign out"), "secondary", () => attempt(() => signOut()))),
+      row(found.user.name, found.user.email, button(t("Sign out"), "secondary", () => askToSignOut(() => attempt(() => signOut())))),
     );
     deletion.replaceChildren(
       row(
@@ -132,9 +142,12 @@ export function setupAccount(openExtension: () => Promise<unknown>, disconnect: 
       row(
         browserName(session.label) + (session.current ? ` · ${t("this browser")}` : ""),
         `${kindName(session)} · ${t("last active {time}", { time: new Date(session.lastSeenAt).toLocaleString(locale()) })}`,
-        button(t("Disconnect"), "secondary", () =>
-          attempt(() => revoke({ kind: session.kind, id: session.id }, session.current)),
-        ),
+        button(t("Disconnect"), "secondary", () => {
+          const disconnect = () =>
+            attempt(() => revoke({ kind: session.kind, id: session.id }, session.current));
+          // Disconnecting this browser signs out of the page.
+          return session.current ? askToSignOut(disconnect) : disconnect();
+        }),
       ),
     );
     if (list.some((session) => !session.current))

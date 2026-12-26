@@ -16,9 +16,8 @@ let busy = false;
 /** True in the small window over other apps, false in the desktop window. */
 export const overlay = root.classList.contains("overlay");
 export const folded = () => root.classList.contains("folded");
-export const cardBottom = () => card.getBoundingClientRect().bottom;
 
-const pageZoom = () => Number(localStorage.getItem("zoom")) || 1;
+const pageZoom = () => Number(localStorage.getItem("overlayZoom")) || 1;
 /** A long reply scrolls inside the card instead of covering the screen. */
 function limit() {
   root.style.setProperty("--card-height", Math.round(Math.min(620, screen.availHeight * .72) / pageZoom()) + "px");
@@ -66,10 +65,34 @@ export function fit(reveal = false) {
   const width = Math.ceil((box.width + 2 * margin()) * zoom);
   const height = Math.ceil((bottom + margin()) * zoom);
   const under = glass(zoom);
-  const size = JSON.stringify([width, height, margin() * zoom, under]);
+  const size = JSON.stringify([width, height, margin() * zoom, folded(), under]);
   if (size === fitted && !reveal) return;
   fitted = size;
-  invoke("fit_overlay", { width, height, margin: margin() * zoom, reveal, glass: under }).catch(console.error);
+  invoke("fit_overlay", { width, height, margin: margin() * zoom, reveal, folded: folded(), glass: under }).catch(console.error);
+}
+
+/** Where a menu may lie: inside the card, or inside the desktop window. */
+export function menuArea() {
+  if (!overlay) return { left: 8, top: 8, right: innerWidth - 8, bottom: innerHeight - 8 };
+  const { left, top, right, bottom } = card.getBoundingClientRect();
+  return { left: left + 6, top: top + 6, right: right - 6, bottom: bottom - 6 };
+}
+
+/** The room for a menu that ends `gap` over its button. A card that is too short for a usable
+ * part of the menu gets taller until the menu closes. */
+export function roomOver(button, gap, height) {
+  const room = () => button.getBoundingClientRect().top - gap - menuArea().top;
+  if (overlay && room() < Math.min(height, 160)) {
+    card.style.minHeight = card.offsetHeight + Math.min(height, 240) - room() + "px";
+    card.classList.add("grown");
+  }
+  return room();
+}
+
+function shrink() {
+  if (document.querySelector(".popup:popover-open")) return;
+  card.style.minHeight = "";
+  card.classList.remove("grown");
 }
 
 /** Folds the card into a small bar that waits for the reply. */
@@ -100,6 +123,15 @@ if (overlay) {
     // Typing and the next Tab go on in this card.
     if (focused === label && document.activeElement === document.body) (folded() ? find("#unfold") : prompt).focus();
   }).catch(console.error);
+  // Esc was pressed in another app. It does here what it does with the keyboard in this card.
+  listen("asc:escape", ({ payload }) => {
+    if (payload !== label || folded()) return;
+    const top = [...document.querySelectorAll("[popover]:popover-open, dialog[open]")].at(-1);
+    (document.activeElement || document.body).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    // The browser closes these only for a real key.
+    if (top?.matches("dialog[open]")) top.close();
+    else if (top?.matches(":popover-open")) top.hidePopover();
+  }).catch(console.error);
   // Tab keeps its usual meaning for one card, and in menus, questions and the list of threads.
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Tab" || cards < 2 || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -120,6 +152,8 @@ if (overlay) {
   });
   document.addEventListener("toggle", (event) => {
     fit();
+    // The menu fades out first.
+    if (event.newState === "closed") setTimeout(shrink, 180);
     // Typing goes to the question again, not to the button that opened the menu.
     if (event.newState === "closed" && document.activeElement?.matches("body, [popovertarget]")) prompt.focus();
   }, true);

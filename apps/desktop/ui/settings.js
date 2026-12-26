@@ -1,5 +1,5 @@
 import { refreshAccount } from "./account.js";
-import { inBrowser, lastIcon, scenes, showScene, titled } from "./appearance.js";
+import { currentScene, inBrowser, lastIcon, scenes, showScene, titled } from "./appearance.js";
 import { setupLanguages } from "./dictation.js";
 import { language, languages, t, told } from "./i18n.js";
 import { handOff, overlay } from "./overlay.js";
@@ -19,26 +19,29 @@ const iconOptions = find("#icon-options");
 const iconResult = find("#icon-result");
 const themeMenu = find("#theme-menu");
 const useIcon = themeMenu.querySelector("button");
-let selectedIcon = scenes[0];
+let selectedIcon = lastIcon();
 let iconRevision = 0;
 let iconSaving = false;
 
 export const settingsOpen = () => shell.classList.contains("in-settings");
 
-export function openSettings(panel = "general") {
+/** `part` is a selector of something further down that has to be in sight. */
+export function openSettings(panel = "general", part) {
   if (overlay) return void handOff({ settings: panel });
   themeMenu.hidePopover();
   shell.classList.add("in-settings");
   result.textContent = "";
   iconResult.textContent = "";
-  if (["providers", "limits"].includes(panel)) renderAccounts();
+  if (panel === "models") renderAccounts();
   if (panel === "account") void refreshAccount();
   for (const item of document.querySelectorAll("[data-panel]")) item.hidden = item.dataset.panel !== panel;
   for (const link of document.querySelectorAll("[data-open]")) {
-    if (link.dataset.open === panel) link.setAttribute("aria-current", "page");
+    // The screenshots have no row of their own.
+    if (link.dataset.open === (panel === "screenshots" ? "account" : panel)) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   find("#settings-view").scrollTop = 0;
+  if (part) find(part).scrollIntoView({ block: "nearest" });
   document.dispatchEvent(new CustomEvent("settings-opened", { detail: panel }));
 }
 
@@ -46,19 +49,21 @@ export function closeSettings() {
   if (!settingsOpen()) return;
   themeMenu.hidePopover();
   shell.classList.remove("in-settings");
+  document.dispatchEvent(new Event("settings-closed"));
   find("#prompt").focus();
 }
 
 for (const link of document.querySelectorAll("[data-open]")) link.onclick = () => openSettings(link.dataset.open);
+find("#settings").title = `${t("Settings")} (${apple ? "⌘ " : "Ctrl "},)`;
 find("#settings").onclick = () => openSettings();
-find("#limits").onclick = () => openSettings("limits");
+find("#limits").onclick = () => openSettings("models");
 find("#back").onclick = closeSettings;
 document.addEventListener("open-settings", (event) => openSettings(event.detail));
 
 const readable = (shortcut) => shortcut.replace("CommandOrControl", apple ? "Cmd" : "Ctrl").replaceAll("+", " + ");
 
 export function showSettings(state) {
-  const { shortcut, holdDelay, nextCapture, appIcon, synced } = state.data.settings;
+  const { shortcut, holdDelay, nextCapture, appIcon, plainIcon, synced } = state.data.settings;
   startSettings(synced, { nextCapture });
   showNextCapture();
   showPlaces(state.screens);
@@ -75,7 +80,7 @@ export function showSettings(state) {
   find("#glass-setting").hidden = !state.glass;
   if (!iconSaving) {
     // The connector of the dashboard has no icon, so the picture stays.
-    showAppIcon(appIcon ?? selectedIcon);
+    showAppIcon((!inBrowser && plainIcon) || appIcon || selectedIcon);
     iconPicker.disabled = false;
   }
 }
@@ -83,11 +88,21 @@ export function showSettings(state) {
 export const settingsRevision = () => iconRevision;
 
 function showAppIcon(icon) {
-  selectedIcon = scenes.includes(icon) ? icon : scenes[0];
+  selectedIcon = scenes.includes(icon) ? icon : "meadow";
   // The next start shows the picture before the settings arrive.
   localStorage.setItem("lastIcon", selectedIcon);
   showScene(selectedIcon);
 }
+/** The dashboard has pictures here, and a theme with its own picture shows that one. */
+function markIcon() {
+  for (const button of iconOptions.children) button.setAttribute("aria-pressed", String(button.value === (inBrowser ? currentScene() : selectedIcon)));
+}
+document.addEventListener("scene-changed", markIcon);
+// The icon changed with the theme, or in another window.
+window.__TAURI__.event.listen("asc:app-icon", ({ payload }) => {
+  iconRevision++;
+  showAppIcon(payload);
+}).catch(console.error);
 
 async function setAppIcon(icon, useLandscape = inBrowser) {
   if (iconSaving || iconPicker.disabled) return;
@@ -98,10 +113,10 @@ async function setAppIcon(icon, useLandscape = inBrowser) {
   iconResult.textContent = "";
   try {
     const saved = icon === selectedIcon ? icon : await ask("set_app_icon", { icon });
-    if (useLandscape && scenes.includes(theme) && theme === document.documentElement.dataset.theme) {
+    if (useLandscape && scenes.includes(saved) && scenes.includes(theme) && theme === document.documentElement.dataset.theme) {
       localStorage.setItem("iconSceneTheme", theme);
     }
-    localStorage.setItem("appIcon", saved);
+    if (scenes.includes(saved)) localStorage.setItem("appIcon", saved);
     showAppIcon(saved);
   } catch (error) {
     iconResult.textContent = t("Could not change the app icon: {error}", { error: told(error) });
@@ -125,7 +140,7 @@ themeMenu.onkeydown = (event) => {
 find("#settings-view").addEventListener("scroll", () => themeMenu.hidePopover());
 find("#theme-options").addEventListener("contextmenu", (event) => {
   const tile = event.target.closest(".theme-option");
-  if (!tile || !scenes.includes(tile.value)) return;
+  if (!tile) return;
   event.preventDefault();
   themeMenu.hidePopover();
   tile.focus({ preventScroll: true });
@@ -155,7 +170,7 @@ for (const icon of scenes) {
   button.onclick = () => setAppIcon(icon);
   iconOptions.append(button);
 }
-showAppIcon(lastIcon());
+showAppIcon(selectedIcon);
 
 find("#shortcut").addEventListener("keydown", async (event) => {
   if (event.key === "Tab" || event.key === "Escape") return;

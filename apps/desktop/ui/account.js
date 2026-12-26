@@ -8,16 +8,17 @@ const line = find("#asc-account-status");
 const result = find("#asc-account-result");
 const signIn = find("#asc-sign-in");
 const signOut = find("#asc-sign-out");
+const signOutDialog = find("#sign-out-dialog");
 const signedIn = find("#signed-in");
 let revision = 0;
 
 /** The account at the bottom of the sidebar. The last known one shows before the server answers. */
 function showSignedIn(email) {
-  signedIn.hidden = !email;
-  signedIn.title = email ? t("Signed in as {email}", { email }) : "";
-  signedIn.setAttribute("aria-label", `${t("Account")}, ${signedIn.title}`);
-  signedIn.querySelector(".avatar").textContent = email?.[0] || "";
-  signedIn.querySelector(".email").textContent = email || "";
+  signedIn.title = email ? t("Signed in as {email}", { email }) : t("Account");
+  signedIn.setAttribute("aria-label", email ? `${t("Account")}, ${signedIn.title}` : signedIn.title);
+  const avatar = signedIn.querySelector(".avatar");
+  avatar.hidden = !email;
+  avatar.textContent = email?.[0] || "";
 }
 
 function render({ state, email }) {
@@ -56,7 +57,16 @@ signIn.onclick = () => {
   result.textContent = "";
   void openSignIn();
 };
-signOut.onclick = async () => {
+find("#stay-signed-in").onclick = () => signOutDialog.close();
+signOut.onclick = () => {
+  // The dashboard asks with the same dialog, so the answer is set for each question.
+  find("#sign-out-anyway").onclick = () => {
+    signOutDialog.close();
+    void leaveAccount();
+  };
+  signOutDialog.showModal();
+};
+async function leaveAccount() {
   signOut.disabled = true;
   result.textContent = "";
   try {
@@ -66,7 +76,7 @@ signOut.onclick = async () => {
   }
   signOut.disabled = false;
   await refreshAccount();
-};
+}
 signedIn.onclick = () => document.dispatchEvent(new CustomEvent("open-settings", { detail: "account" }));
 render({ state: "checking" });
 // The overlay loads this page too, but only the desktop window shows the account.

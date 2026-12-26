@@ -12,12 +12,21 @@ const check = find("#check-update");
 const details = find("#update");
 const dialog = find("#restart-dialog");
 const card = find("#update-card");
+const badge = find("#updates");
+const note = find("#update-note");
+/** The icon turns at least once, because GitHub often answers before the eye sees a check. */
+const TURN = 900;
 let status = { state: "unknown" };
 let answering = false;
 let unsent = false;
 let shown;
 /** The version whose card was closed. Opening the window again brings the card back. */
 let dismissed;
+/** The user started a check in the sidebar and waits for `answered`. */
+let looking = false;
+let answered;
+/** Runs while the sidebar still shows how a check or a download ended. */
+let lingering;
 
 /** A restart would end a reply that is still being written. */
 export function setAnswering(value) {
@@ -55,14 +64,74 @@ function button(label, style, run) {
   return item;
 }
 
-/** Tells about a new version whenever the window opens. After that a dot in the sidebar and the restart button stay. */
+/** The icon and the line over it in the sidebar. A check in the background stays silent there. */
+function showBadge() {
+  const { state, error, release, percent } = status;
+  const fresh = !!lingering;
+  const downloading = !looking && state === "downloading";
+  const kind = looking ? "checking"
+    : ["downloading", "ready", "installing"].includes(state) ? state
+    : state === "manual" && !error ? "manual"
+    : fresh && (error || state === "unpublished") ? "failed"
+    : fresh && state === "current" ? "current"
+    : "idle";
+  badge.dataset.state = kind;
+  badge.disabled = kind === "ready" && answering;
+  const action = {
+    ready: answering ? t("You can restart after this reply.") : t("Restart to update"),
+    manual: release?.downloadUrl ? t("Download installer") : t("View on GitHub"),
+    checking: t("Checking for updates…"),
+    downloading: line(status),
+    installing: line(status),
+  }[kind] || t("Check for updates");
+  badge.title = action;
+  badge.setAttribute("aria-label", action);
+  const open = looking || downloading || state === "installing" || fresh;
+  note.classList.toggle("open", open);
+  note.classList.toggle("loading", downloading);
+  // The last text stays while the line closes.
+  if (!open) return;
+  // A screen reader would read out every percent, so it has an element of its own.
+  const text = looking ? t("Checking for updates…") : line({ ...status, percent: null });
+  const words = find("#update-news");
+  if (words.textContent !== text) words.textContent = text;
+  find("#update-percent").textContent = downloading && percent ? percent + "%" : "";
+  const bar = note.querySelector(".update-track span");
+  bar.classList.toggle("unknown", !percent);
+  bar.style.transform = percent ? `translateX(${percent - 100}%)` : "";
+}
+
+function linger() {
+  clearTimeout(lingering);
+  lingering = setTimeout(() => {
+    lingering = undefined;
+    showBadge();
+  }, status.error || status.state === "unpublished" ? 7000 : 3500);
+}
+
+/** Checks without leaving the chat. A version that it finds is downloaded right away. */
+async function look() {
+  if (looking) return;
+  looking = true;
+  const answer = new Promise((resolve) => { answered = resolve; });
+  showBadge();
+  // The call ends only after a download, so the first status that comes back is the answer.
+  ask("check_update").catch((error) => { status = { ...status, error: String(error) }; }).finally(answered);
+  await Promise.all([answer, new Promise((resolve) => setTimeout(resolve, TURN))]);
+  looking = false;
+  // The sidebar has just told about it.
+  dismissed = status.release?.version;
+  linger();
+  render();
+}
+
+/** Tells about a new version whenever the window opens. After that the icon in the sidebar and the restart button stay. */
 function announce() {
   const version = status.release?.version;
-  for (const row of document.querySelectorAll("#settings, [data-open=updates]")) {
-    row.classList.toggle("has-update", !!version);
-    row.title = version ? t("Version {version} is available.", { version }) : "";
-  }
-  const news = !!version && dismissed !== version;
+  const row = find("[data-open=general]");
+  row.classList.toggle("has-update", !!version);
+  row.title = version ? t("Version {version} is available.", { version }) : "";
+  const news = !!version && dismissed !== version && !looking;
   restart.classList.toggle("later", news);
   if (!news) return card.replaceChildren();
   // It waits for the sign-in screen and for an open dialog.
@@ -76,7 +145,7 @@ function announce() {
     seen();
     find("#prompt").focus();
   };
-  const box = node("div", "update-card", node("span", "", t("Version {version} is available.", { version })), button(t("Update"), "primary", () => openSettings("updates")), close);
+  const box = node("div", "update-card", node("span", "", t("Version {version} is available.", { version })), button(t("Update"), "primary", () => openSettings("general", "#update-group")), close);
   box.dataset.version = version;
   card.replaceChildren(box);
 }
@@ -88,6 +157,7 @@ function seen() {
 
 function render() {
   announce();
+  showBadge();
   const { state, checking, release, percent, error } = status;
   const installing = state === "installing";
   const waits = state === "ready" || installing;
@@ -122,19 +192,22 @@ function render() {
   }
 }
 
-async function install(discard = false) {
+const explain = () => openSettings("general", "#update-group");
+
+/** Tells with `failed` that the restart did not happen. */
+async function install(discard = false, failed = explain) {
   try {
     if (!await ask("install_update", { discard })) dialog.showModal();
   } catch (error) {
     // The restart was refused before the installation, so the status does not say why.
     if (!status.error) status = { ...status, error: String(error) };
+    failed();
     render();
-    openSettings("updates");
   }
 }
 
 if (!overlay) {
-  document.addEventListener("settings-opened", ({ detail }) => { if (detail === "updates") seen(); });
+  document.addEventListener("settings-opened", ({ detail }) => { if (detail === "general") seen(); });
   document.addEventListener("close", announce, true);
   new MutationObserver(announce).observe(document.documentElement, { attributeFilter: ["data-greeting"] });
   restart.onclick = () => install();
@@ -144,8 +217,26 @@ if (!overlay) {
     void install(true);
   };
   check.onclick = () => ask("check_update").catch((error) => { find("#update-status").textContent = told(error); });
+  badge.onclick = () => {
+    const { release } = status;
+    const run = {
+      idle: look,
+      current: look,
+      failed: look,
+      ready: () => install(false, linger),
+      manual: () => ask("open_link", { url: release.downloadUrl || release.pageUrl }).catch((error) => {
+        status = { ...status, error: String(error) };
+        linger();
+        render();
+      }),
+    }[badge.dataset.state];
+    run?.();
+  };
   const show = (next) => {
+    const downloaded = status.state === "downloading" && next.state !== "downloading";
     status = next;
+    if (!status.checking) answered?.();
+    if (downloaded) linger();
     render();
   };
   event.listen("asc:update", ({ payload }) => show(payload))

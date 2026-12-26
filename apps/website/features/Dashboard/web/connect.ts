@@ -104,7 +104,7 @@ export function showConnection(state: BridgeState, actions: ConnectActions) {
   if (!card) return;
   const connected = state === "connected";
   card.hidden = connected;
-  for (const part of document.querySelectorAll<HTMLElement>("#messages, .compose-area, #capture"))
+  for (const part of document.querySelectorAll<HTMLElement>("#messages, .compose-area"))
     part.inert = !connected;
   // Drawing the same card again would lose a click that also brings the window back.
   const key = `${state} ${actions.paired}`;

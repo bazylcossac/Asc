@@ -10,6 +10,7 @@ mod claude;
 mod codex;
 mod dashboard;
 mod dictation;
+mod escape;
 mod glass;
 mod hold;
 mod install;
@@ -19,6 +20,8 @@ mod placing;
 mod questions;
 #[cfg(target_os = "macos")]
 mod region;
+#[cfg(windows)]
+mod region_windows;
 mod store;
 mod suggestions;
 mod synced;
@@ -27,7 +30,7 @@ mod titles;
 mod updates;
 mod usage;
 
-use app_icon::{AppIcon, TRAY_ID};
+use app_icon::TRAY_ID;
 use serde::Serialize;
 use std::{error::Error, sync::Mutex};
 use store::{Settings, Store};
@@ -59,7 +62,7 @@ pub fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
         .map_err(std::io::Error::other)?;
     let builder = WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("Asc")
-        .icon(settings.app_icon.image()?)?
+        .icon(settings.icon().image()?)?
         .initialization_script(synced::first_look(&settings))
         .background_color(tauri::window::Color(6, 6, 7, 255))
         .inner_size(1080., 740.)
@@ -155,42 +158,6 @@ fn set_autostart(app: AppHandle, enabled: bool) -> Result<bool, String> {
 }
 
 #[tauri::command]
-fn set_app_icon(app: AppHandle, icon: AppIcon) -> Result<AppIcon, String> {
-    let store = app.state::<Store>();
-    let previous = store.settings()?.app_icon;
-    if icon == previous {
-        return Ok(icon);
-    }
-
-    #[cfg(not(target_os = "macos"))]
-    let tray = app.tray_by_id(TRAY_ID).ok_or("Asc tray is unavailable.")?;
-    let window = app
-        .get_webview_window("main")
-        .ok_or("Asc window is unavailable.")?;
-    let next_image = icon.image().map_err(|error| error.to_string())?;
-    let previous_image = previous.image().map_err(|error| error.to_string())?;
-
-    #[cfg(not(target_os = "macos"))]
-    tray.set_icon(Some(next_image.clone()))
-        .map_err(|error| error.to_string())?;
-    let result = window
-        .set_icon(next_image)
-        .map_err(|error| error.to_string())
-        .and_then(|()| {
-            store.update(|data| {
-                data.settings.app_icon = icon;
-                Ok(icon)
-            })
-        });
-    if result.is_err() {
-        #[cfg(not(target_os = "macos"))]
-        let _ = tray.set_icon(Some(previous_image.clone()));
-        let _ = window.set_icon(previous_image);
-    }
-    result
-}
-
-#[tauri::command]
 fn set_shortcut(app: AppHandle, shortcut: String) -> Result<Settings, String> {
     if wayland() {
         return Err("Set a system keyboard shortcut for asc-desktop --capture on Wayland.".into());
@@ -252,6 +219,7 @@ fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
     };
     app.manage(ShortcutStatus(Mutex::new(shortcut_error)));
     hold::start(app.handle(), settings.hold_delay);
+    escape::keyboard::watch(app.handle());
 
     #[cfg(target_os = "macos")]
     app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -261,7 +229,7 @@ fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
     #[cfg(target_os = "macos")]
     let tray = tray.icon_templated(tauri::include_image!("icons/asc-menu.png"));
     #[cfg(not(target_os = "macos"))]
-    let tray = tray.icon(settings.app_icon.image()?);
+    let tray = tray.icon(settings.icon().image()?);
     tray.menu(&menu)
         .tooltip("Asc")
         .show_menu_on_left_click(false)
@@ -343,6 +311,7 @@ fn main() {
         .manage(capture::Selection::default())
         .manage(chat::RunState::default())
         .manage(overlay::Overlay::default())
+        .manage(escape::Held::default())
         .manage(placing::Placing::default())
         .manage(questions::Secrets::default())
         .manage(suggestions::Suggesting::default())
@@ -355,15 +324,17 @@ fn main() {
     } else {
         builder.plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _, event| {
-                    if event.state == ShortcutState::Pressed {
+                .with_handler(|app, shortcut, event| {
+                    if escape::is_key(shortcut) {
+                        escape::pressed(app, event.state);
+                    } else if event.state == ShortcutState::Pressed {
                         capture::start(app.clone());
                     }
                 })
                 .build(),
         )
     };
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
     let builder = builder.on_window_event(|window, event| {
         if window.label() == "selection" && matches!(event, tauri::WindowEvent::Destroyed) {
             capture::dismiss(window.app_handle());
@@ -371,6 +342,11 @@ fn main() {
     });
     let app = builder
         .setup(move |app| setup(app, updated))
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(_) = event {
+                escape::sync(window.app_handle());
+            }
+        })
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Destroyed => {
                 dictation::leave(window.app_handle(), window.label());
@@ -393,6 +369,7 @@ fn main() {
                 api.prevent_close();
                 dictation::leave(window.app_handle(), window.label());
                 let _ = window.hide();
+                escape::sync(window.app_handle());
             }
             tauri::WindowEvent::Focused(true) => {
                 overlay::focused(window.app_handle(), window.label());
@@ -402,16 +379,16 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             snapshot,
             set_autostart,
-            set_app_icon,
+            app_icon::set_app_icon,
             set_shortcut,
             hold::set_hold,
             language::set_language,
             capture::begin_capture,
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(target_os = "linux")]
             capture::capture_preview,
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(target_os = "linux")]
             capture::finish_capture,
-            #[cfg(not(target_os = "macos"))]
+            #[cfg(target_os = "linux")]
             capture::cancel_capture,
             capture::take_capture,
             capture::take_capture_error,
@@ -430,6 +407,8 @@ fn main() {
             chat::send_message,
             chat::cancel_message,
             chat::read_image,
+            chat::list_screenshots,
+            chat::open_screenshots,
             chat::read_thread,
             chat::search_threads,
             chat::edit_thread,

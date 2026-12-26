@@ -118,7 +118,7 @@ export function setupGuide(paired: boolean): HTMLElement {
     const steps: Record<number, () => (Node | string)[]> = {
       1: () => [
         node("h2", "", t("Bring your AI to this page")),
-        node("p", "muted", t("Asc chats through Claude Code or Codex on your computer. You need one of them. Not signed in to it yet? You can do that later in Settings → Providers.")),
+        node("p", "muted", t("Asc chats through Claude Code or Codex on your computer. You need one of them. Not signed in to it yet? You can do that later in Settings → Models and limits.")),
         app("Claude Code", t("For a paid Claude plan"), claude, CLAUDE),
         app("Codex", t("For a ChatGPT account"), codex, CODEX),
         node(
@@ -188,7 +188,7 @@ export function setupGuide(paired: boolean): HTMLElement {
           node("li", "", ...withKeys(open, openKeys)),
           node("li", "", ...withPaste("Paste the line with {keys} and press {enter}. Asc opens again, ready to chat.")),
         ),
-        node("p", "muted small", t("Then you can close {terminal}. Asc runs in the background until you restart the computer or disconnect it in Settings → Account. If your browser asks for access to apps on this device, allow it.", { terminal: t(terminal) })),
+        node("p", "muted small", t("Then you can close {terminal}. Asc runs in the background until you restart the computer or disconnect it in Settings → Account and data. If your browser asks for access to apps on this device, allow it.", { terminal: t(terminal) })),
         more(
           t("It did not work"),
           node(

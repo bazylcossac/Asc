@@ -67,13 +67,13 @@ async function main() {
 ${
   programs.length
     ? `Asc is ready. It uses ${programs.join(" and ")} on this computer.`
-    : "Asc is running, but it found neither Claude Code nor Codex. Install one of them and sign in, then select Check again in Settings → Providers."
+    : "Asc is running, but it found neither Claude Code nor Codex. Install one of them and sign in, then select Check again in Settings → Models and limits."
 }
 ${opens ? "\nYour browser opens now, and you can chat there." : ""}
 ${
   values.foreground
     ? "Keep this window open while you chat. Close it to disconnect."
-    : "You can close this window. Asc runs in the background until you restart the computer, or disconnect it in Settings → Account."
+    : "You can close this window. Asc runs in the background until you restart the computer, or disconnect it in Settings → Account and data."
 }
 
 ${opens ? "Nothing opened? Open" : "Open"} this link in Chrome, Edge or Firefox. Do not share it, because it gives access to Asc on this computer.
