@@ -27,6 +27,8 @@ permissions:
 jobs:
   desktop:
     name: Desktop (${{ matrix.name }})
+    # The tag of a release builds the same commit, so main does not build it too.
+    if: ${{ github.ref != 'refs/heads/main' || !startsWith(github.event.head_commit.message, 'Release Asc ') }}
     strategy:
       fail-fast: false
       matrix:
@@ -142,6 +144,7 @@ jobs:
 
   extension:
     name: Chrome extension
+    if: ${{ github.ref != 'refs/heads/main' || !startsWith(github.event.head_commit.message, 'Release Asc ') }}
     runs-on: ubuntu-22.04
     env:
       EXTENSION_WEB_ORIGIN: ${{ vars.ASC_WEB_ORIGIN }}
