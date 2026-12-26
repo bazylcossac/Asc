@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import path from "node:path";
 import { readTranslator } from "@/lang";
 import LandingPage from "@/components/LandingPage/LandingPage";
+import type { Installer } from "@/utils/desktop-download";
 import meadow from "../../desktop/ui/icons/meadow.png";
 
 export async function generateMetadata() {
@@ -15,11 +16,11 @@ export async function generateMetadata() {
   };
 }
 
-function installer(filename: string, url?: string) {
-  if (url) return url;
+function installer(filename: Installer, url?: string) {
+  if (url?.trim()) return url.trim();
   return existsSync(path.join(process.cwd(), "public", "downloads", filename))
     ? `/downloads/${filename}`
-    : null;
+    : `/download/desktop?file=${filename}`;
 }
 
 export default function Home() {

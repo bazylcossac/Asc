@@ -82,7 +82,7 @@ export function DownloadPicker({ downloads }: { downloads: Downloads }) {
       </div>
       <div className={styles.action}>
         {build.href && (
-          <a href={build.href} download>
+          <a href={build.href} download={build.href.startsWith("/downloads/")}>
             <ArrowDownToLine size={20} /> {t("Download for {system}", { system })}
           </a>
         )}
