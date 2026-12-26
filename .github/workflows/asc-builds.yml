@@ -52,6 +52,8 @@ jobs:
       # Built into the app. Without both, the package has no Asc sign-in.
       ASC_WEB_ORIGIN: ${{ vars.ASC_WEB_ORIGIN }}
       ASC_PROXY_ORIGIN: ${{ vars.ASC_PROXY_ORIGIN }}
+      # Not a secret. With another certificate, everyone would have to allow Asc on macOS again.
+      MACOS_CERTIFICATE_SHA1: 7F660E2D8A0D9D3CAB2CE652F0D7C4C5FB3287CF
     steps:
       - uses: actions/checkout@v6
       - uses: oven-sh/setup-bun@v2
@@ -75,6 +77,30 @@ jobs:
       - name: Test desktop
         working-directory: apps/desktop
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
+      # macOS ties the screen recording and microphone permissions to this certificate, so they stay after an update.
+      # The packages in pull requests and from main are signed ad hoc and lose the permissions with each build.
+      - name: Prepare the macOS signing certificate
+        if: runner.os == 'macOS' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+        run: |
+          if [ -z "$CERTIFICATE" ]; then
+            echo "::error::The MACOS_CERTIFICATE secret is missing."
+            exit 1
+          fi
+          keychain="$RUNNER_TEMP/asc-signing.keychain-db"
+          password="$(openssl rand -hex 24)"
+          base64 --decode <<< "$CERTIFICATE" > "$RUNNER_TEMP/certificate.p12"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -f pkcs12 -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          # Tauri uses this identity in place of the one in tauri.conf.json.
+          echo "APPLE_SIGNING_IDENTITY=$MACOS_CERTIFICATE_SHA1" >> "$GITHUB_ENV"
       - name: Package desktop
         if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
         working-directory: apps/desktop
@@ -87,6 +113,10 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: bunx @tauri-apps/cli@2.13.1 build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config src-tauri/tauri.updater.conf.json -- --locked
+      - name: Check that macOS will keep the permissions after an update
+        if: runner.os == 'macOS' && env.APPLE_SIGNING_IDENTITY != ''
+        working-directory: apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos
+        run: codesign --verify --deep --strict -R "=identifier \"com.asc.desktop\" and certificate leaf = H\"$MACOS_CERTIFICATE_SHA1\"" "Asc Desktop.app"
       - name: Name the macOS update after its version and processor
         if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
         working-directory: apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos
