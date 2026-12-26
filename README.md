@@ -24,6 +24,11 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-1f6f54" alt="MIT license"></a>
 </p>
 
+<p align="center">
+  <a href="https://cdn.jsdelivr.net/gh/bazylcossac/Asc@d2b68ab/docs/assets/video/asc-demo.mp4"><img src="docs/assets/video/asc-demo.webp" alt="A short film: Asc explains a formula, makes a quiz, answers in four chats at once, and works on a web page in Chrome" width="420"></a><br>
+  <a href="https://cdn.jsdelivr.net/gh/bazylcossac/Asc@d2b68ab/docs/assets/video/asc-demo.mp4">Watch with sound</a> (37 seconds)
+</p>
+
 ![The Asc chat next to lecture notes, explaining what a derivative is in simple words](docs/assets/screenshots/hero.webp)
 
 ## How it works
