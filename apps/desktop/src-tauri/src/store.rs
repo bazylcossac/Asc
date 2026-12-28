@@ -129,6 +129,9 @@ pub struct Message {
     /// What the model did on the computer for this reply.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
+    /// Why Auto asked about every action. A word that this version does not know is fine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -141,7 +144,7 @@ pub struct Conversation {
     #[serde(default)]
     pub provider: Provider,
     /// Threads from before this choice only chat.
-    #[serde(default)]
+    #[serde(flatten, with = "crate::access::saved")]
     pub access: Access,
     /// The choice for the next message. `None` follows the provider's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -269,6 +272,12 @@ impl Store {
 
     pub fn workspace(&self) -> PathBuf {
         self.root.join("workspace")
+    }
+
+    /// Where Claude Code starts in Auto. It changes files in its first folder without a review,
+    /// so that one has nothing of the user, and no other thread reads what is left there.
+    pub fn auto_workspace(&self) -> PathBuf {
+        self.root.join("auto")
     }
 
     pub fn edit_thread(
@@ -448,6 +457,39 @@ mod tests {
             .any(|bytes| bytes == b"{\"conversations\": [");
         assert!(kept);
         assert!(Store::load(root.into()).unwrap().take_notice().is_none());
+    }
+
+    #[test]
+    fn a_thread_in_auto_keeps_the_history_readable_for_older_versions() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::load(directory.path().into()).unwrap();
+        store
+            .update(|data| {
+                data.conversations.push(Conversation {
+                    access: Access::Auto,
+                    ..Default::default()
+                });
+                Ok(())
+            })
+            .unwrap();
+        let path = directory.path().join("conversations.json");
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let thread = &mut saved["conversations"][0];
+        assert_eq!(
+            (&thread["access"], &thread["auto"]),
+            (&"ask".into(), &true.into())
+        );
+        let access = || {
+            let store = Store::load(directory.path().into()).unwrap();
+            assert!(store.take_notice().is_none());
+            store.read().unwrap().conversations[0].access
+        };
+        assert_eq!(access(), Access::Auto);
+        // An older version drops the field that it does not know when it saves.
+        thread.as_object_mut().unwrap().remove("auto");
+        fs::write(&path, saved.to_string()).unwrap();
+        assert_eq!(access(), Access::Ask);
     }
 
     #[test]

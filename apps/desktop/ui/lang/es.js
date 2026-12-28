@@ -713,4 +713,13 @@ export default (globalThis.ascWords ??= {}).es = {
   "Windows blocks notifications from Asc. Allow them in Settings → System → Notifications.": "Windows bloquea las notificaciones de Asc. Permítelas en Configuración → Sistema → Notificaciones.",
   "Your system does not show notifications from Asc. Check its notification settings.": "Tu sistema no muestra las notificaciones de Asc. Revisa sus ajustes de notificaciones.",
   "Open the notification settings of your system.": "Abre los ajustes de notificaciones de tu sistema.",
+  "Auto": "Automático",
+  "Works on your computer while a second model decides which actions may run, and it can be wrong.": "Trabaja en tu ordenador mientras un segundo modelo decide qué acciones se pueden ejecutar, y puede equivocarse.",
+  "Asc asks before every action, because your settings or your organization turn Auto off.": "Asc pregunta antes de cada acción, porque tus ajustes o tu organización desactivan el modo automático.",
+  "Asc asks before every action, because this model does not work with Auto. Choose another model to use it.": "Asc pregunta antes de cada acción, porque este modelo no funciona con el modo automático. Elige otro modelo para usarlo.",
+  "Asc asks before every action, because Auto needs the Windows sandbox of Codex. Set it up in Codex first.": "Asc pregunta antes de cada acción, porque el modo automático necesita el sandbox de Codex para Windows. Configúralo primero en Codex.",
+  "Asc asks before every action, because Auto is not available right now. An update of the CLI can help.": "Asc pregunta antes de cada acción, porque el modo automático no está disponible ahora. Actualizar la CLI puede ayudar.",
+  "The reviewer says: {reason}": "Motivo de la revisión: {reason}",
+  "Codex stopped, because its reviewer refused too many actions.": "Codex se detuvo porque el modelo que revisa rechazó demasiadas acciones.",
+  "Claude Code left Auto and could not ask about every action, so Asc stopped it.": "Claude Code salió del modo automático y no podía preguntar por cada acción, así que Asc lo detuvo.",
 };

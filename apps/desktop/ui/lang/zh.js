@@ -713,4 +713,13 @@ export default (globalThis.ascWords ??= {}).zh = {
   "Windows blocks notifications from Asc. Allow them in Settings → System → Notifications.": "Windows 阻止了 Asc 的通知。请在“设置”→“系统”→“通知”中允许。",
   "Your system does not show notifications from Asc. Check its notification settings.": "你的系统不显示 Asc 的通知。请检查系统的通知设置。",
   "Open the notification settings of your system.": "请打开系统的通知设置。",
+  "Auto": "自动",
+  "Works on your computer while a second model decides which actions may run, and it can be wrong.": "在你的电脑上工作，由另一个模型决定哪些操作可以执行，而它可能会出错。",
+  "Asc asks before every action, because your settings or your organization turn Auto off.": "你的设置或组织关闭了自动模式，因此 Asc 会在每次操作前询问。",
+  "Asc asks before every action, because this model does not work with Auto. Choose another model to use it.": "此模型不支持自动模式，因此 Asc 会在每次操作前询问。如需使用，请选择其他模型。",
+  "Asc asks before every action, because Auto needs the Windows sandbox of Codex. Set it up in Codex first.": "自动模式需要 Codex 的 Windows 沙盒，因此 Asc 会在每次操作前询问。请先在 Codex 中完成设置。",
+  "Asc asks before every action, because Auto is not available right now. An update of the CLI can help.": "自动模式目前不可用，因此 Asc 会在每次操作前询问。更新 CLI 可能会有帮助。",
+  "The reviewer says: {reason}": "审查理由：{reason}",
+  "Codex stopped, because its reviewer refused too many actions.": "负责审查的模型拒绝了太多操作，Codex 已停止。",
+  "Claude Code left Auto and could not ask about every action, so Asc stopped it.": "Claude Code 退出了自动模式，且无法在每次操作前询问，因此 Asc 将其停止。",
 };

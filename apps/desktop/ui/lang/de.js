@@ -713,4 +713,13 @@ export default (globalThis.ascWords ??= {}).de = {
   "Windows blocks notifications from Asc. Allow them in Settings → System → Notifications.": "Windows blockiert Benachrichtigungen von Asc. Erlaube sie unter Einstellungen → System → Benachrichtigungen.",
   "Your system does not show notifications from Asc. Check its notification settings.": "Dein System zeigt keine Mitteilungen von Asc. Prüfe seine Einstellungen für Mitteilungen.",
   "Open the notification settings of your system.": "Öffne die Einstellungen für Mitteilungen in deinem System.",
+  "Auto": "Automatisch",
+  "Works on your computer while a second model decides which actions may run, and it can be wrong.": "Arbeitet auf deinem Computer, während ein zweites Modell entscheidet, welche Aktionen laufen dürfen, und es kann sich irren.",
+  "Asc asks before every action, because your settings or your organization turn Auto off.": "Asc fragt vor jeder Aktion, weil deine Einstellungen oder deine Organisation den automatischen Modus ausschalten.",
+  "Asc asks before every action, because this model does not work with Auto. Choose another model to use it.": "Asc fragt vor jeder Aktion, weil dieses Modell den automatischen Modus nicht unterstützt. Wähle dafür ein anderes Modell.",
+  "Asc asks before every action, because Auto needs the Windows sandbox of Codex. Set it up in Codex first.": "Asc fragt vor jeder Aktion, weil der automatische Modus die Windows-Sandbox von Codex braucht. Richte sie zuerst in Codex ein.",
+  "Asc asks before every action, because Auto is not available right now. An update of the CLI can help.": "Asc fragt vor jeder Aktion, weil der automatische Modus gerade nicht verfügbar ist. Ein Update der CLI kann helfen.",
+  "The reviewer says: {reason}": "Begründung der Prüfung: {reason}",
+  "Codex stopped, because its reviewer refused too many actions.": "Codex hat angehalten, weil das prüfende Modell zu viele Aktionen abgelehnt hat.",
+  "Claude Code left Auto and could not ask about every action, so Asc stopped it.": "Claude Code hat den automatischen Modus verlassen und konnte nicht vor jeder Aktion fragen, deshalb hat Asc es angehalten.",
 };

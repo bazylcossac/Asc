@@ -1,5 +1,5 @@
 use crate::{
-    access::{resolve, Access, Origin, Outcome, Step},
+    access::{resolve, Access, AutoOff, Origin, Outcome, Step},
     capture, claude, codex, notify, overlay,
     questions::{is_complete, Answered, Answers, Pending, Question},
     queue::{Outgoing, Queues},
@@ -43,6 +43,7 @@ struct Run {
     question: Option<(Pending, oneshot::Sender<Answers>)>,
     answered: Vec<Answered>,
     steps: Vec<Step>,
+    notice: Option<String>,
     text: String,
     /// The session of Claude Code, known before the reply ends.
     session: Option<Uuid>,
@@ -69,6 +70,8 @@ pub struct Running {
     answered: Vec<Answered>,
     /// What the model did on the computer so far.
     steps: Vec<Step>,
+    /// Why Auto asks about every action.
+    notice: Option<String>,
 }
 
 #[derive(Default)]
@@ -141,6 +144,7 @@ impl RunState {
                 } else {
                     run.steps.clone()
                 },
+                notice: run.notice.clone(),
             }
         });
         runs.collect()
@@ -197,6 +201,7 @@ impl RunState {
                 text: run.text.clone(),
                 answers: run.answered.clone(),
                 steps,
+                notice: run.notice.clone(),
                 ..Default::default()
             }
         });
@@ -266,6 +271,7 @@ impl Run {
             question: None,
             answered: Vec::new(),
             steps: Vec::new(),
+            notice: None,
             text: String::new(),
             session: None,
         };
@@ -278,10 +284,10 @@ impl Run {
         match place {
             Some(index) => {
                 // The provider reports a refused action as a failed one.
-                let refused = self.steps[index].outcome == Outcome::Refused;
-                self.steps[index] = step;
-                if refused {
+                let known = std::mem::replace(&mut self.steps[index], step);
+                if known.outcome == Outcome::Refused {
                     self.steps[index].outcome = Outcome::Refused;
+                    self.steps[index].reason = known.reason;
                 }
                 index
             }
@@ -436,6 +442,25 @@ pub fn settle(app: &AppHandle, conversation_id: Uuid, id: &str, outcome: Outcome
     if let Some(step) = known.flatten() {
         note(app, conversation_id, Step { outcome, ..step });
     }
+}
+
+/// The provider blocked an action without a question to the user.
+pub fn refuse(app: &AppHandle, conversation_id: Uuid, id: &str, reason: Option<&str>) {
+    let known = app.state::<RunState>().with(conversation_id, |run| {
+        run.steps.iter().find(|step| step.id == id).cloned()
+    });
+    if let Some(mut step) = known.flatten() {
+        step.refuse(reason);
+        note(app, conversation_id, step);
+    }
+}
+
+/// Tells the user in the thread that Auto does not work and Asc asks about every action.
+pub fn auto_is_off(app: &AppHandle, conversation_id: Uuid, off: AutoOff) {
+    app.state::<RunState>().with(conversation_id, |run| {
+        run.notice = Some(off.code().into());
+    });
+    let _ = app.emit("asc:conversations-changed", ());
 }
 
 /// The desktop window and the overlay show the same chats. Other windows get nothing.
@@ -803,9 +828,10 @@ async fn process_message(
     })?;
     let access = resolve(existing.map(|(_, _, access)| access), access, origin)?;
     app.state::<RunState>().set_access(conversation_id, access);
-    let workspace = match access.acts() {
-        false => store.workspace(),
-        true => app.path().home_dir().map_err(|error| error.to_string())?,
+    let workspace = match access {
+        Access::Chat => store.workspace(),
+        Access::Auto if provider == Provider::Claude => store.auto_workspace(),
+        _ => app.path().home_dir().map_err(|error| error.to_string())?,
     };
     fs::create_dir_all(&workspace).map_err(|error| error.to_string())?;
     if program(provider).is_none() {
@@ -1088,7 +1114,10 @@ mod tests {
         let state = RunState::default();
         let (chat, work) = (Uuid::new_v4(), Uuid::new_v4());
         let _guards = [state.begin(chat).unwrap(), state.begin(work).unwrap()];
-        state.set_access(work, Access::Full);
+        for access in [Access::Ask, Access::Auto, Access::Full] {
+            state.set_access(work, access);
+            assert!(state.acts(work));
+        }
         assert!(state.acts(work) && !state.acts(chat));
         let _answers = [chat, work].map(|id| state.ask(id, vec![Question::default()]).unwrap());
         let asked = |in_browser| {
@@ -1186,10 +1215,19 @@ mod tests {
             [Outcome::Done, Outcome::Refused, Outcome::Stopped]
         );
 
+        // The reason of the reviewer stays when the provider reports the end.
+        let mut refused = step("four");
+        refused.refuse(Some(" Too risky. "));
+        note(refused);
+        note(ended("four", Outcome::Failed));
+        let last = state.kept(thread).steps.pop().unwrap();
+        assert_eq!(last.outcome, Outcome::Refused);
+        assert_eq!(last.reason.as_deref(), Some("Too risky."));
+
         // A page in the browser does not follow a model that can act.
         state.set_access(thread, Access::Full);
         assert!(state.list(true)[0].steps.is_empty());
-        assert_eq!(state.list(false)[0].steps.len(), 3);
+        assert_eq!(state.list(false)[0].steps.len(), 4);
     }
 
     #[test]

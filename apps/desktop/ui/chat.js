@@ -1,5 +1,5 @@
 import "./translate.js";
-import { newAccess, renderAccess, setupAccess } from "./access.js";
+import { autoNotice, newAccess, renderAccess, setupAccess } from "./access.js";
 import { canMove, setupSidebarResize, slide, syncLook } from "./appearance.js";
 import { showBackdrop } from "./backdrop.js";
 import { newChoice, pickHolds, rememberChoice, threadChoice } from "./defaults.js";
@@ -770,6 +770,7 @@ function bubble(message) {
     if (quote) item.append(node("blockquote", "quoted", quote));
     if (text) item.append(node("div", "message-text", text));
   } else {
+    if (message.notice) item.append(node("p", "muted small", autoNotice(message.notice)));
     if (message.answers?.length) item.append(answeredList(message.answers));
     if (message.steps?.length) item.append(stepList(message.steps, message.live));
     const idle = message.live && message.question;
@@ -827,11 +828,11 @@ function renderMessages() {
   const same = drawn.id === active;
   const follow = !same || atEnd;
   const stored = savedMessages();
-  const growingReply = live && { role: "assistant", text: live.text, answers: live.answered, steps: live.steps, question: live.question, live: true };
+  const growingReply = live && { role: "assistant", text: live.text, answers: live.answered, steps: live.steps, notice: live.notice, question: live.question, live: true };
   const had = same ? drawn.items.filter((item) => !item.live).length : Infinity;
   const items = [...stored, ...startingMessage(active, stored), ...(live ? [growingReply] : [])].map((message, index) => {
     // The text of a live reply arrives through drawStream.
-    const key = message.live ? JSON.stringify([message.answers, message.question]) : index + JSON.stringify(message);
+    const key = message.live ? JSON.stringify([message.answers, message.question, message.notice]) : index + JSON.stringify(message);
     const old = same && drawn.items.find((item) => item.key === key && (!message.live || item.live === live));
     if (old) return old;
     const item = { key, live: message.live && live, node: bubble(message) };

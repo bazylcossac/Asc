@@ -11,7 +11,7 @@ const kinds = {
 };
 const outcomes = { failed: t("Failed"), refused: t("Not allowed"), stopped: t("Stopped") };
 
-function row({ action, detail, outcome }) {
+function row({ action, detail, outcome, reason }) {
   const [symbol, name] = kinds[action];
   const picture = node("span", "step-kind", icon(symbol));
   picture.title = name;
@@ -19,6 +19,7 @@ function row({ action, detail, outcome }) {
   picture.setAttribute("aria-label", name);
   const item = node("li", outcome, picture, node("code", "", detail || name));
   if (outcomes[outcome]) item.append(node("small", "", outcomes[outcome]));
+  if (reason) item.append(node("p", "", t("The reviewer says: {reason}", { reason })));
   return item;
 }
 

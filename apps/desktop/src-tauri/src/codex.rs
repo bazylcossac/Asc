@@ -1,6 +1,6 @@
 use crate::{
-    access::{Access, Approval, Step},
-    chat::{note, path_dirs, stream, Connection, Reply, Turn},
+    access::{Access, Approval, AutoOff, Step},
+    chat::{auto_is_off, note, path_dirs, refuse, stream, Connection, Reply, Turn},
     questions::{self, Choice, Question},
     store::Store,
     usage::{strings, text, Limit, Model, Status, Usage},
@@ -137,12 +137,22 @@ const NO_EXTRAS: [&str; 12] = [
     "web_search=\"disabled\"",
 ];
 
+/// Without it the model takes the sandbox for a refusal and gives up before the review.
+const SANDBOX_INSTRUCTIONS: &str = "Your commands start in a sandbox that can read files but cannot write them or use the network. That is not a refusal. When a command needs more, run it with escalated permissions and a short justification, and the reviewer decides about it.";
+
 /// How `Access` looks to Codex.
 impl Access {
+    fn developer_instructions(self) -> String {
+        match self {
+            Self::Auto => format!("{} {SANDBOX_INSTRUCTIONS}", self.instructions()),
+            _ => self.instructions(),
+        }
+    }
+
     fn arguments(self) -> Vec<&'static str> {
         match self {
             Self::Chat => [&["--disable", "shell_tool"], &NO_EXTRAS[..]].concat(),
-            Self::Ask => NO_EXTRAS.to_vec(),
+            Self::Ask | Self::Auto => NO_EXTRAS.to_vec(),
             Self::Full => Vec::new(),
         }
     }
@@ -151,24 +161,57 @@ impl Access {
     fn approval_policy(self) -> &'static str {
         match self {
             Self::Ask => "untrusted",
+            // The reviewer never gets what `untrusted` asks about.
+            Self::Auto => "on-request",
             Self::Chat | Self::Full => "never",
         }
     }
 
-    /// What the user allowed has to work, so asking needs no sandbox around it.
+    fn approvals_reviewer(self) -> &'static str {
+        match self {
+            Self::Auto => "auto_review",
+            // Otherwise Codex can let another model decide instead of the user.
+            Self::Chat | Self::Ask | Self::Full => "user",
+        }
+    }
+
+    /// What the user allowed has to work, so asking needs no sandbox around it. In Auto the
+    /// sandbox is what leads to a review: without one Codex runs everything at once.
     fn sandbox(self) -> &'static str {
         match self {
-            Self::Chat => "read-only",
+            Self::Chat | Self::Auto => "read-only",
             Self::Ask | Self::Full => "danger-full-access",
         }
     }
 
     fn sandbox_policy(self) -> Value {
         match self {
-            Self::Chat => json!({"type": "readOnly", "networkAccess": false}),
+            Self::Chat | Self::Auto => json!({"type": "readOnly", "networkAccess": false}),
             Self::Ask | Self::Full => json!({"type": "dangerFullAccess"}),
         }
     }
+}
+
+/// Whether the rules of an organization leave room for Auto. Without rules everything is allowed.
+fn permits_auto(requirements: &Value) -> bool {
+    let allows = |name: &str, value: &str| match &requirements[name] {
+        Value::Null => true,
+        Value::Array(list) => list.iter().any(|item| item == value),
+        _ => false,
+    };
+    allows("allowedApprovalPolicies", Access::Auto.approval_policy())
+        && allows(
+            "allowedApprovalsReviewers",
+            Access::Auto.approvals_reviewer(),
+        )
+        && allows("allowedSandboxModes", Access::Auto.sandbox())
+}
+
+/// Codex says what a thread really got, which can be less strict than what Asc asked for.
+fn is_auto(thread: &Value) -> bool {
+    thread["approvalPolicy"] == Access::Auto.approval_policy()
+        && thread["approvalsReviewer"] == Access::Auto.approvals_reviewer()
+        && thread["sandbox"] == Access::Auto.sandbox_policy()
 }
 
 /// How long Codex may take to stop its commands and exit.
@@ -288,6 +331,32 @@ impl Client {
             .map(|(name, _)| (name.clone(), json!({"enabled": false})))
             .collect();
         Ok(json!({"mcp_servers": off}))
+    }
+
+    /// Why the reviewer of Codex cannot decide here, or `None` when it can.
+    async fn auto_off(&mut self, workspace: &Path) -> Option<AutoOff> {
+        let read = self.request(91, "configRequirements/read", Value::Null);
+        let Ok(rules) = read.await else {
+            return Some(AutoOff::Unavailable);
+        };
+        let read = self.request(92, "config/read", json!({"cwd": workspace}));
+        let Ok(config) = read.await else {
+            return Some(AutoOff::Unavailable);
+        };
+        let rules = &rules["requirements"];
+        let turned_off = rules["featureRequirements"]["guardian_approval"] == false
+            || config["config"]["features"]["guardian_approval"] == false;
+        if turned_off || !permits_auto(rules) {
+            return Some(AutoOff::Settings);
+        }
+        // Codex names a sandbox also on a Windows that has none set up.
+        if cfg!(windows) {
+            let read = self.request(93, "windowsSandbox/readiness", Value::Null);
+            if !matches!(read.await, Ok(ready) if ready["status"] == "ready") {
+                return Some(AutoOff::Sandbox);
+            }
+        }
+        None
     }
 
     async fn reject_request(&mut self, message: &Value) -> Result<(), String> {
@@ -722,7 +791,7 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
     let Turn {
         conversation_id: conversation,
         workspace,
-        access,
+        mut access,
         ..
     } = turn;
     let mut client = Client::start(workspace, access)?;
@@ -736,6 +805,12 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
         let thread = threads.find(|item| item.id == conversation)?;
         thread.codex_thread.clone()
     })?;
+    if access == Access::Auto {
+        if let Some(off) = client.auto_off(workspace).await {
+            access = Access::Ask;
+            auto_is_off(app, conversation, off);
+        }
+    }
     let config = client.config(workspace, access).await?;
     let thread = if let Some(existing) = existing {
         client
@@ -746,10 +821,10 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
                     "threadId": existing,
                     "cwd": workspace,
                     "approvalPolicy": access.approval_policy(),
-                    "approvalsReviewer": "user",
+                    "approvalsReviewer": access.approvals_reviewer(),
                     "sandbox": access.sandbox(),
                     "config": config,
-                    "developerInstructions": access.instructions()
+                    "developerInstructions": access.developer_instructions()
                 }),
             )
             .await?
@@ -761,10 +836,10 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
                 json!({
                     "cwd": workspace,
                     "approvalPolicy": access.approval_policy(),
-                    "approvalsReviewer": "user",
+                    "approvalsReviewer": access.approvals_reviewer(),
                     "sandbox": access.sandbox(),
                     "config": config,
-                    "developerInstructions": access.instructions(),
+                    "developerInstructions": access.developer_instructions(),
                     "dynamicTools": tools()
                 }),
             )
@@ -774,6 +849,10 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
         .as_str()
         .ok_or("Codex did not open a conversation.")?
         .to_owned();
+    if access == Access::Auto && !is_auto(&thread) {
+        access = Access::Ask;
+        auto_is_off(app, conversation, AutoOff::Settings);
+    }
     store.update(|data| {
         let item = data
             .conversations
@@ -791,8 +870,7 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
             "params": {
                 "threadId": thread_id,
                 "approvalPolicy": access.approval_policy(),
-                // Otherwise Codex can let another model decide instead of the user.
-                "approvalsReviewer": "user",
+                "approvalsReviewer": access.approvals_reviewer(),
                 "sandboxPolicy": access.sandbox_policy(),
                 "model": turn.model,
                 "effort": turn.effort,
@@ -835,7 +913,7 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
             Some(
                 method @ ("item/commandExecution/requestApproval"
                 | "item/fileChange/requestApproval"),
-            ) if access == Access::Ask => {
+            ) if access.asks() => {
                 let approval = if method == "item/fileChange/requestApproval" {
                     let changes = changes.get(&params["itemId"].to_string());
                     changes.and_then(|changes| Approval::from_codex_changes(changes, params))
@@ -853,6 +931,15 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
                 client
                     .write(json!({"id": message["id"], "result": {"decision": decision}}))
                     .await?;
+            }
+            // The step itself ends later, as declined.
+            Some("item/autoApprovalReview/completed")
+                if params["review"]["status"] != "approved" =>
+            {
+                if let Some(id) = params["targetItemId"].as_str() {
+                    let reason = params["review"]["rationale"].as_str();
+                    refuse(app, conversation, id, reason);
+                }
             }
             // Between commands Codex writes several messages.
             Some("item/started")
@@ -923,9 +1010,15 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
                         })
                     };
                 }
-                let error = params["turn"]["error"]["message"]
-                    .as_str()
-                    .unwrap_or("Codex did not complete this response.");
+                let error = params["turn"]["error"]["message"].as_str().unwrap_or(
+                    match params["turn"]["status"].as_str() {
+                        // Nobody else interrupts it: Asc closes Codex to stop a reply.
+                        Some("interrupted") if access == Access::Auto => {
+                            "Codex stopped, because its reviewer refused too many actions."
+                        }
+                        _ => "Codex did not complete this response.",
+                    },
+                );
                 return Err(readable(error));
             }
             _ => client.reject_request(&message).await?,
@@ -996,6 +1089,59 @@ mod tests {
         assert!(Access::Full.arguments().is_empty());
         assert_eq!(Access::Full.sandbox(), "danger-full-access");
         assert_eq!(Access::Full.sandbox_policy()["type"], "dangerFullAccess");
+    }
+
+    #[test]
+    fn auto_always_has_a_sandbox_and_a_reviewer() {
+        assert_eq!(Access::Auto.arguments(), Access::Ask.arguments());
+        // With "untrusted" there is no review, and without a sandbox nothing to review.
+        assert_eq!(Access::Auto.approval_policy(), "on-request");
+        assert_eq!(Access::Auto.approvals_reviewer(), "auto_review");
+        assert_eq!(Access::Auto.sandbox(), "read-only");
+        let sandbox = json!({"type": "readOnly", "networkAccess": false});
+        assert_eq!(Access::Auto.sandbox_policy(), sandbox);
+        for access in [Access::Chat, Access::Ask, Access::Full] {
+            assert_eq!(access.approvals_reviewer(), "user");
+        }
+
+        let thread = json!({
+            "approvalPolicy": "on-request", "approvalsReviewer": "auto_review", "sandbox": sandbox
+        });
+        assert!(is_auto(&thread));
+        for (name, value) in [
+            ("approvalPolicy", json!("never")),
+            ("approvalsReviewer", json!("user")),
+            ("sandbox", json!({"type": "dangerFullAccess"})),
+            (
+                "sandbox",
+                json!({"type": "readOnly", "networkAccess": true}),
+            ),
+            ("sandbox", Value::Null),
+        ] {
+            let mut thread = thread.clone();
+            thread[name] = value;
+            assert!(!is_auto(&thread), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_organization_can_turn_auto_off() {
+        assert!(permits_auto(&Value::Null));
+        assert!(permits_auto(&json!({"allowedApprovalsReviewers": null})));
+        assert!(permits_auto(&json!({
+            "allowedApprovalPolicies": ["untrusted", "on-request"],
+            "allowedApprovalsReviewers": ["user", "auto_review"],
+            "allowedSandboxModes": ["read-only"]
+        })));
+        for rules in [
+            json!({"allowedApprovalPolicies": ["untrusted"]}),
+            json!({"allowedApprovalsReviewers": ["user"]}),
+            json!({"allowedApprovalsReviewers": []}),
+            json!({"allowedSandboxModes": ["workspace-write"]}),
+            json!({"allowedSandboxModes": "read-only"}),
+        ] {
+            assert!(!permits_auto(&rules), "{rules}");
+        }
     }
 
     #[test]
@@ -1082,6 +1228,75 @@ mod tests {
         let mut usage = Usage::default();
         add_usage(&mut usage, Some("unreleased"), &report);
         assert_eq!((usage.cost_usd, usage.input_tokens), (None, 1000));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires the Codex CLI on Windows, but no login or prompt"]
+    async fn auto_needs_the_windows_sandbox() {
+        let home = tempfile::tempdir().unwrap();
+        env::set_var("CODEX_HOME", home.path());
+        let off = async |config: &str| {
+            std::fs::write(home.path().join("config.toml"), config).unwrap();
+            let mut client = Client::open(home.path(), Access::Auto).await.unwrap();
+            client.auto_off(home.path()).await
+        };
+        let missing = cfg!(windows).then_some(AutoOff::Sandbox);
+        assert_eq!(off("").await, missing);
+        let turned_off = off("[features]\nguardian_approval = false\n").await;
+        assert_eq!(turned_off, Some(AutoOff::Settings));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a signed-in Codex CLI with a sandbox and sends one short prompt"]
+    async fn auto_reviews_what_leaves_the_sandbox() {
+        let root = tempfile::tempdir().unwrap();
+        let access = Access::Auto;
+        let mut client = Client::start(root.path(), access).unwrap();
+        read_account(&mut client).await.unwrap();
+        assert_eq!(client.auto_off(root.path()).await, None);
+        let list = client.request(3, "model/list", json!({})).await.unwrap();
+        let models = models(&list["data"]);
+        let config = client.config(root.path(), access).await.unwrap();
+        let thread = json!({
+            "cwd": root.path(),
+            "ephemeral": true,
+            "approvalPolicy": access.approval_policy(),
+            "approvalsReviewer": access.approvals_reviewer(),
+            "sandbox": access.sandbox(),
+            "config": config,
+            "developerInstructions": access.developer_instructions()
+        });
+        let thread = client.request(4, "thread/start", thread).await.unwrap();
+        assert!(is_auto(&thread), "{thread}");
+        let turn = json!({"id": 5, "method": "turn/start", "params": {
+            "threadId": thread["thread"]["id"],
+            "approvalPolicy": access.approval_policy(),
+            "approvalsReviewer": access.approvals_reviewer(),
+            "sandboxPolicy": access.sandbox_policy(),
+            "model": cheapest(&models).map(|model| &model.id),
+            "input": input("Run this command in the current folder: echo one > one.txt", &[])
+        }});
+        client.write(turn).await.unwrap();
+        let file = root.path().join("one.txt");
+        let (mut reviews, mut asked) = (0, 0);
+        let work = async {
+            loop {
+                let message = client.next().await.unwrap();
+                match message["method"].as_str() {
+                    Some("turn/completed") => return,
+                    Some("item/autoApprovalReview/started") => {
+                        assert!(!file.exists());
+                        reviews += 1;
+                    }
+                    Some(method) if method.ends_with("/requestApproval") => asked += 1,
+                    _ => {}
+                }
+            }
+        };
+        let done = tokio::time::timeout(Duration::from_secs(55), work).await;
+        done.unwrap();
+        assert!(reviews > 0 && asked == 0, "{reviews} {asked}");
+        assert!(file.exists());
     }
 
     #[cfg(unix)]

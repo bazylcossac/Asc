@@ -713,4 +713,13 @@ export default (globalThis.ascWords ??= {}).ja = {
   "Windows blocks notifications from Asc. Allow them in Settings → System → Notifications.": "Windows が Asc の通知をブロックしています。設定 → システム → 通知 で許可してください。",
   "Your system does not show notifications from Asc. Check its notification settings.": "お使いのシステムでは Asc の通知が表示されません。通知の設定を確認してください。",
   "Open the notification settings of your system.": "システムの通知設定を開いてください。",
+  "Auto": "自動",
+  "Works on your computer while a second model decides which actions may run, and it can be wrong.": "コンピュータ上で作業し、どの操作を実行してよいかは別のモデルが判断します。その判断は間違うことがあります。",
+  "Asc asks before every action, because your settings or your organization turn Auto off.": "設定または組織によって自動モードがオフになっているため、Asc は操作のたびに確認します。",
+  "Asc asks before every action, because this model does not work with Auto. Choose another model to use it.": "このモデルは自動モードに対応していないため、Asc は操作のたびに確認します。使うには別のモデルを選んでください。",
+  "Asc asks before every action, because Auto needs the Windows sandbox of Codex. Set it up in Codex first.": "自動モードには Codex の Windows サンドボックスが必要なため、Asc は操作のたびに確認します。先に Codex で設定してください。",
+  "Asc asks before every action, because Auto is not available right now. An update of the CLI can help.": "自動モードは現在利用できないため、Asc は操作のたびに確認します。CLI を更新すると解決する場合があります。",
+  "The reviewer says: {reason}": "審査の理由：{reason}",
+  "Codex stopped, because its reviewer refused too many actions.": "審査するモデルが多くの操作を拒否したため、Codex は停止しました。",
+  "Claude Code left Auto and could not ask about every action, so Asc stopped it.": "Claude Code が自動モードを抜け、操作ごとに確認できなかったため、Asc が停止しました。",
 };

@@ -713,4 +713,13 @@ export default (globalThis.ascWords ??= {}).fr = {
   "Windows blocks notifications from Asc. Allow them in Settings → System → Notifications.": "Windows bloque les notifications d’Asc. Autorisez-les dans Paramètres → Système → Notifications.",
   "Your system does not show notifications from Asc. Check its notification settings.": "Votre système n’affiche pas les notifications d’Asc. Vérifiez ses réglages de notifications.",
   "Open the notification settings of your system.": "Ouvrez les réglages de notifications de votre système.",
+  "Auto": "Automatique",
+  "Works on your computer while a second model decides which actions may run, and it can be wrong.": "Travaille sur votre ordinateur pendant qu’un second modèle décide des actions autorisées, et il peut se tromper.",
+  "Asc asks before every action, because your settings or your organization turn Auto off.": "Asc demande avant chaque action, car vos réglages ou votre organisation désactivent le mode automatique.",
+  "Asc asks before every action, because this model does not work with Auto. Choose another model to use it.": "Asc demande avant chaque action, car ce modèle ne fonctionne pas avec le mode automatique. Choisissez un autre modèle pour l’utiliser.",
+  "Asc asks before every action, because Auto needs the Windows sandbox of Codex. Set it up in Codex first.": "Asc demande avant chaque action, car le mode automatique a besoin du bac à sable Windows de Codex. Configurez-le d’abord dans Codex.",
+  "Asc asks before every action, because Auto is not available right now. An update of the CLI can help.": "Asc demande avant chaque action, car le mode automatique n’est pas disponible pour le moment. Une mise à jour de la CLI peut aider.",
+  "The reviewer says: {reason}": "Motif de la vérification : {reason}",
+  "Codex stopped, because its reviewer refused too many actions.": "Codex s’est arrêté, car le modèle qui vérifie a refusé trop d’actions.",
+  "Claude Code left Auto and could not ask about every action, so Asc stopped it.": "Claude Code a quitté le mode automatique et ne pouvait pas demander pour chaque action, donc Asc l’a arrêté.",
 };
