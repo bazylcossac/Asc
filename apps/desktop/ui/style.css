@@ -454,6 +454,15 @@ code { font-family: var(--mono); font-size: .88em; }
 .composer:focus-within { border-color: color-mix(in srgb, var(--edge), var(--foreground) 18%); }
 textarea { display: block; width: 100%; min-height: 48px; max-height: 120px; padding: 3px 6px; outline: none; resize: none; font-size: 14px; }
 textarea:focus-visible { outline: none; }
+.prompt-field { display: grid; }
+.prompt-field > * { grid-area: 1 / 1; min-width: 0; }
+/* The next question lies over the empty field, and the button follows its last word. */
+.followup { padding: 3px 6px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; pointer-events: none; user-select: none; animation: rise .2s ease backwards; --rise: 0; }
+.composer:not(.dictating) .prompt-field:has(.followup:not([hidden])) textarea { min-height: 100%; }
+.composer:not(.dictating) .prompt-field:has(.followup:not([hidden])) textarea::placeholder { color: transparent; }
+.dictating .followup { display: none; }
+.followup button { display: inline-flex; align-items: center; gap: 5px; min-height: 0; margin-left: 4px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 7px; font-size: 11px; line-height: 1.4; vertical-align: 1px; white-space: nowrap; color: var(--secondary); pointer-events: auto; }
+.followup button:hover { background: var(--hover); color: var(--foreground); }
 .composer-controls { display: flex; align-items: center; gap: 2px; margin-top: 6px; }
 /* Glass over the landscape of a new thread. A conversation has nothing behind the box, so it gets a tint. */
 .glass-input .composer { --muted: color-mix(in srgb, var(--foreground) 74%, transparent); --secondary: color-mix(in srgb, var(--foreground) 90%, transparent); --border: color-mix(in srgb, var(--foreground) 16%, transparent); --edge: color-mix(in srgb, var(--foreground) 19%, transparent); background: linear-gradient(color-mix(in srgb, var(--accent) 11%, var(--panel)), color-mix(in srgb, var(--accent) 5%, var(--panel))); box-shadow: inset 0 1px 0 #ffffff24, inset 0 -1px 0 #ffffff0d, 0 8px 24px #0000002e; }

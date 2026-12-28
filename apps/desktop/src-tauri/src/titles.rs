@@ -67,7 +67,15 @@ const WRAPPERS: [(&str, &str); 10] = [
     ("『", "』"),
 ];
 
-/// Removes only marks around the whole title, so "Lists in C#" and "「草枕」の感想" stay.
+/// The text without the marks around the whole of it. "「草枕」の感想" has none.
+pub fn inside(text: &str) -> Option<&str> {
+    WRAPPERS.iter().find_map(|(open, close)| {
+        let inside = text.strip_prefix(open)?.strip_suffix(close)?;
+        (!inside.contains(open) && !inside.contains(close)).then_some(inside)
+    })
+}
+
+/// Removes only marks around the whole title, so "Lists in C#" stays.
 fn parse(reply: &str) -> Option<String> {
     let line = reply.lines().map(str::trim).find(|line| !line.is_empty())?;
     let heading = line.trim_start_matches('#');
@@ -78,11 +86,7 @@ fn parse(reply: &str) -> Option<String> {
     };
     loop {
         title = title.trim().trim_end_matches(['.', '。']).trim_end();
-        let inside = WRAPPERS.iter().find_map(|(open, close)| {
-            let inside = title.strip_prefix(open)?.strip_suffix(close)?;
-            (!inside.contains(open) && !inside.contains(close)).then_some(inside)
-        });
-        match inside {
+        match inside(title) {
             Some(inside) => title = inside,
             None => break,
         }

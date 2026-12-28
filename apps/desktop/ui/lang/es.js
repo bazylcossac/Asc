@@ -780,4 +780,9 @@ export default (globalThis.ascWords ??= {}).es = {
   "The custom CSS is too long.": "El CSS propio es demasiado largo.",
   "The custom CSS can load something from outside the theme.": "El CSS propio puede cargar algo de fuera del tema.",
   "The Downloads folder already has too many copies of this theme.": "La carpeta Descargas ya tiene demasiadas copias de este tema.",
+  "Suggest the next question": "Sugerir la siguiente pregunta",
+  "After a reply, a small model gets a part of your last question and of the reply, and suggests what to ask next. This choice stays on this computer.": "Tras una respuesta, un modelo pequeño recibe parte de tu última pregunta y de la respuesta y sugiere qué preguntar después. Esta elección se queda en este ordenador.",
+  "Use this suggestion": "Usar esta sugerencia",
+  "Use this suggestion (Tab)": "Usar esta sugerencia (Tab)",
+  "Suggestion": "Sugerencia",
 };

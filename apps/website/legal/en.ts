@@ -2,7 +2,7 @@ import type { Legal } from "./index";
 
 export const privacy: Legal = {
   title: "Privacy Policy",
-  updated: "Last changed on December 27, 2026",
+  updated: "Last changed on December 28, 2026",
   sections: [
     {
       heading: "Who runs Asc",
@@ -23,6 +23,7 @@ export const privacy: Legal = {
       text: [
         "Asc passes your message, the attached images and the conversation to Codex or Claude Code on your computer. These programs send them to OpenAI or Anthropic under your own account and the terms you have with that provider.",
         "While question suggestions are on, a new screenshot goes to the provider as soon as you attach it to a new thread, before you send a message. You can turn suggestions off in the settings.",
+        "After a reply in Asc Desktop, a part of your last question and of the reply goes to the same provider once more, so a small model can suggest your next question. Screenshots are not part of it. You can turn this off separately in the settings of Asc Desktop.",
         "When you allow access to your computer in a thread, the model can also read the files and pages it needs for the answer.",
       ],
     },

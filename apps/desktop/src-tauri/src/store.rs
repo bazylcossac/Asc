@@ -139,6 +139,9 @@ pub struct Conversation {
     /// Threads from before this choice only chat.
     #[serde(default)]
     pub access: Access,
+    /// It began in the browser extension or the dashboard.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_browser: bool,
     /// The choice for the next message. `None` follows the provider's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,

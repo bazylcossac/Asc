@@ -12,6 +12,7 @@ mod custom_themes;
 mod dashboard;
 mod dictation;
 mod escape;
+mod followup;
 mod glass;
 mod hold;
 mod install;
@@ -338,6 +339,7 @@ fn main() {
         .manage(placing::Placing::default())
         .manage(questions::Secrets::default())
         .manage(suggestions::Suggesting::default())
+        .manage(followup::Followups::default())
         .manage(dashboard::Pages::default())
         .manage(account::AccountState::default())
         .manage(install::InstallState::default())
@@ -460,6 +462,8 @@ fn main() {
             queue::remove_queued,
             queue::resume_queue,
             suggestions::suggest_questions,
+            followup::suggest_followup,
+            followup::stop_followup,
             dictation::start_dictation,
             dictation::stop_dictation,
             dictation::dictation_languages,

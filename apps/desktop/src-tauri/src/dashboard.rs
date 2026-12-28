@@ -392,6 +392,9 @@ mod tests {
             "edit_queued",
             "remove_queued",
             "resume_queue",
+            // Only a window of Asc gets the next question.
+            "suggest_followup",
+            "stop_followup",
         ] {
             let args = json!({"provider": "claude", "text": "", "url": "https://asc.example", "conversationId": Uuid::nil(), "id": Uuid::nil()});
             assert!(command(json!({"id": 7, "command": name, "args": args})).is_none());

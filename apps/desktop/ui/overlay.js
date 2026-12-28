@@ -134,7 +134,8 @@ if (overlay) {
   }).catch(console.error);
   // Tab keeps its usual meaning for one card, and in menus, questions and the list of threads.
   document.addEventListener("keydown", (event) => {
-    if (event.key !== "Tab" || cards < 2 || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
+    // It can also accept the suggested question.
+    if (event.key !== "Tab" || event.defaultPrevented || cards < 2 || event.isComposing || event.ctrlKey || event.metaKey || event.altKey) return;
     if (!event.target.matches("body, #prompt, #unfold") || document.querySelector("[popover]:popover-open, dialog[open]")) return;
     event.preventDefault();
     invoke("switch_card", { back: event.shiftKey }).catch(console.error);

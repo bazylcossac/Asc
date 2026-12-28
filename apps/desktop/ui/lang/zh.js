@@ -780,4 +780,9 @@ export default (globalThis.ascWords ??= {}).zh = {
   "The custom CSS is too long.": "自定义 CSS 太长。",
   "The custom CSS can load something from outside the theme.": "自定义 CSS 可能会从主题外部加载内容。",
   "The Downloads folder already has too many copies of this theme.": "“下载”文件夹中此主题的副本太多。",
+  "Suggest the next question": "建议下一个问题",
+  "After a reply, a small model gets a part of your last question and of the reply, and suggests what to ask next. This choice stays on this computer.": "回复结束后，小模型会收到你上一个问题和回复的一部分，并建议接下来问什么。此选择只保存在这台电脑上。",
+  "Use this suggestion": "使用此建议",
+  "Use this suggestion (Tab)": "使用此建议（Tab）",
+  "Suggestion": "建议",
 };

@@ -1,6 +1,7 @@
 import { refreshAccount } from "./account.js";
 import { currentScene, inBrowser, lastIcon, scenes, showScene, titled } from "./appearance.js";
 import { setupLanguages } from "./dictation.js";
+import { predicting, setPredicting } from "./followup.js";
 import { language, languages, t, told } from "./i18n.js";
 import { handOff, overlay } from "./overlay.js";
 import { showPlaces } from "./places.js";
@@ -284,3 +285,8 @@ const showSuggesting = () => { find("#suggest").checked = suggesting(); };
 showSuggesting();
 onSynced(["suggestions"], showSuggesting);
 find("#suggest").addEventListener("change", (event) => setSuggesting(event.target.checked));
+
+// Replies to questions from the browser get no next question.
+find("#predict-setting").hidden = inBrowser;
+find("#predict").checked = predicting();
+find("#predict").addEventListener("change", (event) => setPredicting(event.target.checked));

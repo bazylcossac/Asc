@@ -18,7 +18,7 @@ Skrót otwiera nakładkę, czyli mały czat nad innymi aplikacjami. Okno Asc Des
 - Karta staje obok zaznaczenia: po prawej, po lewej, pod nim albo nad nim, tam gdzie się zmieści. Zasłania je tylko wtedy, gdy z żadnej strony nie ma miejsca. Rośnie z odpowiedzią do 620 px i daje się przeciągać za górny pasek. Ikona dymka otwiera listę wątków.
 - Kreska zwija kartę do paska ze stanem odpowiedzi. **Esc** zamyka kolejno menu, listę wątków i kartę, a w trakcie odpowiedzi zwija ją do paska.
 - **Esc** działa tak samo, gdy klawiaturę ma inny program. Zamyka wtedy kartę użytą ostatnio, jedną na naciśnięcie, a tamten program tego naciśnięcia nie dostaje. Asc zajmuje klawisz tylko wtedy, gdy na ekranie jest rozwinięta karta. Podczas zaznaczania, w oknie Asc Desktop i przy karcie zwiniętej do paska Esc działa jak zwykle, więc do dłuższej pracy obok odpowiedzi, na przykład w Vimie, zwiń kartę kreską. Skróty z modyfikatorem, jak Shift+Esc, nie są zajmowane. Na Waylandzie Esc działa tylko w karcie. Kod jest w `src-tauri/src/escape.rs`.
-- Gdy otwarte są co najmniej dwie karty, **Tab** w polu wiadomości przechodzi do następnej, a **Shift+Tab** do poprzedniej. Działa też na karcie zwiniętej do paska.
+- Gdy otwarte są co najmniej dwie karty, **Tab** w polu wiadomości przechodzi do następnej, a **Shift+Tab** do poprzedniej. Działa też na karcie zwiniętej do paska. Gdy w pustym polu widać [propozycję następnego pytania](#propozycja-następnego-pytania), **Tab** najpierw ją przyjmuje, a dopiero kolejny przełącza kartę. **Shift+Tab** zawsze przełącza.
 - Ikona strzałki przenosi wątek razem ze szkicem do okna Asc Desktop.
 - **Quick chat** w menu ikony Asc otwiera nakładkę bez zrzutu.
 
@@ -82,6 +82,18 @@ Kolejkę trzyma Rust (`src-tauri/src/queue.rs`), więc zamknięcie okna jej nie 
 
 Rozszerzenie i dashboard nie mają kolejki. Można w nich wysłać następną wiadomość dopiero po odpowiedzi, tak jak wcześniej.
 
+## Propozycja następnego pytania
+
+Po udanej odpowiedzi w otwartym wątku puste pole wiadomości pokazuje wyszarzone pytanie, które możesz zadać jako następne, z przyciskiem **Suggestion Tab**. **Tab** lub kliknięcie przycisku wstawia je do pola bez wysyłania. Pisanie, dołączenie obrazu lub cytatu i przejście do innego wątku usuwają propozycję.
+
+Do małego modelu tego samego dostawcy (Haiku lub najtańszy znany model Codexa) trafia do 1000 znaków ostatniego pytania i do 2500 znaków odpowiedzi: jej początek i koniec. Zrzuty, kroki modelu, wcześniejsze wiadomości i wartości wpisane w prywatne pole Asc tam nie trafiają. Model nie ma narzędzi, a zapytanie nie zapisuje się w historii i nie wchodzi do kosztu wątku, ale zużywa limit planu. **Settings → Capture → Suggest the next question** wyłącza propozycje i nic wtedy nie wychodzi.
+
+Na jedną odpowiedź przypada najwyżej jedno zapytanie, także gdy wątek jest otwarty w dwóch oknach. Asc wysyła je dopiero po sprawdzeniu limitów i tylko wtedy, gdy okno z tym wątkiem widać. Nie wysyła go, gdy czeka kolejna wiadomość, odpowiedź się nie udała lub została zatrzymana, limit się skończył albo wątek zaczął się w rozszerzeniu lub dashboardzie. Wątki z przeglądarki sprzed tej wersji nie mają takiego oznaczenia. Pisanie, wysłanie wiadomości i zmiana wątku przerywają zapytanie. Gdy model nie ma dobrego pomysłu, pole zostaje puste.
+
+Zapytanie ma własny proces. Nie korzysta z programu, który `suggestions.rs` trzyma gotowy na następny zrzut, bo Claude Code dostaje polecenie już przy starcie. Tytuł wątku pozostaje osobnym zapytaniem, bo powstaje też wtedy, gdy żadne okno nie pokazuje wątku.
+
+Wybór zostaje na tym komputerze, w `localStorage` okna. Serwer konta odrzuca całą zmianę ustawień, gdy jest w niej nieznana nazwa, więc nowe synchronizowane ustawienie wymagałoby najpierw wdrożenia strony. Kod jest w `src-tauri/src/followup.rs` i `ui/followup.js`.
+
 ## Języki
 
 Interfejs jest po angielsku, polsku, niemiecku, hiszpańsku, francusku, japońsku i chińsku (uproszczonym). Domyślnie Asc bierze język systemu, a zmienisz go w **Settings → General → Language**. Zmiana wczytuje okno od nowa i zachowuje niewysłane wiadomości. Tłumaczy też menu w zasobniku i pozostałe okna.
@@ -104,7 +116,7 @@ Sesja leży w pliku `account.json` w danych aplikacji, na macOS i Linuksie z pra
 
 Logowanie otwiera przeglądarkę tylko na czas wyboru konta i wraca do Asc. [Dashboard na stronie](../website/README.md#dashboard) ma własne logowanie i nie zmienia konta w aplikacji.
 
-Po zalogowaniu modele domyślne, motyw, ulubione modele, propozycje pytań, zachowanie po nowym zrzucie i miejsca okienek są takie same na wszystkich komputerach i w [dashboardzie](../website/README.md#dashboard). Wygrywa ostatnia zmiana każdego ustawienia, a zmiany bez internetu czekają na następną synchronizację. Asc synchronizuje je po starcie, po zmianie i po powrocie do okna, jeśli minęło 5 minut. Własny motyw, skrót, autostart, powiększenie, ikona i język dyktowania dotyczą tylko danego komputera. Kod jest w `src-tauri/src/synced.rs` i `ui/synced.js`.
+Po zalogowaniu modele domyślne, motyw, ulubione modele, propozycje pytań, zachowanie po nowym zrzucie i miejsca okienek są takie same na wszystkich komputerach i w [dashboardzie](../website/README.md#dashboard). Wygrywa ostatnia zmiana każdego ustawienia, a zmiany bez internetu czekają na następną synchronizację. Asc synchronizuje je po starcie, po zmianie i po powrocie do okna, jeśli minęło 5 minut. Własny motyw, skrót, autostart, powiększenie, ikona, propozycja następnego pytania i język dyktowania dotyczą tylko danego komputera. Kod jest w `src-tauri/src/synced.rs` i `ui/synced.js`.
 
 **Settings → Capture → Where a chat opens** wybiera miejsce okienka. **Next to the region** otwiera je obok zaznaczenia. **In places I choose** otwiera je w stałych miejscach, a **Set on screen** pozwala je ustawić: okno Asc znika, a na ekranach pojawiają się atrapy czatów w prawdziwym rozmiarze. Przesuwa się je myszą lub strzałkami, także na inny monitor, pasek menu i Dock. **Done** zapisuje, a **Cancel** i Esc zostawiają poprzednie miejsca. Dashboard nie może rysować po ekranie, więc pokazuje obrazek ekranów. Z ustawieniem **Open another chat** działa do pięciu miejsc. Nowy czat zajmuje pierwsze wolne, a gdy wszystkie są zajęte, otwiera się o krok od ostatniego. Przeciągnięcie okienka zwalnia jego miejsce. Miejsce jest zapisane jako numer ekranu (0 to główny, dalej od lewej) i ułamki wolnej przestrzeni wokół okienka na całym ekranie, więc pasuje do ekranów innej wielkości. Gdy ekranu brakuje, okienko otwiera się na ekranie zaznaczenia. Miejsce dotyczy samej karty o wymiarach `CARD` z `overlay.rs`, bez przezroczystego marginesu okna. Kod jest w `src-tauri/src/overlay.rs`, `src-tauri/src/placing.rs`, `ui/placing.js` i `ui/places.js`.
 

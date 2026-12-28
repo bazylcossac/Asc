@@ -1,6 +1,8 @@
 use crate::{
     access::{resolve, Access, Origin, Outcome, Step},
-    capture, claude, codex, overlay,
+    capture, claude, codex,
+    followup::{self, Followups},
+    overlay,
     questions::{is_complete, Answered, Answers, Pending, Question},
     queue::{Outgoing, Queues},
     store::{now, one_or_many, Conversation, Message, Provider, Store},
@@ -734,7 +736,9 @@ fn take_turn(
     (active, mut cancelled): Begun,
 ) -> Pin<Box<dyn Future<Output = Result<Conversation, String>> + Send>> {
     Box::pin(async move {
+        app.state::<Followups>().stop(conversation_id);
         let result = process_message(&app, conversation_id, message, origin, &mut cancelled).await;
+        let stopped = app.state::<RunState>().is_stopped(conversation_id);
         let next = app.state::<Queues>().finish(
             &app.state::<RunState>(),
             &app.state::<Store>(),
@@ -745,6 +749,9 @@ fn take_turn(
         let _ = app.emit("asc:conversations-changed", ());
         if let Ok(thread) = &result {
             titles::name(&app, thread);
+            if next.is_none() {
+                followup::offer(&app, thread, stopped, origin);
+            }
         }
         if let Some((message, begun)) = next {
             follow(app, conversation_id, message, begun);
@@ -852,6 +859,7 @@ async fn process_message(
                     title: titles::from_question(&text),
                     provider,
                     access,
+                    from_browser: origin == Origin::Browser,
                     ..Default::default()
                 });
             conversation.model = model.clone();
