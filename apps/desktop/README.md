@@ -38,6 +38,14 @@ Na macOS ikona mikrofonu w polu wiadomości albo **Cmd+D** włącza dyktowanie, 
 
 Mowę zamienia na tekst systemowy `SFSpeechRecognizer`. Asc nie zapisuje nagrania. Gdy macOS obsługuje język offline, jak polski i angielski na macOS 26, dźwięk nie opuszcza komputera. W przeciwnym razie trafia do Apple. Język zmienisz w **Settings → General → Dictation language**, a domyślnie jest to język systemu. Dla polskiego macOS nie dodaje interpunkcji. Przy pierwszym użyciu system pyta o mikrofon i rozpoznawanie mowy. Na Windows i Linuksie ikony nie ma. Kod jest w `src-tauri/src/dictation.rs` i `ui/dictation.js`.
 
+## Czytanie na głos
+
+Ikona głośnika pod gotową odpowiedzią, obok kopiowania, czyta ją głosem systemu. Działa w oknie aplikacji, w nakładce i w dashboardzie. W całym Asc czytana jest jedna odpowiedź naraz, a start następnej zatrzymuje poprzednią. Czytanie trwa po przejściu do innego wątku i po zwinięciu karty do paska. Kończy je ponowne kliknięcie, usunięcie wątku, zamknięcie okna lub karty, włączenie dyktowania i zakończenie Asc. Rozpoczęcie czytania wyłącza dyktowanie.
+
+Głos dobiera się do języka odpowiedzi, a gdy system takiego nie ma, czyta głos domyślny. Głosy dodasz w ustawieniach systemu. Asc niczego nie pobiera i używa tylko głosów działających na komputerze (`localService`), bo głosy online wysyłają tekst na serwer. Gdy nie ma żadnego lokalnego głosu, jak zwykle na Linuksie, ikony nie ma.
+
+Asc czyta sam tekst. Pomija bloki kodu, adresy stron, emoji i wzory w osobnych liniach, a w miejscu prywatnych wartości i długich wzorów robi pauzę. Tabele czyta wierszami. Pod odpowiedzią z samym kodem ikony nie ma. Przygotowanie tekstu i wybór głosu są w `ui/spoken.js`, a odtwarzanie przez `speechSynthesis` w `ui/reading.js`.
+
 ## Skróty i ustawienia
 
 **Ctrl/Cmd+K** otwiera wyszukiwanie w tytułach i wiadomościach. Enter wybiera pierwszy wynik. Ikona obrazu filtruje rozmowy z załącznikami. Lista dzieli wątki według dnia ostatniej wiadomości na **Today**, **Yesterday**, **Last 7 days** i **Older**. W oknie aplikacji najechanie na wątek pokazuje jego pierwsze pytanie i do pięciu zrzutów. Pinezka, która pojawia się po najechaniu na wątek, przypina go do góry listy. Na pasku otwartej rozmowy też ją przypniesz, a także zmienisz jej tytuł.

@@ -785,4 +785,7 @@ export default (globalThis.ascWords ??= {}).de = {
   "Use this suggestion": "Diesen Vorschlag übernehmen",
   "Use this suggestion (Tab)": "Diesen Vorschlag übernehmen (Tab)",
   "Suggestion": "Vorschlag",
+  "Read aloud": "Vorlesen",
+  "Stop reading": "Vorlesen beenden",
+  "The system voice could not read this reply.": "Die Systemstimme konnte diese Antwort nicht vorlesen.",
 };

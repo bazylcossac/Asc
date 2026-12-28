@@ -785,4 +785,7 @@ export default (globalThis.ascWords ??= {}).zh = {
   "Use this suggestion": "使用此建议",
   "Use this suggestion (Tab)": "使用此建议（Tab）",
   "Suggestion": "建议",
+  "Read aloud": "朗读",
+  "Stop reading": "停止朗读",
+  "The system voice could not read this reply.": "系统语音无法朗读此回复。",
 };

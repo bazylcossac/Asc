@@ -785,4 +785,7 @@ export default (globalThis.ascWords ??= {}).ja = {
   "Use this suggestion": "この提案を使う",
   "Use this suggestion (Tab)": "この提案を使う（Tab）",
   "Suggestion": "提案",
+  "Read aloud": "読み上げる",
+  "Stop reading": "読み上げを停止",
+  "The system voice could not read this reply.": "システムの音声でこの回答を読み上げられませんでした。",
 };

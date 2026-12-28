@@ -14,6 +14,7 @@ import { renderTriggers, setupPicker } from "./picker.js";
 import { canSend, formatCost, formatTokens, icon, info, logo, modelName, node, outOfUsage, planName, providerName, providers, refreshProviders, renderAccounts, setHistoryUsage } from "./providers.js";
 import { answeredList, showQuestion } from "./questions.js";
 import { canQueue, queueOf, renderQueue, setupQueue, startingMessage, takeQueues } from "./queue.js";
+import { readButton, setupReading, stopReading } from "./reading.js";
 import { takeReplies } from "./replies.js";
 import { stepList } from "./steps.js";
 import "./custom-themes.js";
@@ -764,9 +765,9 @@ function duration(milliseconds) {
   return seconds < 60 ? `${seconds.toFixed(seconds < 10 ? 1 : 0)}s` : `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
 }
 
-function replyDetails(message) {
+function replyDetails(message, index) {
   const { model, usage } = message;
-  const details = node("footer", "message-details", copyButton(() => message.text, t("Copy reply")));
+  const details = node("footer", "message-details", copyButton(() => message.text, t("Copy reply")), ...readButton(active, index, message.text));
   if (model) {
     const label = node("span", "", modelName(currentProvider(), model));
     label.dataset.model = model;
@@ -787,7 +788,7 @@ function replyDetails(message) {
   return details;
 }
 
-function bubble(message) {
+function bubble(message, index) {
   const user = message.role === "user";
   const item = node("article", `message ${user ? "user" : "assistant"}`);
   item.setAttribute("aria-label", user ? t("You") : providerName(currentProvider()));
@@ -813,7 +814,7 @@ function bubble(message) {
     if (message.steps?.length) item.append(stepList(message.steps, message.live));
     const idle = message.live && message.question;
     item.append(node("div", "message-text markdown", ...(message.text ? markdown(message.text) : idle || message.failed ? [] : [waiting()])));
-    if (!message.live) item.append(replyDetails(message));
+    if (!message.live) item.append(replyDetails(message, index));
   }
   if (message.failed) item.append(node("p", "failed small", user ? t("No reply. Send the question again to retry.") : message.steps?.length ? t("This reply did not finish. Changes that were already made stay.") : t("This reply did not finish.")));
   return item;
@@ -873,7 +874,7 @@ function renderMessages() {
     const key = message.live ? JSON.stringify([message.answers, message.question]) : index + JSON.stringify(message);
     const old = same && drawn.items.find((item) => item.key === key && (!message.live || item.live === live));
     if (old) return old;
-    const item = { key, live: message.live && live, node: bubble(message) };
+    const item = { key, live: message.live && live, node: bubble(message, index) };
     const steps = item.node.querySelector(".steps");
     if (steps && (message.live || index >= had)) steps.open = !!transcript.querySelector("#stream .steps")?.open;
     if (message.live) {
@@ -951,7 +952,10 @@ async function refresh() {
   // The open thread can be deleted here or in the other window.
   const deleted = known.filter((id) => !currentIds().has(id));
   known = [...currentIds()];
-  for (const id of deleted) drafts.delete(id);
+  for (const id of deleted) {
+    drafts.delete(id);
+    stopReading(id);
+  }
   const closed = deleted.includes(active);
   if (closed) {
     leaveDictation();
@@ -1238,6 +1242,7 @@ document.addEventListener("open-thread", ({ detail: { id, index } }) => choose(i
 document.addEventListener("language-changed", () => startAgain("general"));
 
 await setupDictation(showError);
+await setupReading(leaveDictation, showError);
 /** The reply that an event belongs to. One that this page does not know yet comes with a snapshot. */
 function replyOf({ conversationId, run }) {
   const live = reply(conversationId);

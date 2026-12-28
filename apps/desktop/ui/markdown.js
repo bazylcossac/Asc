@@ -13,7 +13,7 @@ function element(tag, children = [], className = "") {
 }
 
 const entity = document.createElement("textarea");
-function decode(text) {
+export function decode(text) {
   return text.replace(/&#?\w+;/g, (match) => {
     entity.innerHTML = match;
     return entity.value;
@@ -187,7 +187,7 @@ function blocks(tokens = [], growing = false) {
   });
 }
 
-const read = mathReader(false);
+export const read = mathReader(false);
 const readGrowing = mathReader(true);
 export const markdown = (text) => blocks(read(text));
 
