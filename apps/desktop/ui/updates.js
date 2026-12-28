@@ -97,7 +97,7 @@ function showBadge() {
   find("#update-percent").textContent = downloading && percent ? percent + "%" : "";
   const bar = note.querySelector(".update-track span");
   bar.classList.toggle("unknown", !percent);
-  bar.style.transform = percent ? `translateX(${percent - 100}%)` : "";
+  bar.style.width = percent ? percent + "%" : "";
 }
 
 function linger() {
