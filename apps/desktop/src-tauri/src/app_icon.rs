@@ -1,4 +1,7 @@
-use crate::store::{Settings, Store};
+use crate::{
+    custom_themes,
+    store::{Settings, Store},
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
 use tauri::{image::Image, AppHandle, Emitter, Manager, WebviewWindow};
@@ -194,7 +197,11 @@ pub fn set_app_icon(app: AppHandle, icon: AppIcon) -> Result<AppIcon, String> {
 pub fn follow_theme(app: &AppHandle) -> Result<(), String> {
     let _changing = CHANGING.lock().map_err(|error| error.to_string())?;
     let settings = app.state::<Store>().settings()?;
-    match settings.synced.theme().and_then(AppIcon::of_theme) {
+    let icon = match custom_themes::active(app) {
+        Some(custom) => custom.theme.scene,
+        None => settings.synced.theme().and_then(AppIcon::of_theme),
+    };
+    match icon {
         Some(icon) => change(app, icon),
         None => Ok(()),
     }

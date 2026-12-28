@@ -14,6 +14,7 @@ import { canSend, formatCost, formatTokens, icon, info, logo, modelName, node, o
 import { answeredList, showQuestion } from "./questions.js";
 import { takeReplies } from "./replies.js";
 import { stepList } from "./steps.js";
+import "./custom-themes.js";
 import "./gallery.js";
 import { closeSettings, openSettings, settingsOpen, settingsRevision, showSettings } from "./settings.js";
 import { setupReply, splitQuote, withQuote } from "./quote.js";

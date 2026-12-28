@@ -4,6 +4,7 @@
 //! monitors. A small bar has the buttons. The desktop window hides until the user is done.
 
 use crate::{
+    custom_themes,
     overlay::{self, CARD, MARGIN},
     store::{NextCapture, Store},
     synced::{self, Place},
@@ -77,6 +78,7 @@ fn build(
     let settings = app.state::<Store>().settings()?;
     let window = WebviewWindowBuilder::new(app, label, WebviewUrl::App("placing.html".into()))
         .initialization_script(synced::first_look(&settings))
+        .initialization_script(custom_themes::first_look(app))
         .title("Asc")
         .inner_size(width, height)
         .decorations(false)

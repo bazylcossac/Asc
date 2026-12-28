@@ -38,6 +38,7 @@ function answerOf(question, { picked, text }) {
 
 /** Shows the pending question instead of the composer. Typed answers survive a redraw. */
 export function showQuestion(pending, actions) {
+  ascThemes.guard(!!pending?.questions.some(({ approval, secret }) => approval || secret));
   form.hidden = !pending;
   if (!pending) return clear();
   if (card?.pending.id === pending.id) return;

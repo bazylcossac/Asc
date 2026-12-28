@@ -71,7 +71,7 @@ Search every message, pin a thread, or snooze it until later. The panel on the r
 
 ### Ten themes
 
-All ten themes have their own landscape and app icon. Dark pairs a full moon with a still lake, and Light opens onto a misty valley.
+All ten themes have their own landscape and app icon. Dark pairs a full moon with a still lake, and Light opens onto a misty valley. You can also make your own theme, or import one, see [docs/themes.md](docs/themes.md) (in Polish).
 
 ![Asc in the Aurora, Sunset, Coast and light themes](docs/assets/screenshots/themes.webp)
 
