@@ -36,6 +36,7 @@ pub struct Entry {
     image_count: usize,
     /// The last question got no reply.
     failed: bool,
+    unread: bool,
 }
 
 impl From<&Conversation> for Entry {
@@ -66,6 +67,7 @@ impl From<&Conversation> for Entry {
             images: images().take(PICTURES).copied().collect(),
             image_count: images().count(),
             failed: thread.messages.last().is_some_and(|message| message.failed),
+            unread: thread.unread,
         }
     }
 }

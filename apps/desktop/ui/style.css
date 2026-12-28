@@ -522,6 +522,8 @@ textarea:focus-visible { outline: none; }
 .secret-value.copied::after { content: " ✓"; }
 .secret-value.missing { color: var(--muted); text-decoration: line-through; }
 .thread .running.asks { color: var(--warn); }
+.thread .running.done { color: var(--ok); }
+.thread .running.failed { color: var(--error); }
 .picker { position: relative; padding: 3px 8px; gap: 6px; min-height: 28px; font-size: 13px; color: var(--secondary); min-width: 0; }
 .picker span { overflow: hidden; text-overflow: ellipsis; }
 .picker .logo { width: 14px; height: 14px; }

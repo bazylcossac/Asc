@@ -402,6 +402,7 @@ function choose(id, match = -1) {
   active = id;
   followDefaults(id);
   if (!reply()) showError();
+  markRead();
   renderThreads();
   const show = () => {
     renderMessages();
@@ -490,6 +491,28 @@ function threadMenu(event, thread) {
 
 const threadModel = (thread) => modelName(thread.provider, threadChoice(thread).model);
 
+/** Takes the mark off the thread that the user has in front of them. */
+function markRead() {
+  const thread = currentThread();
+  if (!thread?.unread || !document.hasFocus() || settingsOpen() || folded()) return false;
+  // Asc confirms this with the next snapshot.
+  thread.unread = false;
+  ask("mark_read", { id: thread.id }).catch(console.error);
+  return true;
+}
+const lookAgain = () => { if (markRead()) renderThreads(); };
+window.addEventListener("focus", lookAgain);
+document.addEventListener("settings-closed", lookAgain);
+
+/** What the list says about a thread: the reply it waits for, how the last one ended, or a time. */
+function threadState(thread) {
+  const running = reply(thread.id);
+  if (running) return running.question ? ["running asks", t("Question")] : ["running", t("Working")];
+  if (asleep(thread)) return ["", returnLabel(thread.snoozedUntil)];
+  if (thread.unread) return thread.failed ? ["running failed", t("Failed")] : ["running done", t("Done")];
+  return ["", timeLabel(usedAt(thread))];
+}
+
 function threadRow(thread, hit) {
   const button = node("button", "thread");
   button.type = "button";
@@ -499,9 +522,9 @@ function threadRow(thread, hit) {
   if (thread.id === active) button.setAttribute("aria-current", "true");
   const cover = node("span", "thread-cover", ...thread.images.slice(0, 1).map(coverOf), logo(thread.provider));
   const title = node("span", "thread-title", thread.title);
-  const running = reply(thread.id);
-  const time = node("small", running ? (running.question ? "running asks" : "running") : "", running ? (running.question ? t("Question") : t("Working")) : asleep(thread) ? returnLabel(thread.snoozedUntil) : timeLabel(usedAt(thread)));
-  if (thread.snoozedUntil && !running) {
+  const [state, label] = threadState(thread);
+  const time = node("small", state, label);
+  if (thread.snoozedUntil && !state) {
     time.prepend(icon("snooze"));
     time.classList.toggle("returned", !asleep(thread));
     time.title = asleep(thread) ? t("Snoozed until {time}", { time: returnLabel(thread.snoozedUntil) }) : t("Back from a snooze");
@@ -926,6 +949,7 @@ async function refresh() {
   if (revision === settingsRevision()) showSettings(state);
   renderAccounts();
   updateSend();
+  markRead();
   renderThreads();
   renderMessages();
   if (closed) updateComposer();
@@ -1141,6 +1165,7 @@ if (overlay) {
   find("#fold").onclick = () => fold(true);
   find("#unfold").onclick = () => {
     fold(false);
+    lookAgain();
     prompt.focus();
   };
   for (const button of document.querySelectorAll("[data-hide]")) button.onclick = () => hide().catch(showError);

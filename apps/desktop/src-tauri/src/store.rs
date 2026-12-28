@@ -149,6 +149,9 @@ pub struct Conversation {
     /// When the thread returns to the list, in seconds. A past time says it has come back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snoozed_until: Option<u64>,
+    /// The last reply ended and the user has not looked at the thread since.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_session: Option<Uuid>,
     pub messages: Vec<Message>,
@@ -300,6 +303,24 @@ impl Store {
                 None => {}
             }
             Ok(())
+        })
+    }
+
+    /// Tells whether the thread was still marked. The file stays as it is when it was not.
+    pub fn mark_read(&self, id: Uuid) -> Result<bool, String> {
+        let marked = |data: &Data| {
+            let mut threads = data.conversations.iter();
+            threads.any(|thread| thread.id == id && thread.unread)
+        };
+        if !self.view(marked)? {
+            return Ok(false);
+        }
+        self.update(|data| {
+            let mut threads = data.conversations.iter_mut();
+            if let Some(thread) = threads.find(|thread| thread.id == id) {
+                thread.unread = false;
+            }
+            Ok(true)
         })
     }
 
@@ -529,6 +550,35 @@ mod tests {
         );
         store.edit_thread(id, None, None, Some(0)).unwrap();
         assert_eq!(store.read().unwrap().conversations[0].snoozed_until, None);
+    }
+
+    #[test]
+    fn a_reply_stays_unread_after_a_reopen_until_the_user_looks() {
+        let directory = tempfile::tempdir().unwrap();
+        let (id, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let store = Store::load(directory.path().into()).unwrap();
+        store
+            .update(|data| {
+                data.conversations = [id, other]
+                    .map(|id| Conversation {
+                        id,
+                        unread: true,
+                        ..Default::default()
+                    })
+                    .into();
+                Ok(())
+            })
+            .unwrap();
+
+        let store = Store::load(directory.path().into()).unwrap();
+        assert!(store.mark_read(id).unwrap());
+        assert!(!store.mark_read(id).unwrap());
+        assert!(!store.mark_read(Uuid::new_v4()).unwrap());
+        let marks = store.view(|data| {
+            let threads = data.conversations.iter();
+            threads.map(|thread| thread.unread).collect::<Vec<_>>()
+        });
+        assert_eq!(marks.unwrap(), [false, true]);
     }
 
     #[test]

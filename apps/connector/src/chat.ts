@@ -142,7 +142,7 @@ export function createChat(store: Store, version: string, emit: Emit, run: Clis 
         snoozedUntil: null,
         messages: [],
       };
-      Object.assign(item, { model, effort, updatedAt: now(), snoozedUntil: null });
+      Object.assign(item, { model, effort, updatedAt: now(), snoozedUntil: null, unread: false });
       const question: Message = { role: "user", text, images, failed: false };
       item.messages.push(question);
       store.use(item);
@@ -184,6 +184,8 @@ export function createChat(store: Store, version: string, emit: Emit, run: Clis 
         if (signal.aborted) throw new Error("The response timed out.");
         throw error;
       } finally {
+        // The user already knows how a reply that they stopped has ended.
+        item.unread = !stop.signal.aborted;
         await store.save();
       }
       return null;
@@ -236,6 +238,14 @@ export function createChat(store: Store, version: string, emit: Emit, run: Clis 
     search_threads: ({ query }) => findText(store.threads(), String(query ?? "")),
     read_image: ({ id }) => store.readImage(id),
     edit_thread: edit,
+    async mark_read({ id }) {
+      const item = thread(id);
+      if (!item.unread) return null;
+      item.unread = false;
+      await store.save();
+      changed();
+      return null;
+    },
     async delete_thread({ id }) {
       const item = thread(id);
       if (running.has(String(id)))

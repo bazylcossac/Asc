@@ -425,6 +425,7 @@ fn main() {
             chat::read_thread,
             chat::search_threads,
             chat::edit_thread,
+            chat::mark_read,
             chat::delete_thread,
             retention::count_old_threads,
             retention::set_keep_days,

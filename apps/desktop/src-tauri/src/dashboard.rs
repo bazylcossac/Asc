@@ -112,6 +112,9 @@ enum Command {
         pinned: Option<bool>,
         snooze_hours: Option<u64>,
     },
+    MarkRead {
+        id: Uuid,
+    },
     DeleteThread {
         id: Uuid,
     },
@@ -181,6 +184,7 @@ async fn run(app: &AppHandle, label: &str, command: Command) -> Result<Value, St
             pinned,
             snooze_hours,
         } => value(chat::change(app, id, title, pinned, snooze_hours)),
+        Command::MarkRead { id } => value(chat::read(app, id)),
         Command::DeleteThread { id } => value(chat::remove(app, id)),
         Command::ProviderStatus { provider } => value(chat::check(app, provider).await),
         Command::SignIn { provider } => value(chat::log_in(app, provider).await),

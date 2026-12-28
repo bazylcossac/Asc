@@ -634,6 +634,20 @@ pub fn change(
     Ok(())
 }
 
+/// A page shows the thread to the user.
+#[tauri::command(async)]
+pub fn mark_read(window: WebviewWindow, id: Uuid) -> Result<(), String> {
+    require_chat(&window)?;
+    read(window.app_handle(), id)
+}
+
+pub fn read(app: &AppHandle, id: Uuid) -> Result<(), String> {
+    if app.state::<Store>().mark_read(id)? {
+        let _ = app.emit("asc:conversations-changed", ());
+    }
+    Ok(())
+}
+
 #[tauri::command(async)]
 pub fn delete_thread(window: WebviewWindow, id: Uuid) -> Result<(), String> {
     require_chat(&window)?;
@@ -844,6 +858,7 @@ async fn process_message(
             conversation.effort = effort.clone();
             conversation.updated_at = Some(now());
             conversation.snoozed_until = None;
+            conversation.unread = false;
             conversation.messages.push(Message {
                 id: Some(id),
                 role: "user".into(),
@@ -913,12 +928,15 @@ async fn process_message(
         claude::forget_account();
     }
     let kept = state.kept(conversation_id);
+    // The user already knows how a reply that they stopped has ended.
+    let unread = !state.is_stopped(conversation_id);
     let stored = store.update(|data| {
         let item = data
             .conversations
             .iter_mut()
             .find(|item| item.id == conversation_id)
             .ok_or("Conversation was removed.")?;
+        item.unread = unread;
         match &response {
             Ok(reply) => {
                 item.claude_session = reply.claude_session;
