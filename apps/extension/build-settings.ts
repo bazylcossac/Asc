@@ -1,5 +1,5 @@
 import { loadEnv, type Plugin } from "vite";
-import { readFile, writeFile } from "node:fs/promises";
+import { cp, readFile, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { parseWebOrigin } from "@asc/contracts";
@@ -31,6 +31,16 @@ export const desktopParts = {
       `<symbol id="i-asc" viewBox="0 0 224 108">${brand}</symbol>`,
     ];
     return `export default ${JSON.stringify(symbols.join(""))}`;
+  },
+  // KaTeX has U+FFFF in a pattern. Chrome then says that the script is not UTF-8 and loads no part of Asc.
+  generateBundle(_, bundle) {
+    for (const file of Object.values(bundle)) {
+      if (file.type !== "chunk") continue;
+      file.code = file.code.replace(
+        /[\ufdd0-\ufdef\ufffe\uffff]/g,
+        (sign) => `\\u${sign.charCodeAt(0).toString(16)}`,
+      );
+    }
   },
 } satisfies Plugin;
 
@@ -68,6 +78,11 @@ export function extensionBuildSettings(mode: string) {
         await writeFile(
           resolve(import.meta.dirname, "dist/manifest.json"),
           JSON.stringify(manifest, null, 2) + "\n",
+        );
+        await cp(
+          resolve(desktopUi, "vendor/fonts"),
+          resolve(import.meta.dirname, "dist/fonts"),
+          { recursive: true },
         );
       },
     } satisfies Plugin,

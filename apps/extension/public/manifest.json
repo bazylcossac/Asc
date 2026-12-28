@@ -24,6 +24,9 @@
     "48": "asc-app-icon-48.png",
     "128": "asc-app-icon.png"
   },
+  "web_accessible_resources": [
+    { "matches": ["<all_urls>"], "resources": ["fonts/*"] }
+  ],
   "background": {
     "service_worker": "background/service-worker.js"
   },

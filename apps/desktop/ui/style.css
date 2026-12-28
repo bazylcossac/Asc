@@ -370,7 +370,7 @@ button.reply-button:not(:disabled):hover { background: color-mix(in srgb, var(--
 .markdown { overflow-wrap: anywhere; }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
-.markdown :is(p, ul, ol, blockquote, .code-block, .table-wrap) { margin: 0 0 12px; }
+.markdown :is(p, ul, ol, blockquote, .code-block, .table-wrap, .math-block) { margin: 0 0 12px; }
 .markdown :is(h3, h4, h5, h6) { margin: 20px 0 8px; font-size: 15px; font-weight: 620; line-height: 1.4; }
 .markdown h3 { font-size: 17px; }
 .markdown :is(ul, ol) { padding-left: 22px; }
@@ -400,6 +400,16 @@ code { font-family: var(--mono); font-size: .88em; }
 .table-wrap :is(th, td) { padding: 7px 12px; text-align: left; border-bottom: 1px solid var(--border); }
 .table-wrap tr:last-child td { border-bottom: 0; }
 .table-wrap th { font-weight: 600; background: var(--soft); }
+.katex { font-size: 1.12em; }
+.math-open { color: var(--muted); white-space: pre-wrap; }
+/* A long formula scrolls on its own, so the rest of the reply stays in place. */
+.math-block { display: block; padding: 3px 0; overflow: auto hidden; }
+.math-block .katex-display { margin: 0; }
+.markdown p > .math-block { margin: 6px 0; }
+/* The number of a formula keeps its own place when the formula is wide. */
+.math-block .katex-html:has(> .katex-tag) { box-sizing: border-box; width: max-content; min-width: 100%; padding-inline: 3em; }
+.markdown :is(p, h3, h4, h5, h6):has(> .math) { overflow: auto hidden; }
+.table-wrap .math-block { overflow: visible; }
 
 #preview { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; padding: 18px 24px; }
 #preview-images { display: contents; }

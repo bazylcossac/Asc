@@ -1,5 +1,6 @@
 import { createRoot } from "react-dom/client";
 import { createElement } from "react";
+import mathStyles from "@desktop/vendor/katex.css?inline";
 import desktopStyles from "@desktop/style.css?inline";
 import themes from "@desktop/themes.css?inline";
 import styles from "./window.css?inline";
@@ -24,7 +25,7 @@ import App from "./App";
     container.addEventListener(type, (event) => event.stopPropagation());
   const style = document.createElement("style");
   // The page of the app is the element with this class.
-  style.textContent = (desktopStyles + themes).replaceAll(":root", ".asc-root") + styles;
+  style.textContent = (mathStyles + desktopStyles + themes).replaceAll(":root", ".asc-root") + styles;
   shadow.appendChild(style);
   const reactRoot = createRoot(root);
   let accountVersion = 0;

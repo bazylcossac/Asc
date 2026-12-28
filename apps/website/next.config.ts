@@ -23,7 +23,7 @@ const nextConfig: NextConfig = {
       // On that computer, apps/connector waits for it at 127.0.0.1.
       strict(
         "/dashboard/:path*",
-        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' ws://127.0.0.1:*; form-action 'self'; base-uri 'self'; frame-ancestors 'none'",
+        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self' ws://127.0.0.1:*; form-action 'self'; base-uri 'self'; frame-ancestors 'none'",
       ),
     ];
   },
