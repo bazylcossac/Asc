@@ -78,9 +78,21 @@ Kolejkę trzyma Rust (`src-tauri/src/queue.rs`), więc zamknięcie okna jej nie 
 
 Rozszerzenie i dashboard nie mają kolejki. Można w nich wysłać następną wiadomość dopiero po odpowiedzi, tak jak wcześniej.
 
+## Powiadomienia
+
+Gdy nie patrzysz na wątek, Asc wysyła powiadomienie systemowe, że odpowiedź jest gotowa, że się nie udała albo że model czeka na Ciebie: z pytaniem, prośbą o prywatną wartość lub zgodą w trybie **Ask every time**. Patrzysz na wątek, gdy jest otwarty w widocznym oknie lub karcie, które mają klawiaturę. Karta zwinięta do paska i otwarte ustawienia się nie liczą. O odpowiedzi zatrzymanej przez Ciebie, tytułach i propozycjach pytań Asc nie powiadamia. Gdy pytanie samo otworzyło okno, powiadomienie przychodzi tylko wtedy, gdy po 3 sekundach nadal na nie nie patrzysz.
+
+Gdy w wątku czekają kolejne wiadomości, powiadomienie o gotowej odpowiedzi przychodzi dopiero po ostatniej z nich. Kliknięcie przywraca kartę, z której zadano pytanie, a gdy jej nie ma, otwiera wątek w oknie Asc Desktop. Powiadomienie zawiera tylko tytuł wątku i jedno ogólne zdanie, bez treści odpowiedzi, polecenia i prywatnej wartości. Nowsze zastępuje starsze z tego samego wątku, a wejście do wątku je usuwa.
+
+Osobne przełączniki dla odpowiedzi i pytań są w **Settings → General → Notifications**. Oba są domyślnie włączone i dotyczą tylko tego komputera. Gdy system blokuje powiadomienia, w tym samym miejscu widać, gdzie na nie zezwolić. macOS pyta o zgodę przy pierwszym powiadomieniu albo po włączeniu przełącznika. Tryb **Nie przeszkadzać** działa jak zwykle: powiadomienie trafia od razu do centrum powiadomień.
+
+O odpowiedziach na pytania z rozszerzenia i dashboardu Asc nie powiadamia, bo widać je w przeglądarce. Powiadamia o pytaniu modelu, gdy przeglądarka nie może na nie odpowiedzieć, czyli z rozszerzenia i po zamknięciu strony dashboardu.
+
+Decyzję podejmuje `src-tauri/src/notify.rs`, a powiadomienia każdego systemu są w `src-tauri/src/notify/`. Na Windows Asc przy starcie rejestruje dla nich w rejestrze użytkownika osobny identyfikator i klasę COM. Dzięki temu kliknięcie działa też w centrum powiadomień i po zamknięciu Asc. Wersja deweloperska ma własny identyfikator, więc nie przejmuje kliknięć zainstalowanej. Na macOS powiadomienia działają tylko w zbudowanej aplikacji, nie w `tauri dev`. Na Linuksie potrzebny jest serwer powiadomień z obsługą domyślnej akcji. Test z prawdziwym powiadomieniem, które trzeba kliknąć: `cargo test --locked a_click_on_a_toast -- --ignored`.
+
 ## Języki
 
-Interfejs jest po angielsku, polsku, niemiecku, hiszpańsku, francusku, japońsku i chińsku (uproszczonym). Domyślnie Asc bierze język systemu, a zmienisz go w **Settings → General → Language**. Zmiana wczytuje okno od nowa i zachowuje niewysłane wiadomości. Tłumaczy też menu w zasobniku i pozostałe okna.
+Interfejs jest po angielsku, polsku, niemiecku, hiszpańsku, francusku, japońsku i chińsku (uproszczonym). Domyślnie Asc bierze język systemu, a zmienisz go w **Settings → General → Language**. Zmiana wczytuje okno od nowa i zachowuje niewysłane wiadomości. Tłumaczy też menu w zasobniku, powiadomienia i pozostałe okna.
 
 Kluczem jest angielski tekst, więc brak tłumaczenia pokazuje angielski. W kodzie tekst przechodzi przez `t("…")` z `ui/i18n.js`, a teksty z `index.html` tłumaczy `ui/translate.js`. Słowniki są w `ui/lang/`. Błędy z Rusta, łącznika i serwera przychodzą po angielsku i tłumaczy je dopiero `told()`. Po dodaniu lub zmianie tekstu uzupełnij wszystkie słowniki. Test `apps/website/tests/languages.test.ts` wykrywa braki w tekstach interfejsu, ale nie w błędach z Rusta i łącznika.
 
@@ -128,7 +140,7 @@ Tryby i opis działań są w `src-tauri/src/access.rs`, a ustawienia obu CLI w `
 
 ## Pytania modelu i prywatne wartości
 
-Model ma w czacie dwa własne narzędzia Asc z `src-tauri/src/questions.rs`. `ask_user` pokazuje pytanie z odpowiedziami w miejscu pola wiadomości. Wybierasz kliknięciem lub cyfrą 1–9, a gdy piszesz własną odpowiedź, cyfrą z Alt. Krzyżyk pomija pytanie. Czas oczekiwania na Ciebie nie wlicza się do limitu czasu odpowiedzi, czyli 240 sekund, a przy dostępie do komputera 60 minut. Pytanie widać w jego wątku, a w innym wątku nad polem wiadomości jest przycisk **View question**. Gdy okno jest zamknięte, Asc je otwiera, a gdy jest w tle, miga na pasku zadań.
+Model ma w czacie dwa własne narzędzia Asc z `src-tauri/src/questions.rs`. `ask_user` pokazuje pytanie z odpowiedziami w miejscu pola wiadomości. Wybierasz kliknięciem lub cyfrą 1–9, a gdy piszesz własną odpowiedź, cyfrą z Alt. Krzyżyk pomija pytanie. Czas oczekiwania na Ciebie nie wlicza się do limitu czasu odpowiedzi, czyli 240 sekund, a przy dostępie do komputera 60 minut. Pytanie widać w jego wątku, a w innym wątku nad polem wiadomości jest przycisk **View question**. Gdy okno jest zamknięte, Asc je otwiera, a gdy jest w tle, wysyła [powiadomienie](#powiadomienia) i krótko miga na pasku zadań. Bez powiadomień miga, dopóki nie wrócisz do okna.
 
 `request_secret` prosi o hasło, token lub klucz w zasłoniętym polu. Model dostaje tylko znacznik `[[secret:nazwa-id]]`. Wartość zostaje w pamięci Asc do zakończenia programu i nie trafia do historii, logów ani dostawcy. Asc wstawia ją przy kopiowaniu bloku kodu albo po kliknięciu znacznika. Skopiowanie całej odpowiedzi zostawia znacznik. Ochrona nie obejmuje tego, co wpiszesz w zwykłej wiadomości lub pokażesz na zrzucie, ani schowka po skopiowaniu.
 

@@ -47,6 +47,9 @@ export function createTauri(
     // Asc Desktop offers its updates in its own window, and keeps the drafts of that window.
     update_status: () => ({ state: "unknown" }),
     note_draft: () => null,
+    // Asc Desktop sends the notifications. It knows which threads were asked from a page.
+    view_thread: () => null,
+    notification_permission: () => "allowed",
     overlay_requested: () => false,
     dictation_languages: () => [],
     stop_dictation: () => null,

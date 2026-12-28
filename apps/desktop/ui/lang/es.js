@@ -704,4 +704,13 @@ export default (globalThis.ascWords ??= {}).es = {
   "Add to queue (Enter)": "Añadir a la cola (Intro)",
   "Send or shorten the message you are writing first.": "Primero envía o acorta el mensaje que estás escribiendo.",
   "This message has already been sent.": "Este mensaje ya se ha enviado.",
+  "Notifications": "Notificaciones",
+  "When a reply is ready": "Cuando una respuesta está lista",
+  "Also when a reply fails. The thread you are looking at sends none.": "También cuando una respuesta falla. El hilo que estás viendo no envía ninguna.",
+  "When your answer is needed": "Cuando se necesita tu respuesta",
+  "For a question, a private value or an action that waits for your approval.": "Para una pregunta, un valor privado o una acción que espera tu aprobación.",
+  "macOS blocks notifications from Asc. Allow them in System Settings → Notifications → Asc Desktop.": "macOS bloquea las notificaciones de Asc. Permítelas en Ajustes del Sistema → Notificaciones → Asc Desktop.",
+  "Windows blocks notifications from Asc. Allow them in Settings → System → Notifications.": "Windows bloquea las notificaciones de Asc. Permítelas en Configuración → Sistema → Notificaciones.",
+  "Your system does not show notifications from Asc. Check its notification settings.": "Tu sistema no muestra las notificaciones de Asc. Revisa sus ajustes de notificaciones.",
+  "Open the notification settings of your system.": "Abre los ajustes de notificaciones de tu sistema.",
 };

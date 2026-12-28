@@ -382,6 +382,9 @@ mod tests {
             "fill_secrets",
             "set_shortcut",
             "set_autostart",
+            "set_notifications",
+            "open_notification_settings",
+            "view_thread",
             "open_link",
             "open_in_app",
             // Only a window of Asc fills or starts a queue. Its thread may work on the computer.
