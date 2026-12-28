@@ -1,6 +1,6 @@
 import { t } from "./i18n.js";
+import { drawMath, mathReader, openMath } from "./math.js";
 import highlighter from "./vendor/highlight.esm.js";
-import { lexer } from "./vendor/marked.esm.js";
 
 const { core } = window.__TAURI__;
 
@@ -72,9 +72,20 @@ export function copyButton(read, label, copy = (text) => navigator.clipboard.wri
   return button;
 }
 
-function inline(tokens = []) {
+function math(token) {
+  const drawn = SECRET.test(token.source) ? null : drawMath(token);
+  if (drawn) return drawn;
+  const source = withSecrets(token.source);
+  return token.block ? element("p", source) : source;
+}
+
+/** `live` is for the end of a reply that grows: only there can a formula still get its end. */
+function inline(tokens = [], live = false) {
+  const open = live ? tokens.findIndex(({ type }) => type === "openMath") : -1;
+  if (open >= 0) return [...inline(tokens.slice(0, open)), openMath(tokens.slice(open))];
   return tokens.flatMap((token) => {
     switch (token.type) {
+      case "math": return math(token);
       case "strong": return element("strong", inline(token.tokens));
       case "em": return element("em", inline(token.tokens));
       case "del": return element("del", inline(token.tokens));
@@ -93,7 +104,7 @@ function inline(tokens = []) {
         };
         return link;
       }
-      case "text": return token.tokens ? inline(token.tokens) : withSecrets(decode(token.text));
+      case "text": return token.tokens ? inline(token.tokens, live) : withSecrets(decode(token.text));
       default: return withSecrets(token.text ?? token.raw);
     }
   });
@@ -121,15 +132,25 @@ function colored(text, lang = "") {
   return errorRaised ? withSecrets(text) : draw(_emitter.rootNode);
 }
 
-function code(token) {
+function code(token, live) {
+  if (token.lang === "math") {
+    const fence = /^ *(`{3,}|~{3,})/.exec(token.raw)?.[1];
+    const closed = token.raw.trimEnd().split("\n").slice(1).at(-1)?.trim().startsWith(fence);
+    if (live && !closed) return element("p", [openMath([token])]);
+    const source = token.raw.trimEnd();
+    const drawn = SECRET.test(source) ? null : drawMath({ tex: token.text, display: true, source });
+    if (drawn) return drawn;
+  }
   const copy = copyButton(() => token.text, t("Copy code"), copyText);
   const head = element("div", [element("span", [token.lang || "text"]), copy], "code-head");
   return element("div", [head, element("pre", [element("code", colored(token.text, token.lang))])], "code-block");
 }
 
-function table(token) {
+function table(token, live) {
+  // Cells that have not arrived are empty.
+  const last = live && [...token.header, ...token.rows.flat()].findLast(({ text }) => text);
   const row = (cells, tag) => element("tr", cells.map((cell) => {
-    const item = element(tag, inline(cell.tokens));
+    const item = element(tag, inline(cell.tokens, cell === last));
     if (cell.align) item.style.textAlign = cell.align;
     return item;
   }));
@@ -139,30 +160,35 @@ function table(token) {
   ])], "table-wrap");
 }
 
-function blocks(tokens = []) {
+function blocks(tokens = [], growing = false) {
+  const last = growing && tokens.findLast(({ type }) => type !== "space");
   return tokens.flatMap((token) => {
+    const live = token === last;
     switch (token.type) {
+      case "math": return math(token);
+      case "openMath": return live ? element("p", [openMath([token])]) : blocks(read(token.raw));
       case "space":
       case "def": return [];
-      case "heading": return element("h" + Math.min(6, token.depth + 2), inline(token.tokens));
-      case "paragraph": return element("p", inline(token.tokens));
-      case "blockquote": return element("blockquote", blocks(token.tokens));
+      case "heading": return element("h" + Math.min(6, token.depth + 2), inline(token.tokens, live));
+      case "paragraph": return element("p", inline(token.tokens, live));
+      case "blockquote": return element("blockquote", blocks(token.tokens, live));
       case "hr": return element("hr");
-      case "code": return code(token);
-      case "table": return table(token);
+      case "code": return code(token, live);
+      case "table": return table(token, live);
       case "list": {
-        const list = element(token.ordered ? "ol" : "ul", token.items.map((item) => element("li", blocks(item.tokens))));
+        const list = element(token.ordered ? "ol" : "ul", token.items.map((item) => element("li", blocks(item.tokens, live && item === token.items.at(-1)))));
         if (token.ordered && token.start > 1) list.start = token.start;
         return list;
       }
       case "text":
-      case "checkbox": return inline([token]);
+      case "checkbox": return inline([token], live);
       default: return element("p", [token.raw]);
     }
   });
 }
 
-const read = (text) => lexer(text, { breaks: true, gfm: true });
+const read = mathReader(false);
+const readGrowing = mathReader(true);
 export const markdown = (text) => blocks(read(text));
 
 /**
@@ -175,12 +201,12 @@ export function growingMarkdown(target) {
   let kept = 0;
   return (text) => {
     const rest = text.slice(position);
-    const tokens = read(rest);
+    const tokens = readGrowing(rest);
     const solid = tokens.flatMap(({ type }, index) => type === "space" ? [] : index);
     const done = tokens.slice(0, solid.at(-2) ?? 0);
     const first = element("div", blocks(done));
     const settled = first.childNodes.length;
-    first.append(...blocks(tokens.slice(done.length)));
+    first.append(...blocks(tokens.slice(done.length), true));
     const next = [...first.childNodes];
     // Equal blocks stay, so their text can be selected while the reply grows.
     let same = 0;

@@ -25,6 +25,8 @@ function plain(part) {
   if (part.nodeType === Node.TEXT_NODE) return part.data;
   if (part.nodeName === "BR") return "\n";
   if (part.nodeType === Node.ELEMENT_NODE && part.matches(".code-head, .waiting")) return "";
+  // A formula is many small pieces, so its TeX is taken instead.
+  if (part.dataset?.source) return part.matches(".math-block") ? `\n\n${part.dataset.source}\n\n` : part.dataset.source;
   const parts = [...part.childNodes].map(plain);
   if (part.nodeName === "TR") return parts.join(" | ") + "\n";
   const text = parts.join("");
@@ -39,6 +41,11 @@ function within(answer, selected) {
   if (!selected.intersectsNode(answer)) return { text: "" };
   if (selected.compareBoundaryPoints(Range.START_TO_START, range) > 0) range.setStart(selected.startContainer, selected.startOffset);
   if (selected.compareBoundaryPoints(Range.END_TO_END, range) < 0) range.setEnd(selected.endContainer, selected.endOffset);
+  // Half of a formula has no TeX.
+  const formula = (node) => (node.closest ? node : node.parentElement)?.closest(".math");
+  const [first, last] = [formula(range.startContainer), formula(range.endContainer)];
+  if (first) range.setStartBefore(first);
+  if (last) range.setEndAfter(last);
   return { range, text: plain(range.cloneContents()).replace(/\n{3,}/g, "\n\n").trim() };
 }
 
@@ -101,6 +108,16 @@ export function setupReply(messages, reply) {
     setTimeout(update);
   }, options);
   document.addEventListener("selectionchange", update, options);
+  // A selection with formulas is copied with their TeX. Without them the browser copies it as usual.
+  messages.addEventListener("copy", (event) => {
+    const selection = root.getSelection();
+    if (!selection?.rangeCount || selection.isCollapsed) return;
+    const selected = selection.getRangeAt(0);
+    if (![...messages.querySelectorAll(".math")].some((formula) => selected.intersectsNode(formula))) return;
+    const texts = [...messages.querySelectorAll(".message-text")].map((message) => within(message, selected).text);
+    event.clipboardData.setData("text/plain", texts.filter(Boolean).join("\n\n"));
+    event.preventDefault();
+  }, options);
   const observer = new ResizeObserver(update);
   observer.observe(messages);
   return () => {
