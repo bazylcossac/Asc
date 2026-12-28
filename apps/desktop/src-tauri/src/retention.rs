@@ -2,6 +2,7 @@
 
 use crate::{
     chat::{require_chat, RunState},
+    queue::Queues,
     store::{now, Store},
 };
 use std::time::Duration;
@@ -30,8 +31,9 @@ fn sweep(app: &AppHandle) -> Result<(), String> {
     let Some(before) = limit(store.settings()?.keep_days, now()) else {
         return Ok(());
     };
-    let runs = app.state::<RunState>();
-    let deleted = store.delete_old_threads(before, |id| runs.is_running(id));
+    let deleted =
+        app.state::<Queues>()
+            .delete_old_threads(&app.state::<RunState>(), &store, before);
     if !matches!(deleted, Ok(0)) {
         let _ = app.emit("asc:conversations-changed", ());
     }
@@ -54,9 +56,12 @@ pub fn count_old_threads(window: WebviewWindow, days: u64) -> Result<usize, Stri
     let Some(before) = limit(days, now()) else {
         return Ok(0);
     };
+    let waiting = window.state::<Queues>().waiting();
     window.state::<Store>().view(|data| {
         let threads = data.conversations.iter();
-        threads.filter(|thread| thread.is_old(before)).count()
+        threads
+            .filter(|thread| thread.is_old(before) && !waiting.contains(&thread.id))
+            .count()
     })
 }
 

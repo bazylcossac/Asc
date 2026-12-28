@@ -380,6 +380,22 @@ impl Queues {
         deleted
     }
 
+    /// Removes old threads. One with a message that waits stays, like one that answers.
+    pub fn delete_old_threads(
+        &self,
+        run: &RunState,
+        store: &Store,
+        before: u64,
+    ) -> Result<usize, String> {
+        let threads = self.lock();
+        store.delete_old_threads(before, |id| run.is_running(id) || threads.contains_key(&id))
+    }
+
+    /// The threads that have a message waiting.
+    pub fn waiting(&self) -> Vec<Uuid> {
+        self.lock().keys().copied().collect()
+    }
+
     pub fn list(&self, run: &RunState) -> HashMap<Uuid, Shown> {
         let threads = self.lock();
         let shown = threads
@@ -611,6 +627,27 @@ mod tests {
         let (three, begun) = resume().unwrap();
         desk.store(&three);
         assert_eq!(desk.finish(begun, true).unwrap().0.text, "four");
+    }
+
+    #[test]
+    fn an_old_thread_stays_while_a_message_waits_in_it() {
+        let desk = desk();
+        let begun = desk.send(message("one")).unwrap();
+        desk.send(message("two"));
+        desk.finish(begun, false);
+        desk.store
+            .update(|data| {
+                data.conversations[0].updated_at = Some(1);
+                Ok(())
+            })
+            .unwrap();
+        let delete = || desk.queues.delete_old_threads(&desk.run, &desk.store, 100);
+        assert_eq!(desk.queues.waiting(), [desk.thread]);
+        assert_eq!(delete(), Ok(0));
+
+        let two = desk.queues.list(&desk.run)[&desk.thread].messages[0].id;
+        desk.queues.remove(desk.thread, two).unwrap();
+        assert_eq!(delete(), Ok(1));
     }
 
     #[test]
