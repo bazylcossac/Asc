@@ -1,7 +1,7 @@
 use crate::store::{Settings, Store};
 use serde::{Deserialize, Serialize};
 use std::sync::Mutex;
-use tauri::{image::Image, AppHandle, Emitter, Manager};
+use tauri::{image::Image, AppHandle, Emitter, Manager, WebviewWindow};
 
 pub const TRAY_ID: &str = "asc-tray";
 
@@ -78,8 +78,86 @@ fn show(app: &AppHandle, icon: AppIcon) -> Result<(), String> {
         .set_icon(Some(image.clone()))
         .map_err(|error| error.to_string())?;
     match app.get_webview_window("main") {
-        Some(window) => window.set_icon(image).map_err(|error| error.to_string()),
+        Some(window) => window
+            .set_icon(image)
+            .and_then(|()| show_in_taskbar(&window))
+            .map_err(|error| error.to_string()),
         None => Ok(()),
+    }
+}
+
+/// Tauri sets only the small icon of a window. The Windows taskbar shows the large one, and
+/// without it the icon of the exe, which is always Meadow. The window owns the small icon until
+/// the next one replaces it, so both can use the same handle.
+pub fn show_in_taskbar(window: &WebviewWindow) -> tauri::Result<()> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SendMessageW, ICON_BIG, ICON_SMALL, WM_GETICON, WM_SETICON,
+        };
+        let target = window.clone();
+        // The main thread gets this after the change of the small icon.
+        window.run_on_main_thread(move || {
+            if let Ok(handle) = target.hwnd() {
+                unsafe {
+                    let icon = SendMessageW(handle.0, WM_GETICON, ICON_SMALL as usize, 0);
+                    SendMessageW(handle.0, WM_SETICON, ICON_BIG as usize, icon);
+                }
+            }
+        })?;
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+    Ok(())
+}
+
+/// Windows connects a program with its shortcut in the Start menu and then shows the icon of
+/// the shortcut in the taskbar, whatever icon the window has. A program with an identifier of
+/// its own shows the icon of its window.
+#[cfg(windows)]
+pub mod taskbar {
+    use std::{ffi::OsStr, fs, os::windows::ffi::OsStrExt, path::PathBuf};
+    use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+
+    /// Has to run before the first window.
+    pub fn separate(identifier: &str) {
+        let id = format!("{identifier}.window");
+        let Some(program) = std::env::current_exe()
+            .ok()
+            .and_then(|path| Some(path.file_name()?.to_string_lossy().into_owned()))
+        else {
+            return;
+        };
+        if pins().iter().any(|pin| holds_back(pin, &program, &id)) {
+            return;
+        }
+        let wide: Vec<u16> = OsStr::new(&id).encode_wide().chain([0]).collect();
+        let result = unsafe { SetCurrentProcessExplicitAppUserModelID(wide.as_ptr()) };
+        if result < 0 {
+            eprintln!("The taskbar shows the icon of the shortcut: {result:#x}");
+        }
+    }
+
+    /// The shortcuts that the user pinned to the taskbar.
+    fn pins() -> Vec<Vec<u8>> {
+        let folder = std::env::var_os("APPDATA").map(|data| {
+            PathBuf::from(data).join("Microsoft/Internet Explorer/Quick Launch/User Pinned/TaskBar")
+        });
+        let files = folder.and_then(|folder| fs::read_dir(folder).ok());
+        let files = files.into_iter().flatten().flatten();
+        files
+            .filter_map(|file| fs::read(file.path()).ok())
+            .collect()
+    }
+
+    /// Asc pinned without this identifier would get a second button next to the pinned one.
+    pub(super) fn holds_back(pin: &[u8], program: &str, id: &str) -> bool {
+        let wide = |text: &str| -> Vec<u8> {
+            let units = text.encode_utf16();
+            units.flat_map(u16::to_le_bytes).collect()
+        };
+        let has = |part: &[u8]| pin.windows(part.len()).any(|bytes| bytes == part);
+        (has(program.as_bytes()) || has(&wide(program))) && !has(&wide(id))
     }
 }
 
@@ -143,6 +221,22 @@ mod tests {
             assert!(AppIcon::of_theme(theme).unwrap().image().is_ok(), "{theme}");
         }
         assert_eq!(AppIcon::of_theme("from the future"), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_pinned_asc_keeps_one_button() {
+        let wide =
+            |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+        let holds =
+            |pin: &[u8]| taskbar::holds_back(pin, "asc-desktop.exe", "com.asc.desktop.window");
+        let target = [b"L\0".to_vec(), wide("C:\\Asc Desktop\\asc-desktop.exe")].concat();
+        assert!(holds(&target));
+        assert!(holds(b"C:\\Asc Desktop\\asc-desktop.exe"));
+        assert!(holds(&[target.clone(), wide("com.asc.desktop")].concat()));
+        assert!(!holds(&[target, wide("com.asc.desktop.window")].concat()));
+        assert!(!holds(&wide("C:\\chrome.exe")));
+        assert!(!holds(b""));
     }
 
     /// An unknown icon would make an older Asc put the whole history aside.

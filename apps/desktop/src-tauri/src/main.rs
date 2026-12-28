@@ -75,7 +75,9 @@ pub fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
         .traffic_light_position(tauri::LogicalPosition::new(16., 27.));
     #[cfg(not(target_os = "macos"))]
     let builder = builder.decorations(false);
-    Ok(builder.build()?)
+    let window = builder.build()?;
+    app_icon::show_in_taskbar(&window)?;
+    Ok(window)
 }
 
 #[derive(Serialize)]
@@ -206,6 +208,8 @@ fn set_shortcut(app: AppHandle, shortcut: String) -> Result<Settings, String> {
 }
 
 fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
+    #[cfg(windows)]
+    app_icon::taskbar::separate(&app.config().identifier);
     let store = Store::load(app.path().app_local_data_dir()?).map_err(std::io::Error::other)?;
     let settings = store.settings().map_err(std::io::Error::other)?;
     app.manage(store);
