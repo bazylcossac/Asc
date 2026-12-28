@@ -474,17 +474,11 @@ impl Spot {
     }
 }
 
-#[derive(Default, Serialize)]
-pub struct Requested {
-    /// The thread to open. Without it the page stays with its own.
-    thread: Option<Uuid>,
-}
-
 #[derive(Default)]
 struct Card {
     spot: Spot,
     /// Set when the page should show itself without a capture.
-    requested: Option<Requested>,
+    requested: bool,
     /// Only a small bar is on the screen.
     folded: bool,
     /// The threads last asked from here. Their questions belong here too.
@@ -970,19 +964,11 @@ pub fn pointer(app: &AppHandle) -> Option<((f64, f64), Monitor)> {
 
 /// Asks the page to show itself. It appears once its content and size are ready.
 pub fn request(app: &AppHandle, label: &str) -> Result<(), String> {
-    app.state::<Overlay>().card(label, |card| {
-        card.requested.get_or_insert_default();
-    });
+    app.state::<Overlay>()
+        .card(label, |card| card.requested = true);
     prepare(app, label)?;
     app.emit_to(label, "asc:capture-ready", ())
         .map_err(|error| error.to_string())
-}
-
-/// Brings a card back with this thread.
-pub fn show_thread(app: &AppHandle, label: &str, thread: Option<Uuid>) -> Result<(), String> {
-    app.state::<Overlay>()
-        .card(label, |card| card.requested = Some(Requested { thread }));
-    request(app, label)
 }
 
 /// Opens the chat without a capture.
@@ -1077,12 +1063,12 @@ pub fn fit_overlay(
 }
 
 #[tauri::command]
-pub fn overlay_requested(window: WebviewWindow) -> Option<Requested> {
-    if !is_card(window.label()) {
-        return None;
-    }
-    let overlay = window.state::<Overlay>();
-    overlay.card(window.label(), |card| card.requested.take())?
+pub fn overlay_requested(window: WebviewWindow) -> bool {
+    is_card(window.label())
+        && window
+            .state::<Overlay>()
+            .card(window.label(), |card| std::mem::take(&mut card.requested))
+            .unwrap_or(false)
 }
 
 #[tauri::command]
@@ -1131,22 +1117,13 @@ pub fn focused(app: &AppHandle, label: &str) {
 pub async fn open_in_app(window: WebviewWindow, handoff: Value) -> Result<(), String> {
     require_card(&window)?;
     let app = window.app_handle();
-    // From now on its questions and notifications belong to the desktop window.
-    if let Some(thread) = handoff["id"].as_str().and_then(|id| id.parse().ok()) {
-        app.state::<Overlay>().own("main", thread);
-    }
-    dictation::leave(app, window.label());
-    window.hide().map_err(|error| error.to_string())?;
-    escape::sync(app);
-    continue_in_app(app, handoff)
-}
-
-/// Opens the desktop window with what is passed on.
-pub fn continue_in_app(app: &AppHandle, handoff: Value) -> Result<(), String> {
     *app.state::<Overlay>()
         .handoff
         .lock()
         .map_err(|error| error.to_string())? = Some(handoff);
+    dictation::leave(app, window.label());
+    window.hide().map_err(|error| error.to_string())?;
+    escape::sync(app);
     super::open_chat(app).map_err(|error| error.to_string())?;
     app.emit_to("main", "asc:handoff", ())
         .map_err(|error| error.to_string())

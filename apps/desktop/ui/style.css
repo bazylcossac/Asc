@@ -640,7 +640,7 @@ details[open] summary .icon { transform: rotate(180deg); }
 .setting strong { font-weight: 550; }
 .setting strong + span { display: block; font-size: 12px; color: var(--muted); }
 .setting p { grid-column: 1 / -1; }
-.setting p:empty, #settings-result:empty, #notify-result:empty, #icon-result:empty, #asc-account-result:empty { display: none; }
+.setting p:empty, #settings-result:empty, #icon-result:empty, #asc-account-result:empty { display: none; }
 #shortcut { width: 180px; min-height: 34px; padding: 5px 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--soft); cursor: pointer; }
 .setting select { appearance: none; width: 180px; min-height: 34px; padding: 5px 28px 5px 10px; text-overflow: ellipsis; border: 1px solid var(--edge); border-radius: 8px; background: var(--soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 10px center; text-align: left; cursor: pointer; }
 .places { display: grid; gap: 12px; padding: 2px 16px 16px; }

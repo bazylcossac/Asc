@@ -1,6 +1,6 @@
 use crate::{
     access::{resolve, Access, Origin, Outcome, Step},
-    capture, claude, codex, notify, overlay,
+    capture, claude, codex, overlay,
     questions::{is_complete, Answered, Answers, Pending, Question},
     queue::{Outgoing, Queues},
     store::{now, one_or_many, Conversation, Message, Provider, Store},
@@ -175,7 +175,7 @@ impl RunState {
         Ok(receiver)
     }
 
-    pub fn asks(&self, thread: Uuid) -> bool {
+    fn asks(&self, thread: Uuid) -> bool {
         self.with(thread, |run| run.question.is_some()) == Some(true)
     }
 
@@ -721,7 +721,6 @@ fn take_turn(
 ) -> Pin<Box<dyn Future<Output = Result<Conversation, String>> + Send>> {
     Box::pin(async move {
         let result = process_message(&app, conversation_id, message, origin, &mut cancelled).await;
-        let stopped = app.state::<RunState>().is_stopped(conversation_id);
         let next = app.state::<Queues>().finish(
             &app.state::<RunState>(),
             &app.state::<Store>(),
@@ -730,10 +729,6 @@ fn take_turn(
         );
         // A window reopened during sign-in or image validation must also see an early failure.
         let _ = app.emit("asc:conversations-changed", ());
-        // The user hears about the last reply of a queue, not about each one.
-        if next.is_none() {
-            notify::replied(&app, conversation_id, result.is_err(), stopped, origin);
-        }
         if let Ok(thread) = &result {
             titles::name(&app, thread);
         }

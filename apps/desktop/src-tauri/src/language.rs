@@ -1,6 +1,5 @@
-//! The language of the menu, of notifications and of the page that ends a sign-in. The rest of
-//! the texts are in `ui/lang`. The page picks the language, because it knows the choice in the
-//! settings.
+//! The language of the menu and of the page that ends a sign-in. The rest of the texts are in
+//! `ui/lang`. The page picks the language, because it knows the choice in the settings.
 
 use crate::{app_icon::TRAY_ID, store::Store};
 use serde::{Deserialize, Serialize};
@@ -30,11 +29,6 @@ pub struct Texts {
     quit: &'static str,
     pub signed_in: &'static str,
     pub sign_in_failed: &'static str,
-    /// The title of a thread without a question.
-    pub screenshot: &'static str,
-    pub reply_ready: &'static str,
-    pub reply_failed: &'static str,
-    pub question: &'static str,
 }
 
 impl Language {
@@ -47,10 +41,6 @@ impl Language {
                 quit: "Quit Asc",
                 signed_in: "You are signed in. Return to Asc Desktop.",
                 sign_in_failed: "Sign-in did not finish. Return to Asc Desktop and try again.",
-                screenshot: "Screenshot",
-                reply_ready: "The reply is ready.",
-                reply_failed: "The reply did not finish.",
-                question: "Your answer is needed.",
             },
             Self::De => Texts {
                 capture: "Bereich aufnehmen",
@@ -59,10 +49,6 @@ impl Language {
                 quit: "Asc beenden",
                 signed_in: "Du bist angemeldet. Kehre zu Asc Desktop zurück.",
                 sign_in_failed: "Die Anmeldung wurde nicht abgeschlossen. Kehre zu Asc Desktop zurück und versuche es erneut.",
-                screenshot: "Screenshot",
-                reply_ready: "Die Antwort ist fertig.",
-                reply_failed: "Die Antwort wurde nicht fertig.",
-                question: "Deine Antwort wird gebraucht.",
             },
             Self::Es => Texts {
                 capture: "Capturar una zona",
@@ -71,10 +57,6 @@ impl Language {
                 quit: "Salir de Asc",
                 signed_in: "Has iniciado sesión. Vuelve a Asc Desktop.",
                 sign_in_failed: "No se completó el inicio de sesión. Vuelve a Asc Desktop e inténtalo de nuevo.",
-                screenshot: "Captura de pantalla",
-                reply_ready: "La respuesta está lista.",
-                reply_failed: "La respuesta no terminó.",
-                question: "Se necesita tu respuesta.",
             },
             Self::Fr => Texts {
                 capture: "Capturer une zone",
@@ -83,10 +65,6 @@ impl Language {
                 quit: "Quitter Asc",
                 signed_in: "Connexion réussie. Retournez dans Asc Desktop.",
                 sign_in_failed: "La connexion n’a pas abouti. Retournez dans Asc Desktop et réessayez.",
-                screenshot: "Capture d’écran",
-                reply_ready: "La réponse est prête.",
-                reply_failed: "La réponse n’est pas terminée.",
-                question: "Votre réponse est attendue.",
             },
             Self::Pl => Texts {
                 capture: "Zaznacz fragment ekranu",
@@ -95,10 +73,6 @@ impl Language {
                 quit: "Zakończ Asc",
                 signed_in: "Zalogowano. Wróć do Asc Desktop.",
                 sign_in_failed: "Logowanie nie zostało dokończone. Wróć do Asc Desktop i spróbuj ponownie.",
-                screenshot: "Zrzut ekranu",
-                reply_ready: "Odpowiedź jest gotowa.",
-                reply_failed: "Odpowiedź nie została dokończona.",
-                question: "Potrzebna jest Twoja odpowiedź.",
             },
             Self::Ja => Texts {
                 capture: "範囲をキャプチャ",
@@ -107,10 +81,6 @@ impl Language {
                 quit: "Asc を終了",
                 signed_in: "サインインしました。Asc Desktop に戻ってください。",
                 sign_in_failed: "サインインが完了しませんでした。Asc Desktop に戻って、もう一度お試しください。",
-                screenshot: "スクリーンショット",
-                reply_ready: "返信が届きました。",
-                reply_failed: "返信は完了しませんでした。",
-                question: "回答が必要です。",
             },
             Self::Zh => Texts {
                 capture: "截取区域",
@@ -119,10 +89,6 @@ impl Language {
                 quit: "退出 Asc",
                 signed_in: "已登录。请返回 Asc Desktop。",
                 sign_in_failed: "登录未完成。请返回 Asc Desktop 重试。",
-                screenshot: "截图",
-                reply_ready: "回复已就绪。",
-                reply_failed: "回复未完成。",
-                question: "需要你的回答。",
             },
         }
     }

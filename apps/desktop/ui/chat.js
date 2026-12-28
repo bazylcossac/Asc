@@ -11,7 +11,6 @@ import { fit, fold, folded, handOff, hide, overlay, showStatus, useGlass } from 
 import { coverOf, hidePeek, peekOn } from "./peek.js";
 import { renderTriggers, setupPicker } from "./picker.js";
 import { canSend, formatCost, formatTokens, icon, info, logo, modelName, node, outOfUsage, planName, providerName, providers, refreshProviders, renderAccounts, setHistoryUsage } from "./providers.js";
-import { noteThread } from "./notifications.js";
 import { answeredList, showQuestion } from "./questions.js";
 import { canQueue, queueOf, renderQueue, setupQueue, startingMessage, takeQueues } from "./queue.js";
 import { takeReplies } from "./replies.js";
@@ -329,7 +328,6 @@ function updateSend() {
   const key = currentProvider();
   const here = reply();
   setAnswering(replies.size > 0);
-  noteThread(active);
   noteDraft([...drafts.values()].some(({ text, images }) => text.trim() || images.length));
   showStatus({ running: !!here, asking: !!here?.question, name: providerName(key), title: currentThread()?.title || t("New thread") });
   renderTriggers();
@@ -971,9 +969,7 @@ async function takeCapture() {
     prompt.focus();
   }
   if (requested) {
-    // A click on a notification names the thread.
-    if (requested.thread) choose(requested.thread);
-    else if (!capture && !reply()?.question && askedHere().length) choose(askedHere()[0].id);
+    if (!capture && !reply()?.question && askedHere().length) choose(askedHere()[0].id);
     syncLook();
     useGlass();
     fold(false);

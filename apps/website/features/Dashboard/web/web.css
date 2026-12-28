@@ -1,5 +1,5 @@
 /* What the browser or its window already does, and what only the desktop app can change. */
-.web :is(.window-buttons, #binding, #new kbd, #theme-menu, #updates, #update-group, #notification-group, #capture-group),
+.web :is(.window-buttons, #binding, #new kbd, #theme-menu, #updates, #update-group, #capture-group),
 .web .setting:has(> #shortcut, > #autostart, > .stepper) { display: none; }
 /* The account of the desktop app. The dashboard shows its own in #account. */
 .web [data-panel=account] > :not(h2, #account) { display: none; }

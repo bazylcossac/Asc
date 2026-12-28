@@ -704,13 +704,4 @@ export default (globalThis.ascWords ??= {}).ja = {
   "Add to queue (Enter)": "待機に追加 (Enter)",
   "Send or shorten the message you are writing first.": "先に、入力中のメッセージを送信するか短くしてください。",
   "This message has already been sent.": "このメッセージはすでに送信されています。",
-  "Notifications": "通知",
-  "When a reply is ready": "返信が届いたとき",
-  "Also when a reply fails. The thread you are looking at sends none.": "返信に失敗したときも通知します。表示中のスレッドからは通知しません。",
-  "When your answer is needed": "回答が必要なとき",
-  "For a question, a private value or an action that waits for your approval.": "質問、非公開の値、または承認待ちの操作があるときに通知します。",
-  "macOS blocks notifications from Asc. Allow them in System Settings → Notifications → Asc Desktop.": "macOS が Asc の通知をブロックしています。システム設定 → 通知 → Asc Desktop で許可してください。",
-  "Windows blocks notifications from Asc. Allow them in Settings → System → Notifications.": "Windows が Asc の通知をブロックしています。設定 → システム → 通知 で許可してください。",
-  "Your system does not show notifications from Asc. Check its notification settings.": "お使いのシステムでは Asc の通知が表示されません。通知の設定を確認してください。",
-  "Open the notification settings of your system.": "システムの通知設定を開いてください。",
 };

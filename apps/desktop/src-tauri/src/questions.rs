@@ -3,7 +3,7 @@
 use crate::{
     access::{Approval, Outcome},
     chat::{self, RunState},
-    dashboard, notify, overlay,
+    dashboard, overlay,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -236,30 +236,21 @@ pub async fn ask(
     // The chat may be closed to the tray or behind the browser.
     let label = card.as_deref().unwrap_or("main");
     let in_browser = app.state::<dashboard::Pages>().asked(thread);
-    let opened = match app.get_webview_window(label) {
+    match app.get_webview_window(label) {
         // The user sees the question on the page they asked from.
-        _ if in_browser => false,
-        // The thread can also be open in another window than the one that asked.
-        _ if notify::is_seen(app, thread) => false,
+        _ if in_browser => {}
         Some(window) if card.is_some() && !window.is_visible().unwrap_or(false) => {
-            overlay::request(app, label).is_ok()
+            let _ = overlay::request(app, label);
         }
-        Some(window) if window.is_focused().unwrap_or(false) => false,
+        Some(window) if window.is_focused().unwrap_or(false) => {}
         Some(window) => {
-            // A notification calls the user, so the taskbar only marks the window.
-            let attention = if notify::reaches(app).await {
-                UserAttentionType::Informational
-            } else {
-                UserAttentionType::Critical
-            };
-            let _ = window.request_user_attention(Some(attention));
-            false
+            let _ = window.request_user_attention(Some(UserAttentionType::Critical));
         }
-        None => crate::open_chat(app).is_ok(),
-    };
-    notify::asked(app, thread, in_browser, opened);
+        None => {
+            let _ = crate::open_chat(app);
+        }
+    }
     let answers = receiver.await.unwrap_or_default();
-    notify::answered(app, thread);
     let _ = app.emit("asc:conversations-changed", ());
     Ok(answers)
 }

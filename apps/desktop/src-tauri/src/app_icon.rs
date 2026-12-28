@@ -28,9 +28,8 @@ macro_rules! icon_bytes {
 }
 
 impl AppIcon {
-    /// The picture as a PNG file.
-    pub fn bytes(self) -> &'static [u8] {
-        match self {
+    pub fn image(self) -> tauri::Result<Image<'static>> {
+        let bytes: &[u8] = match self {
             Self::Meadow => icon_bytes!("meadow"),
             Self::Fireflies => icon_bytes!("fireflies"),
             Self::Sunset => icon_bytes!("sunset"),
@@ -41,11 +40,8 @@ impl AppIcon {
             Self::Coast => icon_bytes!("coast"),
             Self::Dark => icon_bytes!("dark"),
             Self::Light => icon_bytes!("light"),
-        }
-    }
-
-    pub fn image(self) -> tauri::Result<Image<'static>> {
-        Ok(Image::from_bytes(self.bytes())?.to_owned())
+        };
+        Ok(Image::from_bytes(bytes)?.to_owned())
     }
 
     /// Every theme has an icon with its name.
