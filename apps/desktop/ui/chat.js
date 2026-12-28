@@ -12,11 +12,12 @@ import { coverOf, hidePeek, peekOn } from "./peek.js";
 import { renderTriggers, setupPicker } from "./picker.js";
 import { canSend, formatCost, formatTokens, icon, info, logo, modelName, node, outOfUsage, planName, providerName, providers, refreshProviders, renderAccounts, setHistoryUsage } from "./providers.js";
 import { answeredList, showQuestion } from "./questions.js";
+import { canQueue, queueOf, renderQueue, setupQueue, startingMessage, takeQueues } from "./queue.js";
 import { takeReplies } from "./replies.js";
 import { stepList } from "./steps.js";
 import "./gallery.js";
 import { closeSettings, openSettings, settingsOpen, settingsRevision, showSettings } from "./settings.js";
-import { setupReply, splitQuote, withQuote } from "./quote.js";
+import { joinMessages, setupReply, splitQuote, withQuote } from "./quote.js";
 import { showSuggestions } from "./suggestions.js";
 import { loadImage, renderTimeline, view } from "./timeline.js";
 import { noteDraft, setAnswering } from "./updates.js";
@@ -50,6 +51,8 @@ let usage = {};
  * `sending` marks those that this page asked for.
  */
 const replies = new Map();
+/** Threads where this page sent something, also when it still waits in the queue. */
+const asked = new Set();
 /** Asc from before this can only stop its single reply. */
 let single = false;
 let opened = false;
@@ -223,6 +226,24 @@ function updateQuote() {
 }
 find("#quote button").onclick = () => setQuote("");
 setupReply(messages, setQuote);
+setupQueue({
+  draft,
+  provider: currentProvider,
+  limits: { text: prompt.maxLength, images: MAX_IMAGES },
+  changed(id) {
+    if (id !== active) return;
+    leaveDictation();
+    showError();
+    updateComposer();
+    prompt.focus();
+  },
+  resumed(id) {
+    asked.add(id);
+    showError();
+  },
+  focus: () => prompt.focus(),
+  error: showError,
+});
 
 function updateComposer() {
   const current = draft();
@@ -313,8 +334,11 @@ function updateSend() {
   renderAccess();
   updateNotice(key);
   updateAsking();
-  find("#send").disabled = !!here || !ready(key) || (!draft().text.trim() && !draft().images.length);
-  find("#send").hidden = !!here;
+  const send = find("#send");
+  send.hidden = !!here && !canQueue();
+  send.disabled = send.hidden || !ready(key) || (!draft().text.trim() && !draft().images.length);
+  setLabel(send, here ? t("Add to queue") : t("Send"));
+  send.title = here ? t("Add to queue (Enter)") : t("Send (Enter)");
   find("#cancel").hidden = !here;
   find("#composer").hidden = !!here?.question;
   showQuestion(here?.question, {
@@ -328,7 +352,7 @@ function stopReply() {
 }
 
 /** Replies that wait for the user in this window. A card shows only what was asked from it. */
-const askedHere = () => [...replies.values()].filter(({ question, sending }) => question && (sending || !overlay));
+const askedHere = () => [...replies.values()].filter(({ id, question }) => question && (asked.has(id) || !overlay));
 
 function updateAsking() {
   const other = conversations.find(({ id }) => id !== active && askedHere().some((live) => live.id === id));
@@ -485,6 +509,12 @@ function threadRow(thread, hit) {
   time.classList.add("thread-time");
   const details = node("span", "thread-details", node("span", "", threadModel(thread)));
   if (thread.imageCount) details.append(node("small", "", icon("picture"), String(thread.imageCount)));
+  const queued = queueOf(thread.id)?.messages.length;
+  if (queued) {
+    const count = node("small", "", icon("thread"), String(queued));
+    count.title = t("Queued messages");
+    details.append(count);
+  }
   details.append(time);
   button.append(cover, title, details);
   if (hit) button.append(node("small", "thread-snippet", hit.snippet));
@@ -580,7 +610,7 @@ function renderThreads() {
   const next = new Map();
   const row = (thread, hit) => {
     const running = reply(thread.id) && (reply(thread.id).question ? "asks" : "runs");
-    const key = JSON.stringify([thread, hit, threadModel(thread), thread.id === active, running, asleep(thread), today]);
+    const key = JSON.stringify([thread, hit, threadModel(thread), thread.id === active, running, queueOf(thread.id)?.messages.length, asleep(thread), today]);
     const old = rows.get(thread.id);
     const item = old?.key === key ? old : { key, node: threadRow(thread, hit) };
     next.set(thread.id, item);
@@ -781,6 +811,7 @@ messages.addEventListener("wheel", (event) => {
 const keepEnd = new ResizeObserver(() => { if (atEnd && transcript.children.length && !find(".found")) toBottom(); });
 keepEnd.observe(messages);
 keepEnd.observe(transcript);
+keepEnd.observe(find("#queue"));
 
 function renderMessages() {
   if (unread()) return;
@@ -796,12 +827,12 @@ function renderMessages() {
   const stored = savedMessages();
   const growingReply = live && { role: "assistant", text: live.text, answers: live.answered, steps: live.steps, question: live.question, live: true };
   const had = same ? drawn.items.filter((item) => !item.live).length : Infinity;
-  const items = (live ? [...stored, growingReply] : stored).map((message, index) => {
+  const items = [...stored, ...startingMessage(active, stored), ...(live ? [growingReply] : [])].map((message, index) => {
     // The text of a live reply arrives through drawStream.
     const key = message.live ? JSON.stringify([message.answers, message.question]) : index + JSON.stringify(message);
-    const old = same && drawn.items.find((item) => item.key === key);
+    const old = same && drawn.items.find((item) => item.key === key && (!message.live || item.live === live));
     if (old) return old;
-    const item = { key, live: message.live, node: bubble(message) };
+    const item = { key, live: message.live && live, node: bubble(message) };
     const steps = item.node.querySelector(".steps");
     if (steps && (message.live || index >= had)) steps.open = !!transcript.querySelector("#stream .steps")?.open;
     if (message.live) {
@@ -821,6 +852,7 @@ function renderMessages() {
   if (!same && canMove()) transcript.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: "ease" });
   drawn = { id: active, items };
   drawSteps();
+  renderQueue(active, !!live?.question);
   if (follow) toBottom();
   renderTimeline(active, stored);
 }
@@ -863,7 +895,13 @@ async function refresh() {
   canAct = !!state.canAct;
   const seen = new Set(askedHere().map(({ question }) => question.id));
   single = !state.running;
+  const before = [...replies.values()].filter(({ sending }) => sending === undefined);
   takeReplies(replies, state);
+  takeQueues(state);
+  // `send` does this for a reply that it waits for.
+  const ended = before.filter((live) => asked.has(live.id) && replies.get(live.id) !== live);
+  if (ended.length) refreshProviders([...new Set(ended.map(({ id }) => conversations.find((thread) => thread.id === id)?.provider).filter(Boolean))]);
+  for (const id of asked) if (!reply(id) && !queueOf(id)) asked.delete(id);
   // Asc opens a closed window when a reply needs the user.
   if (!overlay && !opened && askedHere().length) active = askedHere()[0].id;
   if (overlay && askedHere().some(({ question }) => !seen.has(question.id))) fold(false);
@@ -962,13 +1000,13 @@ function takeError() {
 
 async function send(event) {
   event.preventDefault();
-  if (dictating() && !reply()) {
+  if (dictating() && (!reply() || canQueue())) {
     const target = active;
     await finishDictation();
     if (active !== target) return;
   }
   const current = draft();
-  if (reply() || !ready(currentProvider()) || (!current.text.trim() && !current.images.length)) return;
+  if ((reply() && !canQueue()) || !ready(currentProvider()) || (!current.text.trim() && !current.images.length)) return;
   const id = active;
   const { text, images, quote } = current;
   const key = currentProvider();
@@ -976,7 +1014,10 @@ async function send(event) {
   const access = accessOf();
   drafts.set(id, { text: "", images: [], provider: key, model, effort, picked, access });
   showError();
-  replies.set(id, { id, text: "", answered: [], steps: [], sending: true });
+  asked.add(id);
+  // While a reply runs, Asc puts the message in the queue. This page then has no reply of its own.
+  const live = reply() ? null : { id, text: "", answered: [], steps: [], sending: true };
+  if (live) replies.set(id, live);
   // Another thread can start before Asc has saved this one.
   if (id === pending) renewPending();
   updateComposer();
@@ -988,10 +1029,10 @@ async function send(event) {
   } catch (error) {
     await refresh().catch(() => {});
     const thread = conversations.find((entry) => entry.id === id);
-    const kept = thread?.failed;
-    if (!kept && !draft(id).text && !draft(id).images.length) {
-      Object.assign(draft(id), { text, images, quote });
-    }
+    // The thread shows a question that failed, but not one that never got into it.
+    const last = thread?.failed && (await ask("read_thread", { id }).catch(() => [])).findLast(({ role }) => role === "user");
+    const kept = last && last.text === withQuote(quote, text).trim();
+    if (!kept) Object.assign(draft(id), joinMessages({ text, images, quote }, draft(id)));
     if (!thread) {
       const next = draft(pending);
       if (next.text || next.images.length) unsent.push(id);
@@ -1003,10 +1044,17 @@ async function send(event) {
     }
     if (active === id || !thread) showError(error);
   } finally {
-    replies.delete(id);
-    refreshProviders([key]);
+    // The next message of the queue may already have a reply, so the snapshot decides.
+    if (live) {
+      live.sending = false;
+      refreshProviders([key]);
+    }
+    asked.add(id);
     if (active === id) updateComposer();
-    await refresh().catch(showError);
+    await refresh().catch((error) => {
+      if (live && reply(id) === live) replies.delete(id);
+      showError(error);
+    });
   }
 }
 
@@ -1021,7 +1069,7 @@ document.addEventListener("keydown", (event) => {
     if (document.querySelector("[popover]:popover-open, dialog[open]")) return;
     if (!shell.classList.contains("collapsed")) return setSidebar(false);
     // A reply to this window stays in sight as a small bar.
-    return reply()?.sending && !folded() ? fold(true) : void hide();
+    return reply() && asked.has(active) && !folded() ? fold(true) : void hide();
   }
   // Escape closes only the dialog or the screenshot that covers the settings.
   if (event.key === "Escape" && document.querySelector("dialog[open]")) return;
@@ -1147,8 +1195,16 @@ document.addEventListener("open-thread", ({ detail: { id, index } }) => choose(i
 document.addEventListener("language-changed", () => startAgain("general"));
 
 await setupDictation(showError);
+/** The reply that an event belongs to. One that this page does not know yet comes with a snapshot. */
+function replyOf({ conversationId, run }) {
+  const live = reply(conversationId);
+  if (!live) return;
+  live.run ??= run;
+  if (live.run === run) return live;
+  void refresh().catch(showError);
+}
 await event.listen("asc:delta", ({ payload }) => {
-  const live = reply(payload.conversationId);
+  const live = replyOf(payload);
   if (!live) return;
   live.text += payload.text;
   if (active === payload.conversationId) {
@@ -1156,7 +1212,7 @@ await event.listen("asc:delta", ({ payload }) => {
   }
 });
 await event.listen("asc:step", ({ payload }) => {
-  const live = reply(payload.conversationId);
+  const live = replyOf(payload);
   if (!live) return;
   // One got lost while this page was opening.
   if (payload.index > live.steps.length) return void refresh().catch(showError);
@@ -1166,6 +1222,8 @@ await event.listen("asc:step", ({ payload }) => {
   drawSteps();
   if (follow) toBottom();
 });
+// Nobody waits for the reply to a queued message, so its error comes this way.
+await event.listen("asc:reply-failed", ({ payload }) => { if (payload.conversationId === active) showError(payload.error); });
 await event.listen("asc:conversations-changed", () => refresh().catch(showError));
 await event.listen("asc:capture-ready", () => takeCapture().catch(showError));
 if (!overlay) await event.listen("asc:handoff", () => takeHandoff().catch(showError));
