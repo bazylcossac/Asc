@@ -189,17 +189,13 @@ h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 
 #updates .icon > * { opacity: 0; transform: scale(.7); transform-origin: 12px 12px; transition: opacity .16s ease, transform .2s var(--ease-out); }
 #updates:is([data-state=idle], [data-state=downloading], [data-state=manual]) .get,
 #updates:is([data-state=checking], [data-state=installing]) .look,
-#updates[data-state=current] .tick,
 #updates[data-state=ready] .again,
 #updates[data-state=failed] .alert { opacity: 1; transform: none; }
 #updates:is([data-state=checking], [data-state=installing]) .icon { animation: spin .9s linear infinite; }
 #updates:is([data-state=checking], [data-state=downloading], [data-state=installing]) { color: var(--accent); cursor: default; background: none; }
-#updates[data-state=current] { color: var(--ok); }
 #updates[data-state=failed] { color: var(--warn); }
 #updates:is([data-state=ready], [data-state=manual]) { color: var(--accent); background: color-mix(in srgb, var(--accent) 15%, transparent); }
 #updates:is([data-state=ready], [data-state=manual]):not(:disabled):hover { background: color-mix(in srgb, var(--accent) 25%, transparent); }
-#updates .tick { stroke-dasharray: 1; stroke-dashoffset: 1; }
-#updates[data-state=current] .tick { animation: draw .35s .06s var(--ease-out) forwards; }
 #updates[data-state=downloading] .get path:first-child { animation: fall 1.3s var(--ease-out) infinite; }
 @keyframes fall { 0% { opacity: 0; transform: translateY(-6px); } 35%, 70% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(3px); } }
 /* The island grows by a line with the news and, during a download, by its bar. */
@@ -970,7 +966,6 @@ dialog::backdrop { background: #0007; }
   .welcome-check > * { stroke-dashoffset: 0; animation: none !important; }
   #updates .icon > * { transform: none; }
   #updates:is([data-state=checking], [data-state=installing]) .icon { animation: pulse 1.6s ease infinite; }
-  #updates .tick { stroke-dashoffset: 0; animation: none !important; }
   #updates[data-state=downloading] .get path:first-child, .update-track span::after { animation: none !important; }
   #update-note, .update-track { transition: opacity .18s ease, visibility .18s; }
   .loading .update-track span.unknown { width: 100%; transform: none; animation: pulse 1.6s ease infinite; }

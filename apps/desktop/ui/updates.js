@@ -14,7 +14,7 @@ const dialog = find("#restart-dialog");
 const card = find("#update-card");
 const badge = find("#updates");
 const note = find("#update-note");
-/** The icon turns at least once, because GitHub often answers before the eye sees a check. */
+/** One turn of the icon. A check ends with a full one, also when GitHub answers sooner. */
 const TURN = 900;
 let status = { state: "unknown" };
 let answering = false;
@@ -25,7 +25,7 @@ let dismissed;
 /** The user started a check in the sidebar and waits for `answered`. */
 let looking = false;
 let answered;
-/** Runs while the sidebar still shows how a check or a download ended. */
+/** Runs while the sidebar still tells about a version that it found, or why that one failed. */
 let lingering;
 
 /** A restart would end a reply that is still being written. */
@@ -64,7 +64,7 @@ function button(label, style, run) {
   return item;
 }
 
-/** The icon and the line over it in the sidebar. A check in the background stays silent there. */
+/** The icon and the line over it in the sidebar. The line opens only for a new version: a check that finds none, or fails, just stops turning the icon. */
 function showBadge() {
   const { state, error, release, percent } = status;
   const fresh = !!lingering;
@@ -72,8 +72,7 @@ function showBadge() {
   const kind = looking ? "checking"
     : ["downloading", "ready", "installing"].includes(state) ? state
     : state === "manual" && !error ? "manual"
-    : fresh && (error || state === "unpublished") ? "failed"
-    : fresh && state === "current" ? "current"
+    : fresh && error ? "failed"
     : "idle";
   badge.dataset.state = kind;
   badge.disabled = kind === "ready" && answering;
@@ -86,13 +85,13 @@ function showBadge() {
   }[kind] || t("Check for updates");
   badge.title = action;
   badge.setAttribute("aria-label", action);
-  const open = looking || downloading || state === "installing" || fresh;
+  const open = !looking && (downloading || state === "installing" || fresh);
   note.classList.toggle("open", open);
   note.classList.toggle("loading", downloading);
   // The last text stays while the line closes.
   if (!open) return;
   // A screen reader would read out every percent, so it has an element of its own.
-  const text = looking ? t("Checking for updates…") : line({ ...status, percent: null });
+  const text = line({ ...status, percent: null });
   const words = find("#update-news");
   if (words.textContent !== text) words.textContent = text;
   find("#update-percent").textContent = downloading && percent ? percent + "%" : "";
@@ -106,22 +105,26 @@ function linger() {
   lingering = setTimeout(() => {
     lingering = undefined;
     showBadge();
-  }, status.error || status.state === "unpublished" ? 7000 : 3500);
+  }, status.error ? 7000 : 3500);
 }
 
 /** Checks without leaving the chat. A version that it finds is downloaded right away. */
 async function look() {
   if (looking) return;
   looking = true;
+  clearTimeout(lingering);
+  lingering = undefined;
+  const start = performance.now();
   const answer = new Promise((resolve) => { answered = resolve; });
   showBadge();
   // The call ends only after a download, so the first status that comes back is the answer.
   ask("check_update").catch((error) => { status = { ...status, error: String(error) }; }).finally(answered);
-  await Promise.all([answer, new Promise((resolve) => setTimeout(resolve, TURN))]);
+  await answer;
+  await new Promise((resolve) => setTimeout(resolve, TURN - (performance.now() - start) % TURN));
   looking = false;
   // The sidebar has just told about it.
   dismissed = status.release?.version;
-  linger();
+  if (status.release && !status.error) linger();
   render();
 }
 
@@ -221,7 +224,6 @@ if (!overlay) {
     const { release } = status;
     const run = {
       idle: look,
-      current: look,
       failed: look,
       ready: () => install(false, linger),
       manual: () => ask("open_link", { url: release.downloadUrl || release.pageUrl }).catch((error) => {
