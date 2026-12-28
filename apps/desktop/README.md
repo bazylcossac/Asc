@@ -4,7 +4,7 @@ Z ikony w pasku menu macOS lub zasobniku systemowym otworzysz rozmowy, uruchomis
 
 ## Pierwsze uruchomienie
 
-1. Otwórz **Settings → Models and limits**. Jeśli Asc nie wykryje Codexa lub Claude Code, wybierz **Install** przy dostawcy, a potem **Sign in**. Oficjalny instalator trafia do katalogu użytkownika, bez hasła administratora i bez npm. Możesz też uruchomić w terminalu `codex login` dla konta ChatGPT lub `claude auth login` dla konta Claude, a następnie odświeżyć status.
+1. Otwórz **Settings → Models and limits**. Jeśli Asc nie wykryje Codexa lub Claude Code, wybierz **Install** przy dostawcy, a potem **Sign in**. Oficjalny instalator trafia do katalogu użytkownika, bez hasła administratora i bez npm. Możesz też uruchomić w terminalu `codex login` dla konta ChatGPT lub `claude auth login` dla konta Claude, a następnie odświeżyć status. Codex musi być w wersji 0.160.0 lub nowszej.
 2. Otwórz Asc. Przytrzymaj przez sekundę sam **Cmd** na macOS albo **Ctrl** na Windows. Działa też **Cmd+Shift+9** na macOS i **Ctrl+Shift+9** na Windows lub Linux/X11.
 3. Przeciągnij kursor po fragmencie ekranu. Po zwolnieniu przycisku obok zaznaczenia pojawi się nakładka z czatem i miniaturą zrzutu. Esc anuluje zaznaczanie, a na Windows także prawy przycisk myszy. Na macOS przytrzymana spacja przesuwa zaznaczony fragment. Rogi ramki są zaokrąglone, ale zrzut obejmuje cały prostokąt.
 4. Wybierz model, napisz pytanie i wyślij. Możesz też wkleić obraz lub dołączyć PNG/JPEG z pliku. **Add to thread** przenosi szkic ze zrzutem do wybranej rozmowy i używa jej dostawcy. Pod nowym zrzutem pojawiają się trzy propozycje pytań dobrane do jego treści. W nakładce kliknięcie wysyła pytanie, a w oknie aplikacji wypełnia pole.
@@ -44,7 +44,7 @@ Mowę zamienia na tekst systemowy `SFSpeechRecognizer`. Asc nie zapisuje nagrani
 
 Prawy przycisk myszy na wątku otwiera menu, w oknie aplikacji i w nakładce. Można tam przypiąć wątek, zmienić jego nazwę, uśpić go na 3, 6, 12 lub 24 godziny albo 7 dni i go usunąć. Uśpiony wątek czeka w zwiniętej sekcji **Snoozed** na dole listy, a o wybranej porze wraca na górę z ikoną zegara. Wysłanie w nim wiadomości kończy drzemkę. Usunięcie kasuje wątek i jego zrzuty z dysku, bez możliwości cofnięcia. Historia sesji, którą prowadzi CLI dostawcy, zostaje. Menu jest w `ui/menu.js`.
 
-Historia jest w pliku `conversations.json`. Okna dostają krótki opis każdego wątku i wiadomości tylko z otwartego, a szukanie w treści robi Rust (`src-tauri/src/threads.rs`). Uszkodzonego pliku Asc nie kasuje. Zmienia mu nazwę na `conversations-damaged-*.json`, zaczyna z pustą historią i mówi o tym w oknie.
+Historia jest w pliku `conversations.json`. Okna dostają krótki opis każdego wątku i wiadomości tylko z otwartego, a szukanie w treści robi Rust (`src-tauri/src/threads.rs`). **Settings → Account and data → Delete old threads** usuwa razem ze zrzutami wątki bez wiadomości od 7, 30, 90 lub 365 dni (`src-tauri/src/retention.rs`). Domyślnie jest wyłączone. Przypięte, uśpione i odpowiadające wątki zostają, podobnie jak te ze starych wersji bez daty. Historia i zrzuty nie są szyfrowane. Codex i Claude Code mają własne kopie rozmów w swoich katalogach i tych Asc nie usuwa. Uszkodzonego pliku Asc nie kasuje. Zmienia mu nazwę na `conversations-damaged-*.json`, zaczyna z pustą historią i mówi o tym w oknie.
 
 **Ctrl/Cmd+N** wraca do szkicu nowego wątku, a **Ctrl/Cmd+,** otwiera ustawienia.
 
@@ -103,7 +103,7 @@ W nowym wątku obok modelu wybierasz, co Codex albo Claude Code może zrobić. W
 | Tryb | Co robi model |
 | --- | --- |
 | **Chat only** | Tylko odpowiada. Nie ma poleceń, plików ani serwerów MCP. |
-| **Ask every time** | Działa na komputerze, ale każde polecenie, odczyt pliku i zmianę pokazuje najpierw w miejscu pola wiadomości. Wykonuje je dopiero po **Allow**. Enter nie zatwierdza. Decyzje zostają w wątku. |
+| **Ask every time** | Działa na komputerze, ale każde polecenie, odczyt pliku i zmianę pokazuje najpierw w miejscu pola wiadomości. Wykonuje je dopiero po **Allow**. Przycisk działa po sekundzie, a przy długiej treści dopiero po przewinięciu do jej końca. Enter nie zatwierdza. Decyzje zostają w wątku. |
 | **Full access** | Uruchamia polecenia, zmienia pliki i korzysta z sieci bez pytania. Używa też serwerów MCP i ustawień z konfiguracji danego CLI. |
 
 W dwóch ostatnich trybach model zaczyna w katalogu domowym i ma do 60 minut na odpowiedź. **Stop** i zamknięcie Asc kończą też uruchomione polecenia, ale nie cofają zmian. Na macOS system może przy pierwszym użyciu zapytać, czy Asc może otworzyć Biurko, Dokumenty lub Pobrane. Wątki sprzed tego wyboru są w trybie **Chat only**.
@@ -138,28 +138,42 @@ Uruchamiaj polecenia w `apps/desktop`.
 
 ```sh
 cargo test --locked --manifest-path src-tauri/Cargo.toml
-bunx @tauri-apps/cli@2.13.1 dev
+bun run tauri dev
 ```
 
 Opcjonalny test obu zainstalowanych CLI sprawdza status bez wysyłania pytania. Uruchom `cargo test --locked --manifest-path src-tauri/Cargo.toml local_cli_status -- --ignored --nocapture`. Test integracyjny z kontem wymaga osobnego sprawdzenia obrazu z unikalnym napisem, kolejnego pytania po ponownym otwarciu i faktycznego rozliczenia u dostawcy.
 
 | Platforma | Komenda pakowania na docelowym systemie | Plik |
 | --- | --- | --- |
-| Windows 10 i 11 x64 | `bunx @tauri-apps/cli@2.13.1 build --bundles nsis -- --locked` | `*-setup.exe` |
-| macOS Intel i Apple Silicon | `bunx @tauri-apps/cli@2.13.1 build --bundles dmg -- --locked` | `.dmg` osobno dla obu architektur |
-| Linux x64 | `bunx @tauri-apps/cli@2.13.1 build --bundles deb,appimage -- --locked` | `.deb`, `.AppImage` |
+| Windows 10 i 11 x64 | `bun run tauri build --bundles nsis -- --locked` | `*-setup.exe` |
+| macOS Intel i Apple Silicon | `bun run tauri build --bundles dmg -- --locked` | `.dmg` osobno dla obu architektur |
+| Linux x64 | `bun run tauri build --bundles deb,appimage -- --locked` | `.deb`, `.AppImage` |
 
-Budowanie bez `--target` używa architektury aktualnej maszyny. Pliki trafiają do `src-tauri/target/release/bundle`. Windows wymaga WebView2, a buildy macOS mają ustawiony cel macOS 13+. Workflow generuje paczki testowe bez podpisu dystrybucyjnego i notaryzacji.
+Polecenia uruchamiaj w `apps/desktop` po `bun install`. Budowanie bez `--target` używa architektury aktualnej maszyny. Pliki trafiają do `src-tauri/target/release/bundle`. Windows wymaga WebView2, a buildy macOS mają ustawiony cel macOS 13+. Workflow generuje paczki testowe bez podpisu dystrybucyjnego i notaryzacji.
 
 ## Paczki z GitHuba
 
 Workflow **Asc downloads** dołącza paczki desktopowe do artefaktów w zakładce **Actions**. Wysłanie taga `v*` publikuje komplet po udanych buildach w **Releases** jako najnowsze wydanie. Przed tagiem podnieś wersję w `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` i `src-tauri/tauri.conf.json`. Workflow odrzuci tag niezgodny z wersją. Commit z wersją nazwij `Release Asc <wersja>` i wyślij go razem z tagiem: `git push --atomic origin main v<wersja>`. Taki commit na `main` nie buduje paczek, bo robi to już tag. Asc czyta API GitHuba bez logowania, dlatego widzi wydania tylko z publicznego repozytorium. Ten sam workflow buduje ZIP rozszerzenia Chrome.
 
-Build z taga podpisuje paczki aktualizacji i dołącza do wydania `latest.json` (tworzy go `latest-json.sh`). Asc przyjmuje tylko paczki z podpisem pasującym do klucza publicznego w `tauri.conf.json` i do ogłoszonej wersji. Klucz prywatny i hasło są w sekretach repozytorium `TAURI_SIGNING_PRIVATE_KEY` i `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Bez nich build z taga się nie uda, a zwykłe buildy i pull requesty działają bez klucza. Utrata klucza oznacza, że zainstalowane kopie nie przyjmą kolejnych aktualizacji, więc trzymaj jego kopię zapasową poza repozytorium.
+Build z taga podpisuje paczki aktualizacji i dołącza do wydania `latest.json` (tworzy go `latest-json.sh`). Asc przyjmuje tylko paczki z podpisem pasującym do klucza publicznego w `tauri.conf.json` i do ogłoszonej wersji. Klucz prywatny i hasło są w sekretach `TAURI_SIGNING_PRIVATE_KEY` i `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Bez nich build z taga się nie uda, a zwykłe buildy i pull requesty działają bez klucza. Utrata klucza oznacza, że zainstalowane kopie nie przyjmą kolejnych aktualizacji, więc trzymaj jego kopię zapasową poza repozytorium.
 
-Paczki macOS z taga i z ręcznie uruchomionego workflow podpisuje własny certyfikat **Asc Desktop Signing**, ważny do 2051 roku. macOS wiąże z nim zgody na nagrywanie ekranu i mikrofon, więc zostają one po aktualizacji. Certyfikat (`.p12` w base64) i jego hasło są w sekretach `MACOS_CERTIFICATE` i `MACOS_CERTIFICATE_PASSWORD`, a jego odcisk SHA-1 w `asc-builds.yml`. Bez sekretów te buildy się nie udadzą. Trzymaj kopię zapasową certyfikatu poza repozytorium, bo po zmianie na inny każdy użytkownik musi nadać zgody od nowa.
+Paczki macOS z taga i z workflow uruchomionego ręcznie na `main` podpisuje własny certyfikat **Asc Desktop Signing**, ważny do 2051 roku. macOS wiąże z nim zgody na nagrywanie ekranu i mikrofon, więc zostają one po aktualizacji. Certyfikat (`.p12` w base64) i jego hasło są w sekretach `MACOS_CERTIFICATE` i `MACOS_CERTIFICATE_PASSWORD`, a jego odcisk SHA-1 w `asc-builds.yml`. Bez sekretów te buildy się nie udadzą. Trzymaj kopię zapasową certyfikatu poza repozytorium, bo po zmianie na inny każdy użytkownik musi nadać zgody od nowa.
 
 To nie jest certyfikat Apple, dlatego przy pierwszej instalacji macOS nadal ostrzega przed apką. Wersje do 0.8.0 miały podpis ad hoc. Po przejściu z nich na nowszą wersję trzeba nadać zgodę jeszcze raz. Jeśli Asc jest już na liście, ale zrzuty nie działają, zamknij Asc, uruchom `tccutil reset ScreenCapture com.asc.desktop` i nadaj zgodę ponownie.
+
+### Ochrona kluczy
+
+Zadanie `desktop` testuje i kompiluje aplikację bez dostępu do kluczy, bo wykonuje się w nim kod zależności. Osobne zadanie `sign`, na innym komputerze, dostaje gotowy plik, pakuje go i podpisuje. Tylko ono używa środowiska GitHuba `release`. Workflow uruchomiony ręcznie na `main` podpisuje tak samo, ale niczego nie publikuje, więc nadaje się na próbę. Na innych gałęziach paczki powstają bez kluczy.
+
+Jednorazowo w **Settings → Environments** repozytorium:
+
+1. Utwórz środowisko `release` i włącz **Required reviewers**.
+2. W **Deployment branches and tags** dopuść tylko `main` i `v*`.
+3. Przenieś do niego sekrety `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `MACOS_CERTIFICATE` i `MACOS_CERTIFICATE_PASSWORD`, a potem usuń je z sekretów repozytorium. Dopóki tam są, może ich użyć workflow z każdej gałęzi.
+
+Akcje są przypięte do commitów, a nowsze proponuje Dependabot. Wersję Tauri CLI i jej sumę kontrolną trzyma `bun.lock`. Do wydania trafia `SHA256SUMS.txt`, a poświadczenie pochodzenia sprawdzisz poleceniem `gh attestation verify <plik> --repo bazylcossac/Asc`.
+
+### Pliki
 
 - Paczki desktopowe mają logowanie do Asc, jeśli w repozytorium są zmienne `ASC_WEB_ORIGIN` i `ASC_PROXY_ORIGIN`.
 - `asc-extension-local.zip` łączy się z lokalnym webem i proxy Asc. Uruchom je przed parowaniem.

@@ -2,7 +2,7 @@
   "name": "@asc/proxy",
   "type": "module",
   "private": true,
-  "exports": "./proxy.ts",
+  "exports": "./app.ts",
   "scripts": {
     "dev": "bun --watch proxy.ts",
     "start": "bun proxy.ts",
@@ -35,12 +35,10 @@
     "@openrouter/sdk": "1.5.7",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
-    "bcryptjs": "3.0.3",
     "dotenv": "18.0.9",
-    "hono": "4.13.14",
+    "hono": "4.13.28",
     "jsonwebtoken": "9.0.3",
-    "pg": "8.23.1",
-    "redis": "6.3.0"
+    "pg": "8.23.1"
   },
   "version": "0.1.0"
 }

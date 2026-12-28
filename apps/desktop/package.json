@@ -1,0 +1,8 @@
+{
+  "name": "@asc/desktop",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Only the tool that packages the app, so bun.lock keeps its checksum.",
+  "scripts": { "tauri": "tauri" },
+  "devDependencies": { "@tauri-apps/cli": "2.13.1" }
+}

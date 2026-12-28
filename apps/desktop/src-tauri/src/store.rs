@@ -76,6 +76,9 @@ pub struct Settings {
     /// Keep Dark and Light separate so older versions can still read app_icon.
     #[serde(default)]
     pub plain_icon: Option<AppIcon>,
+    /// Threads without a message for this many days are deleted. Zero keeps them.
+    #[serde(default)]
+    pub keep_days: u64,
     /// The language of the last page, so the menu has it before a page loads.
     #[serde(default)]
     pub language: Language,
@@ -94,6 +97,7 @@ impl Default for Settings {
             next_capture: NextCapture::default(),
             app_icon: AppIcon::default(),
             plain_icon: None,
+            keep_days: 0,
             language: Language::default(),
             autostart_offered: false,
             synced: Synced::default(),
@@ -147,6 +151,15 @@ pub struct Conversation {
     pub messages: Vec<Message>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codex_thread: Option<String>,
+}
+
+impl Conversation {
+    /// Nothing happened in it since `before`. A thread of an old version has no time, so it stays.
+    pub fn is_old(&self, before: u64) -> bool {
+        !self.pinned
+            && self.updated_at.is_some_and(|time| time < before)
+            && self.snoozed_until.is_none_or(|time| time < before)
+    }
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -293,17 +306,46 @@ impl Store {
                 .ok_or("Conversation not found.")?;
             Ok(data.conversations.remove(index))
         })?;
-        for image in thread.messages.iter().flat_map(|item| &item.image_ids) {
+        self.remove_screenshots(&[thread])
+    }
+
+    /// Removes the threads that are old and not busy, and says how many there were.
+    pub fn delete_old_threads(
+        &self,
+        before: u64,
+        busy: impl Fn(Uuid) -> bool,
+    ) -> Result<usize, String> {
+        let old = |thread: &Conversation| thread.is_old(before) && !busy(thread.id);
+        // Without them there is no reason to write the whole history again.
+        if !self.view(|data| data.conversations.iter().any(old))? {
+            return Ok(0);
+        }
+        let threads = self.update(|data| {
+            let (threads, kept) = std::mem::take(&mut data.conversations)
+                .into_iter()
+                .partition::<Vec<_>, _>(old);
+            data.conversations = kept;
+            Ok(threads)
+        })?;
+        self.remove_screenshots(&threads)?;
+        Ok(threads.len())
+    }
+
+    /// One that cannot be removed does not keep the others.
+    fn remove_screenshots(&self, threads: &[Conversation]) -> Result<(), String> {
+        let mut result = Ok(());
+        let messages = threads.iter().flat_map(|thread| &thread.messages);
+        for image in messages.flat_map(|item| &item.image_ids) {
             match fs::remove_file(self.image_path(*image)) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(format!(
+                    result = Err(format!(
                         "The thread is deleted, but a screenshot stayed on the disk: {error}"
                     ));
                 }
                 _ => {}
             }
         }
-        Ok(())
+        result
     }
 
     /// Reads a part of the data. A copy of the whole history would be large.
@@ -533,6 +575,57 @@ mod tests {
             .unwrap();
         assert_eq!(data.conversations.len(), 1);
         assert_eq!(data.conversations[0].id, kept);
+    }
+
+    #[test]
+    fn only_old_threads_without_a_reason_to_stay_are_deleted() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::load(directory.path().into()).unwrap();
+        assert_eq!(store.settings().unwrap().keep_days, 0);
+        let thread = |updated_at, pinned, snoozed_until| Conversation {
+            id: Uuid::new_v4(),
+            updated_at,
+            pinned,
+            snoozed_until,
+            messages: vec![Message {
+                image_ids: vec![Uuid::new_v4()],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        let threads = [
+            thread(Some(99), false, None),
+            thread(Some(100), false, None),
+            thread(Some(1), true, None),
+            thread(Some(1), false, Some(200)),
+            thread(None, false, None),
+            thread(Some(1), false, None),
+            thread(Some(1), false, Some(50)),
+        ];
+        let image = |index: usize| store.image_path(threads[index].messages[0].image_ids[0]);
+        for index in 0..threads.len() {
+            fs::write(image(index), b"png").unwrap();
+        }
+        store
+            .update(|data| {
+                data.conversations = threads.to_vec();
+                Ok(())
+            })
+            .unwrap();
+
+        let busy = threads[5].id;
+        assert_eq!(store.delete_old_threads(100, |id| id == busy), Ok(2));
+        assert_eq!(store.delete_old_threads(100, |id| id == busy), Ok(0));
+        let left = Store::load(directory.path().into())
+            .unwrap()
+            .read()
+            .unwrap()
+            .conversations;
+        let ids: Vec<_> = left.iter().map(|item| item.id).collect();
+        assert_eq!(ids, [1, 2, 3, 4, 5].map(|index| threads[index].id));
+        for (index, thread) in threads.iter().enumerate() {
+            assert_eq!(image(index).exists(), ids.contains(&thread.id));
+        }
     }
 
     #[test]

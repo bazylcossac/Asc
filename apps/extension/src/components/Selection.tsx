@@ -10,7 +10,6 @@ const Selection = () => {
   const [start, setStart] = useState<{ x: number; y: number } | null>(null);
   const [area, setArea] = useState<Area | null>(null);
 
-  // The page still has the focus, so Escape has to be caught before it.
   useEffect(() => {
     const cancel = (event: KeyboardEvent) => {
       if (!event.isTrusted || event.key !== "Escape") return;

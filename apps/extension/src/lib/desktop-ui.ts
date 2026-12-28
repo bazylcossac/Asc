@@ -18,3 +18,19 @@ Object.assign(window, {
     },
   },
 });
+
+/** A page can forbid the clipboard to all of its frames. The old way works there after a click. */
+const write = navigator.clipboard?.writeText.bind(navigator.clipboard);
+if (write)
+  navigator.clipboard.writeText = (text) =>
+    write(text).catch((error: unknown) => {
+      const fill = (event: ClipboardEvent) => {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        event.clipboardData?.setData("text/plain", text);
+      };
+      document.addEventListener("copy", fill, { capture: true, once: true });
+      const copied = document.execCommand("copy");
+      document.removeEventListener("copy", fill, true);
+      if (!copied) throw error;
+    });

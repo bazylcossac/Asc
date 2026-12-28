@@ -23,6 +23,13 @@ const secureSql = await readFile(
   ),
   "utf8",
 );
+const dropPasswordsSql = await readFile(
+  new URL(
+    "../prisma/migrations/20261227120000_drop_legacy_passwords/migration.sql",
+    import.meta.url,
+  ),
+  "utf8",
+);
 let database: PGlite;
 const accountSessionsSql = await readFile(
   new URL(
@@ -128,6 +135,18 @@ describe("PostgreSQL migrations", () => {
     ]);
     expect((await db.query('SELECT password FROM "User"')).rows).toEqual([
       { password: "original-password-data" },
+    ]);
+    // The last migration forgets only the passwords.
+    await db.exec(dropPasswordsSql);
+    await db.exec(dropPasswordsSql);
+    expect((await db.query('SELECT * FROM "User"')).rows).toEqual([
+      {
+        id: "old-id",
+        createdAt: expect.any(Date),
+        username: "Old name",
+        email: "old@example.com",
+        premium: true,
+      },
     ]);
     expect(
       (

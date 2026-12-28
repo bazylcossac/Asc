@@ -4,7 +4,7 @@ Aktualizacja 2026-10-29: ekran rozszerzenia rozpoczyna parowanie w zwykłej karc
 
 ## Stan implementacji po tym planie — 2026-10-26
 
-Aktualizacja środowiska lokalnego: użytkownik potwierdził projekt Supabase Asc i podał CA `prod-ca-2021.crt`. Certyfikat podłączono w lokalnych `.env` website/proxy; oba połączenia przechodzą weryfikację TLS. Starszy schemat zaktualizowano po zatwierdzeniu i zapisano baseline; szczegóły oraz ograniczenia kopii w [migracjach](database-migrations.md). Pełne E2E Google OAuth i parowania w przeglądarce wymaga jeszcze weryfikacji z użytkownikiem.
+Baza kont działa na Neonie, a jej adres i migracje opisuje [instrukcja bazy](database-migrations.md). Pełne E2E Google OAuth i parowania w przeglądarce wymaga jeszcze weryfikacji z użytkownikiem.
 
 - Better Auth 1.7.13 jest już przypiętą najnowszą wersją `latest` stable; 1.8 jest beta. Rejestr, changelog, `bun outdated` i `bun audit` sprawdzono; audyt nie wykazał znanych podatności.
 - Wdrożono `/dashboard/settings#sessions`: lista własnych sesji website i instalacji, revoke jednej sesji oraz odłączenie wszystkich rozszerzeń/pozostałych przeglądarek z zachowaniem bieżącej sesji website. Odpowiedzi nie ujawniają bearer tokenów.
@@ -118,7 +118,7 @@ Google powinien być podstawową metodą pierwszego wydania. Obecnie UI oferuje 
 
 - Osobne Google OAuth Client ID dla development/staging/production. W Google Cloud Console zarejestrować dokładny origin website oraz callback Better Auth, zgodny z `BETTER_AUTH_URL` (zwykle `https://<host>/api/auth/callback/google`). Callback nie może być wildcardem.
 - W produkcji fail-fast przy braku `BETTER_AUTH_SECRET`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `BETTER_AUTH_URL`, produkcyjnego originu website lub allowlisty extension IDs. Nie używać domyślnego localhost w buildzie/deployu produkcyjnym.
-- HTTPS na całym publicznym logowaniu, poprawny authorized domain i publikowalne home/Terms/Privacy. Obecne linki Terms/Privacy prowadzą do `#`; trzeba je zastąpić rzeczywistymi dokumentami przed publicznym OAuth.
+- HTTPS na całym publicznym logowaniu, poprawny authorized domain i publikowalne home/Terms/Privacy. Strony `/terms` i `/privacy` już są, ale wymagają danych administratora i sprawdzenia przez prawnika. Dawne linki `#` trzeba było zastąpić rzeczywistymi dokumentami przed publicznym OAuth.
 - Ograniczyć Better Auth `trustedOrigins` do konkretnych origins. Ustawić i zweryfikować produkcyjne cookie flags, CSRF protection, rate limits, sesję i powrót z OAuth na Better Auth 1.7.13.
 - Nie żądać scope poza tożsamością. Jeżeli Better Auth zapisuje OAuth access/refresh tokeny w tabeli `account`, włączyć ich szyfrowanie (`encryptOAuthTokens`) zgodnie z obsługą w zainstalowanej wersji albo ograniczyć ich retencję, bo Asc nie wywołuje Google API.
 - Secretów OAuth nie umieszczać w `NEXT_PUBLIC_*`, kodzie rozszerzenia, manifest JSON, logach ani source maps.

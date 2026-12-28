@@ -10,6 +10,7 @@ import { RpcClientError, type DesktopProvider } from "@asc/contracts";
 import { withQuote } from "@desktop/quote.js";
 import { askDesktop } from "@/lib/desktop-client";
 import { api } from "@/lib/messaging";
+import { page } from "@/lib/page";
 import { PROVIDER_NAMES } from "@/lib/providers";
 import type { Chat, Message, Picture } from "@/lib/types";
 import { useAccount } from "./AccountProvider";
@@ -35,7 +36,8 @@ type ChatContextType = {
   /** Set while the answer comes from this computer and can be stopped. */
   stop?: () => void;
   canAsk: boolean;
-  hasLink: boolean;
+  /** The address of the page, once the user attached it. */
+  link: string;
   toggleLink: () => void;
   /** Changes with each new thread. */
   threadKey: number;
@@ -57,7 +59,7 @@ export const ChatProvider = ({
   const setNotice = (notice: string) => changeChat(chatId, () => ({ notice }));
   const [messages, setMessages] = useState<Message[]>([]);
   const [isPending, setIsPending] = useState(false);
-  const [hasLink, setHasLink] = useState(false);
+  const [link, setLink] = useState("");
   const [quote, setQuote] = useState("");
   const [threadKey, setThreadKey] = useState(0);
   const running = useRef<AbortController>(null);
@@ -76,7 +78,7 @@ export const ChatProvider = ({
     setMessages([]);
     setImages(() => []);
     setNotice("");
-    setHasLink(false);
+    setLink("");
     setQuote("");
     setIsPending(false);
     setThreadKey((key) => key + 1);
@@ -132,17 +134,16 @@ export const ChatProvider = ({
   };
 
   const send = async (text: string) => {
-    const link = hasLink ? window.location.href : undefined;
     const id = crypto.randomUUID();
     const earlier = messages.flatMap((message) => message.images ?? []);
     const pictures = [...earlier, ...images];
     setMessages((all) => [
       ...all,
-      { id: `user-${id}`, role: "user", text, images, link },
+      { id: `user-${id}`, role: "user", text, images, link: link || undefined },
       { id, role: "assistant", text: "", name: PROVIDER_NAMES[provider], live: true },
     ]);
     setImages(() => []);
-    setHasLink(false);
+    setLink("");
     setQuote("");
     setIsPending(true);
     const change = (part: Partial<Message>) =>
@@ -159,7 +160,7 @@ export const ChatProvider = ({
         const { message } = await api.describe({
           query: text,
           imageUrls: pictures.slice(-MAX_IMAGES).map(({ dataUrl }) => dataUrl),
-          websiteUrl: link,
+          websiteUrl: link || undefined,
         });
         change({ text: message.content, live: false });
       } else {
@@ -207,8 +208,11 @@ export const ChatProvider = ({
             ? () => running.current?.abort()
             : undefined,
         canAsk,
-        hasLink,
-        toggleLink: () => setHasLink((on) => !on),
+        link,
+        toggleLink: () => {
+          if (link) setLink("");
+          else void page.address().then(setLink);
+        },
         threadKey,
         newThread,
       }}

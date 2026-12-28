@@ -8,9 +8,10 @@ import {
   type PropsWithChildren,
   type RefObject,
 } from "react";
-import { RPC, isRecord, type Place, type WindowSettings } from "@asc/contracts";
+import { RPC, type Place, type WindowSettings } from "@asc/contracts";
 import { crop } from "@/lib/image";
 import { extensionRequest } from "@/lib/rpc-client";
+import { page } from "@/lib/page";
 import type { Point } from "@/lib/placement";
 import type { Area, Chat } from "@/lib/types";
 
@@ -58,9 +59,6 @@ const lastUsed = (cards: Chat[]) =>
     (last, card) => (last && last.used > card.used ? last : card),
     undefined,
   );
-
-const nextFrame = () =>
-  new Promise((resolve) => requestAnimationFrame(resolve));
 
 export const AppProvider = ({ children }: PropsWithChildren) => {
   const [settings, setSettings] = useState<WindowSettings>({});
@@ -122,9 +120,7 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
       setIsCapturing(true);
       loadSettings();
       try {
-        // The first frame hides the cards and the second one shows the page without them.
-        await nextFrame();
-        await nextFrame();
+        await page.hide();
         setScreenshot((await extensionRequest(RPC.CAPTURE)).dataUrl);
       } catch {
         const notice = "Could not capture this page. Please try again.";
@@ -185,29 +181,14 @@ export const AppProvider = ({ children }: PropsWithChildren) => {
 
   // Shortcuts come from chrome.commands, so the page never sees or competes for them.
   useEffect(() => {
-    const handleCommand = (
-      message: unknown,
-      sender: chrome.runtime.MessageSender,
-    ) => {
-      if (
-        sender.id !== chrome.runtime.id ||
-        !isRecord(message) ||
-        message.protocolVersion !== 1 ||
-        message.type !== "asc.command"
-      )
-        return;
-      if (message.command === "open-settings") {
+    return page.onCommand((command) => {
+      if (command === "open-settings") {
         cancelSelection();
         loadSettings();
         setIsSettingsOpen((open) => !open);
-      }
-      if (message.command === "select-area") {
-        if (screenshot) cancelSelection();
-        else void startSelection();
-      }
-    };
-    chrome.runtime.onMessage.addListener(handleCommand);
-    return () => chrome.runtime.onMessage.removeListener(handleCommand);
+      } else if (screenshot) cancelSelection();
+      else void startSelection();
+    });
   }, [screenshot, startSelection, cancelSelection, loadSettings]);
 
   return (

@@ -6,6 +6,7 @@ import { Hono } from "hono";
 import {
   AuthenticationError,
   createDeviceAuth,
+  forgetExpired,
   issuePairingGrant,
   type SqlQuery,
 } from "@asc/auth";
@@ -281,9 +282,9 @@ describe("database-backed pairing and session lifecycle", () => {
       void router
         .internal(request, {
           id: extensionId,
-          url: "https://page.example/",
+          url: `chrome-extension://${extensionId}/overlay.html`,
           tab: { id: 2, windowId: 1 },
-          frameId: 0,
+          frameId: 1,
           documentId: "document",
         })
         .then(reply);
@@ -629,5 +630,67 @@ describe("database-backed pairing and session lifecycle", () => {
     await auth.revoke(credentials.accessToken);
     expect((await app.request("/describe", init)).status).toBe(401);
     expect(inference).toHaveBeenCalledTimes(1);
+  });
+
+  test("each account has a share of what costs money", async () => {
+    const app = new Hono();
+    app.use("/*", requireDevice(() => auth, { perMinute: 2, perDay: 100 }));
+    app.post("/describe", (c) => c.text("answer"));
+    const ask = async (token: string) => {
+      const response = await app.request("/describe", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      return [response.status, response.headers.has("Retry-After")];
+    };
+    const { accessToken } = await auth.exchange(await grant());
+    // Another device of the same account shares the limit.
+    const { accessToken: second } = await auth.exchange(await grant());
+    expect(await ask(accessToken)).toEqual([200, false]);
+    expect(await ask(second)).toEqual([200, false]);
+    expect(await ask(accessToken)).toEqual([429, true]);
+    const other = await auth.exchange(await grant("two"));
+    expect(await ask(other.accessToken)).toEqual([200, false]);
+  });
+
+  test("a new connection forgets old records and keeps the protection of live sessions", async () => {
+    const count = async (table: string) =>
+      (await query(`SELECT count(*)::int AS count FROM "${table}"`, [])).rows[0]!.count;
+    const day = 24 * 60 * 60_000;
+    const first = await auth.exchange(await grant());
+    const renewed = await auth.refresh({ refreshToken: first.refreshToken });
+    const gone = await auth.exchange(await grant("two"));
+    await auth.refresh({ refreshToken: gone.refreshToken });
+    await query(`UPDATE "extensionSession" SET connected = false WHERE "userId" = 'two'`, []);
+    await query(
+      `INSERT INTO "session" (id, "expiresAt", "userId", token) VALUES ('old', $1, 'one', 'a'), ('new', $2, 'one', 'b')`,
+      [new Date(now - 2 * day), new Date(now + day)],
+    );
+    await query(
+      `INSERT INTO "verification" (id, identifier, value, "expiresAt") VALUES ('old', 'x', 'x', $1), ('new', 'y', 'y', $2)`,
+      [new Date(now - 2 * day), new Date(now + day)],
+    );
+    await query(
+      `INSERT INTO "rateLimit" (id, key, count, "lastRequest") VALUES ('old', 'x', 1, $1), ('new', 'y', 1, $2)`,
+      [now - 2 * day, now],
+    );
+    expect(await count("extensionUsedRefreshToken")).toBe(2);
+    await forgetExpired(query, now);
+    for (const table of ["session", "verification", "rateLimit", "extensionUsedRefreshToken"])
+      expect([table, await count(table)]).toEqual([table, 1]);
+    // Someone who stole the first token still ends the session.
+    await expect(auth.refresh({ refreshToken: first.refreshToken })).rejects.toBeInstanceOf(AuthenticationError);
+    await expect(auth.authenticate(renewed.accessToken)).rejects.toBeInstanceOf(AuthenticationError);
+
+    now += 2 * day;
+    await auth.exchange(await grant());
+    expect(await count("extensionPairingGrant")).toBe(1);
+  });
+
+  test("an error in the cleaning does not stop a connection", async () => {
+    const broken: SqlQuery = (sql, values) =>
+      sql.includes('DELETE FROM "rateLimit"') ? Promise.reject(new Error("locked")) : query(sql, values);
+    const credentials = await createDeviceAuth(broken, secret, () => now).exchange(await grant());
+    expect((await auth.authenticate(credentials.accessToken)).userId).toBe("one");
   });
 });

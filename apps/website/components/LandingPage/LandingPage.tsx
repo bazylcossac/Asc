@@ -102,6 +102,10 @@ function Help() {
               </p>
             </>
           )}
+          <p className={styles.legal}>
+            <Link href="/terms" prefetch={false}>{t("Terms of Service")}</Link>
+            <Link href="/privacy" prefetch={false}>{t("Privacy Policy")}</Link>
+          </p>
         </article>
       </dialog>
     </>

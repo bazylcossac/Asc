@@ -27,6 +27,10 @@ use tokio::{
 const INSTALL_HINT: &str =
     "Codex CLI was not found. Install the official Codex CLI, run codex login, then reopen Asc.";
 
+/// Older versions ran some commands without asking, also in "Ask every time", and cannot take
+/// `view_image` away from the model.
+const OLDEST: Version = Version::new(0, 160, 0);
+
 /// The programs found and the one Asc uses, until the next status check.
 static CHOSEN: Mutex<Option<(Vec<PathBuf>, PathBuf)>> = Mutex::new(None);
 
@@ -98,6 +102,16 @@ fn installed() -> Vec<PathBuf> {
     found
 }
 
+/// Without a version that Asc can read, it cannot tell what Codex does without asking.
+fn check_version(version: Option<&str>) -> Result<(), String> {
+    match version.and_then(|version| Version::parse(version).ok()) {
+        Some(version) if version >= OLDEST => Ok(()),
+        _ => Err(format!(
+            "Asc needs Codex {OLDEST} or newer. Update the Codex CLI and try again."
+        )),
+    }
+}
+
 /// Codex passes some API errors through as JSON.
 fn readable(error: &str) -> String {
     serde_json::from_str::<Value>(error)
@@ -107,7 +121,10 @@ fn readable(error: &str) -> String {
 }
 
 /// Nothing here asks the user, so only full access has it.
-const NO_EXTRAS: [&str; 10] = [
+const NO_EXTRAS: [&str; 12] = [
+    // It opens any picture on the computer.
+    "--disable",
+    "view_image",
     "--disable",
     "apps",
     "--disable",
@@ -483,11 +500,13 @@ async fn initialize(client: &mut Client) -> Result<Option<String>, String> {
     })).await?;
     client.write(json!({"method": "initialized"})).await?;
     // "asc_desktop/0.160.0 (Windows …)"
-    Ok(server["userAgent"]
+    let version = server["userAgent"]
         .as_str()
         .and_then(|agent| agent.split_once('/'))
         .and_then(|(_, rest)| rest.split_whitespace().next())
-        .map(str::to_owned))
+        .map(str::to_owned);
+    check_version(version.as_deref())?;
+    Ok(version)
 }
 
 fn tools() -> Value {
@@ -965,6 +984,12 @@ mod tests {
         assert_eq!(Access::Chat.sandbox(), "read-only");
         assert_eq!(Access::Chat.sandbox_policy()["type"], "readOnly");
         assert!(!Access::Ask.arguments().contains(&"shell_tool"));
+        for access in [Access::Chat, Access::Ask] {
+            assert!(access
+                .arguments()
+                .windows(2)
+                .any(|pair| pair == ["--disable", "view_image"]));
+        }
         assert!(Access::Ask.arguments().contains(&"plugins"));
         assert_eq!(Access::Ask.approval_policy(), "untrusted");
         assert_eq!(Access::Full.approval_policy(), "never");
@@ -985,6 +1010,18 @@ mod tests {
         );
         assert!(unanswered(&json!({"questions": null})).is_empty());
         assert_eq!(tools()[1]["type"], "function");
+    }
+
+    #[test]
+    fn refuses_versions_that_act_without_asking() {
+        for version in ["0.160.0", "0.179.0", "1.0.0"] {
+            assert!(check_version(Some(version)).is_ok());
+        }
+        for version in [Some("0.138.0"), Some("0.160.0-alpha.1"), Some("dev"), None] {
+            assert!(check_version(version)
+                .unwrap_err()
+                .contains("Codex 0.160.0 or newer"));
+        }
     }
 
     #[test]
