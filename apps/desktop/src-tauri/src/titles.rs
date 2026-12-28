@@ -95,8 +95,8 @@ async fn write(workspace: &Path, provider: Provider, prompt: &str) -> Result<Str
     fs::create_dir_all(workspace).map_err(|error| error.to_string())?;
     let work = async {
         match provider {
-            Provider::Codex => codex::complete(workspace, INSTRUCTIONS, prompt, None).await,
-            Provider::Claude => claude::complete(workspace, INSTRUCTIONS, prompt, None).await,
+            Provider::Codex => codex::complete(workspace, INSTRUCTIONS, prompt).await,
+            Provider::Claude => claude::complete(workspace, INSTRUCTIONS, prompt).await,
         }
     };
     let reply = tokio::time::timeout(Duration::from_secs(30), work)

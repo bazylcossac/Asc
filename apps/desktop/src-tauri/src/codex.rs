@@ -12,7 +12,10 @@ use std::{
     env,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
     time::Duration,
 };
 use tauri::{AppHandle, Manager};
@@ -201,6 +204,18 @@ impl Client {
             process: Some((child, input)),
             output,
         })
+    }
+
+    /// Starts Codex and introduces Asc, which Codex accepts only once.
+    async fn open(workspace: &Path, access: Access) -> Result<Self, String> {
+        let mut client = Self::start(workspace, access)?;
+        initialize(&mut client).await?;
+        Ok(client)
+    }
+
+    fn is_running(&mut self) -> bool {
+        let process = self.process.as_mut();
+        process.is_some_and(|(child, _)| matches!(child.try_wait(), Ok(None)))
     }
 
     async fn write(&mut self, value: Value) -> Result<(), String> {
@@ -450,22 +465,29 @@ fn add_usage(usage: &mut Usage, model: Option<&str>, report: &Value) {
 }
 
 async fn read_account(client: &mut Client) -> Result<(Option<String>, Value), String> {
+    let version = initialize(client).await?;
+    Ok((version, account(client).await?))
+}
+
+async fn account(client: &mut Client) -> Result<Value, String> {
+    let read = client.request(2, "account/read", json!({"refreshToken": false}));
+    Ok(read.await?["account"].clone())
+}
+
+/// Returns the version of Codex.
+async fn initialize(client: &mut Client) -> Result<Option<String>, String> {
     let server = client.request(1, "initialize", json!({
         "clientInfo": {"name": "asc_desktop", "title": "Asc Desktop", "version": env!("CARGO_PKG_VERSION")},
         // Asc's own tools are part of this API.
         "capabilities": {"experimentalApi": true}
     })).await?;
     client.write(json!({"method": "initialized"})).await?;
-    let account = client
-        .request(2, "account/read", json!({"refreshToken": false}))
-        .await?;
     // "asc_desktop/0.160.0 (Windows …)"
-    let version = server["userAgent"]
+    Ok(server["userAgent"]
         .as_str()
         .and_then(|agent| agent.split_once('/'))
         .and_then(|(_, rest)| rest.split_whitespace().next())
-        .map(str::to_owned);
-    Ok((version, account["account"].clone()))
+        .map(str::to_owned))
 }
 
 fn tools() -> Value {
@@ -505,72 +527,174 @@ fn input(prompt: &str, images: &[PathBuf]) -> Vec<Value> {
     input
 }
 
-/// Answers one question, also about an image, with the cheapest model and saves no thread.
+/// Answers one question with the cheapest model and saves no thread.
 pub async fn complete(
     workspace: &Path,
     instructions: &str,
     prompt: &str,
-    image: Option<&Path>,
 ) -> Result<String, String> {
-    let images: Vec<_> = image.map(Path::to_owned).into_iter().collect();
-    let mut client = Client::start(workspace, Access::Chat)?;
-    let (_, account) = read_account(&mut client).await?;
-    if !matches!(connection(&account), Connection::Connected { .. }) {
-        return Err("Sign in to Codex first.".into());
+    let mut client = Client::open(workspace, Access::Chat).await?;
+    let answer = client.answer(workspace, instructions, prompt, None, |_| {});
+    answer.await.map(|(text, _)| text)
+}
+
+/// Starting Codex takes longer than its first words, so one stays ready between screenshots.
+static READY: tokio::sync::Mutex<Option<Client>> = tokio::sync::Mutex::const_new(None);
+/// Counts the uses, so only the timer of the last one closes the program.
+static USES: AtomicU64 = AtomicU64::new(0);
+/// Counts the calls of `close_ready`, so a Codex that was busy then does not come back.
+static CLOSES: AtomicU64 = AtomicU64::new(0);
+const IDLE: Duration = Duration::from_secs(300);
+
+/// Starts Codex before the question is known. Nothing is sent to the model.
+pub async fn prepare(workspace: &Path) -> Result<(), String> {
+    // A question asked in the meantime waits here instead of starting another Codex.
+    let mut ready = READY.lock().await;
+    if !ready.as_mut().is_some_and(Client::is_running) {
+        *ready = None;
+        let mut client = Client::open(workspace, Access::Chat).await?;
+        client.settings(workspace).await?;
+        *ready = Some(client);
     }
-    let list = client.request(3, "model/list", json!({})).await?;
-    let models = models(&list["data"]);
-    let model = cheapest(&models);
-    let effort = model.and_then(|model| model.efforts.iter().find(|effort| *effort == "low"));
-    let config = client.config(workspace, Access::Chat).await?;
-    let thread = client
-        .request(
-            4,
-            "thread/start",
-            json!({
-                "cwd": workspace,
-                "ephemeral": true,
-                "approvalPolicy": "never",
-                "sandbox": Access::Chat.sandbox(),
-                "config": config,
-                "developerInstructions": instructions
-            }),
-        )
-        .await?;
-    client
-        .write(json!({"id": 5, "method": "turn/start", "params": {
-            "threadId": thread["thread"]["id"],
+    close_later();
+    Ok(())
+}
+
+/// Like `complete`, but about an image and with the Codex that is ready. `emit` gets the text
+/// written so far.
+pub async fn complete_ready(
+    workspace: &Path,
+    instructions: &str,
+    prompt: &str,
+    image: &Path,
+    emit: impl FnMut(&str),
+) -> Result<String, String> {
+    let closes = CLOSES.load(Ordering::Relaxed);
+    let mut kept = READY.lock().await.take();
+    let mut client = match kept.take_if(Client::is_running) {
+        Some(client) => client,
+        None => Client::open(workspace, Access::Chat).await?,
+    };
+    // After an error or a stopped question the next one gets a new Codex.
+    let answer = client.answer(workspace, instructions, prompt, Some(image), emit);
+    let (text, thread) = answer.await?;
+    tauri::async_runtime::spawn(async move {
+        // Otherwise Codex would keep the thread in memory.
+        let forget = client.request(6, "thread/unsubscribe", json!({"threadId": thread}));
+        if matches!(tokio::time::timeout(EXIT, forget).await, Ok(Ok(_))) {
+            let mut ready = READY.lock().await;
+            if CLOSES.load(Ordering::Relaxed) == closes {
+                *ready = Some(client);
+                close_later();
+            }
+        }
+    });
+    Ok(text)
+}
+
+fn close_later() {
+    let used = USES.fetch_add(1, Ordering::Relaxed) + 1;
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(IDLE).await;
+        let mut ready = READY.lock().await;
+        if USES.load(Ordering::Relaxed) == used {
+            ready.take();
+        }
+    });
+}
+
+/// For a new account, which the running Codex may not know, and when suggestions are turned off.
+pub async fn close_ready() {
+    CLOSES.fetch_add(1, Ordering::Relaxed);
+    READY.lock().await.take();
+}
+
+impl Client {
+    /// The model, its effort and the settings of a thread for a short question.
+    async fn settings(&mut self, workspace: &Path) -> Result<(Value, Value, Value), String> {
+        let account = account(self).await?;
+        if !matches!(connection(&account), Connection::Connected { .. }) {
+            return Err("Sign in to Codex first.".into());
+        }
+        let list = self.request(3, "model/list", json!({})).await?;
+        let models = models(&list["data"]);
+        let model = cheapest(&models);
+        let effort = model.and_then(|model| model.efforts.iter().find(|effort| *effort == "low"));
+        let config = self.config(workspace, Access::Chat).await?;
+        Ok((json!(model.map(|model| &model.id)), json!(effort), config))
+    }
+
+    /// Returns the text and the thread it was written in. `emit` gets the text written so far.
+    async fn answer(
+        &mut self,
+        workspace: &Path,
+        instructions: &str,
+        prompt: &str,
+        image: Option<&Path>,
+        mut emit: impl FnMut(&str),
+    ) -> Result<(String, Value), String> {
+        let images: Vec<_> = image.map(Path::to_owned).into_iter().collect();
+        let (model, effort, config) = self.settings(workspace).await?;
+        let started = self
+            .request(
+                4,
+                "thread/start",
+                json!({
+                    "cwd": workspace,
+                    "ephemeral": true,
+                    "approvalPolicy": "never",
+                    "sandbox": Access::Chat.sandbox(),
+                    "config": config,
+                    "developerInstructions": instructions
+                }),
+            )
+            .await?;
+        let thread = started["thread"]["id"].clone();
+        self.write(json!({"id": 5, "method": "turn/start", "params": {
+            "threadId": thread,
             "approvalPolicy": "never",
             "sandboxPolicy": Access::Chat.sandbox_policy(),
-            "model": model.map(|model| &model.id),
+            "model": model,
             "effort": effort,
             "input": input(prompt, &images)
         }}))
         .await?;
-    let mut text = String::new();
-    loop {
-        let message = client.next().await?;
-        if message["id"] == 5 && message.get("method").is_none() {
-            if let Some(error) = message["error"]["message"].as_str() {
-                return Err(error.into());
+        let mut text = String::new();
+        let mut item = Value::Null;
+        loop {
+            let message = self.next().await?;
+            if message["id"] == 5 && message.get("method").is_none() {
+                if let Some(error) = message["error"]["message"].as_str() {
+                    return Err(error.into());
+                }
             }
-        }
-        let params = &message["params"];
-        match message["method"].as_str() {
-            Some("item/completed") if params["item"]["type"] == "agentMessage" => {
-                text = params["item"]["text"]
-                    .as_str()
-                    .unwrap_or_default()
-                    .to_owned();
+            let params = &message["params"];
+            match message["method"].as_str() {
+                Some("item/agentMessage/delta") => {
+                    if item != params["itemId"] {
+                        item = params["itemId"].clone();
+                        text.clear();
+                    }
+                    text.push_str(params["delta"].as_str().unwrap_or_default());
+                    emit(&text);
+                }
+                Some("item/completed") if params["item"]["type"] == "agentMessage" => {
+                    text = params["item"]["text"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .to_owned();
+                }
+                Some("turn/completed") if params["turn"]["status"] == "completed" => {
+                    return Ok((text, thread));
+                }
+                Some("turn/completed") => {
+                    let error = params["turn"]["error"]["message"].as_str();
+                    return Err(readable(
+                        error.unwrap_or("Codex did not complete this response."),
+                    ));
+                }
+                _ => self.reject_request(&message).await?,
             }
-            Some("turn/completed") if params["turn"]["status"] == "completed" => return Ok(text),
-            Some("turn/completed") => {
-                let error = params["turn"]["error"]["message"].as_str();
-                return Err(readable(
-                    error.unwrap_or("Codex did not complete this response."),
-                ));
-            }
-            _ => client.reject_request(&message).await?,
         }
     }
 }

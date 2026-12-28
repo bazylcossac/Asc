@@ -519,6 +519,9 @@ pub async fn log_in(app: &AppHandle, provider: Provider) -> Result<(), String> {
         .status();
     let result = tokio::time::timeout(Duration::from_secs(180), login).await;
     if matches!(result, Ok(Ok(status)) if status.success()) {
+        if provider == Provider::Codex {
+            codex::close_ready().await;
+        }
         Ok(())
     } else {
         Err("Sign-in did not finish. Run the command in your terminal, then refresh.".into())

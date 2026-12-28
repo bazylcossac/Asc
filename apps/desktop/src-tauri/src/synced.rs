@@ -8,6 +8,7 @@
 use crate::{
     account, app_icon,
     store::{NextCapture, Provider, Settings, Store},
+    suggestions,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -143,6 +144,11 @@ impl Synced {
         self.values.get("theme")?.as_str()
     }
 
+    /// Suggested questions are on until the user turns them off.
+    pub fn suggesting(&self) -> bool {
+        self.values.get("suggestions") != Some(&Value::Bool(false))
+    }
+
     /// What a new screenshot does while a chat is open, once the user chose it.
     pub fn next_capture(&self) -> Option<NextCapture> {
         NextCapture::deserialize(self.values.get("nextCapture")?).ok()
@@ -207,6 +213,9 @@ fn replace(app: &AppHandle, change: impl FnOnce(&mut Synced)) -> Result<(Synced,
     }
     if after.values != before.values {
         let _ = app.emit("asc:settings", &after.values);
+    }
+    if before.suggesting() && !after.suggesting() {
+        suggestions::turn_off(app);
     }
     Ok((before, after))
 }
@@ -310,6 +319,8 @@ mod tests {
         );
         assert!(chosen(true).is_empty() && Synced::default().places().is_empty());
         assert_eq!(Synced::default().next_capture(), None);
+        assert!(Synced::default().suggesting());
+        assert!(!saved(json!({"suggestions": false})).suggesting());
         assert_eq!(
             saved(json!({"nextCapture": "window"})).next_capture(),
             Some(NextCapture::Window)

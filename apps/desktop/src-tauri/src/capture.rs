@@ -1,9 +1,9 @@
 #[cfg(windows)]
 use crate::region_windows;
 use crate::{
-    dashboard, escape,
+    claude, dashboard, escape,
     overlay::{self, Area},
-    placing,
+    placing, suggestions,
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
 #[cfg(any(target_os = "linux", test))]
@@ -261,6 +261,7 @@ pub fn start_for(app: AppHandle, origin: String) {
             return;
         }
     }
+    suggestions::prepare(&app);
     start_selection(app);
 }
 
@@ -505,6 +506,8 @@ pub fn dismiss(app: &AppHandle) {
     }
     restore(app, state.take_hidden());
     escape::sync(app);
+    // No screenshot is coming.
+    claude::close_ready();
 }
 
 #[tauri::command]

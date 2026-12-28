@@ -10,7 +10,10 @@ use std::{
     env, fs,
     path::{Path, PathBuf},
     process::Stdio,
-    sync::Mutex,
+    sync::{
+        atomic::{AtomicU64, Ordering},
+        Mutex,
+    },
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Manager};
@@ -564,49 +567,126 @@ async fn answer_control(
     Ok(json!({"type": "control_response", "response": response}).to_string() + "\n")
 }
 
-/// Answers one question, also about an image, with the small model and saves no session.
+/// Answers one question with the small model and saves no session.
 pub async fn complete(
     workspace: &Path,
     instructions: &str,
     prompt: &str,
-    image: Option<&Path>,
 ) -> Result<String, String> {
-    let png = image.map(fs::read).transpose();
-    let pngs: Vec<_> = png
-        .map_err(|error| error.to_string())?
-        .into_iter()
-        .collect();
-    let mut child = command(workspace)?
-        .args(STREAM)
-        .args(NO_TOOLS)
-        .args([
-            "--no-session-persistence",
-            "--disable-slash-commands",
-            "--model",
-            "haiku",
-            "--effort",
-            "low",
-            "--system-prompt",
-            instructions,
-        ])
-        .stdin(Stdio::piped())
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    let mut stdin = child.stdin.take().ok_or("No input.")?;
-    let input = format!("{}\n", user_message(prompt, &pngs));
-    stdin
-        .write_all(input.as_bytes())
-        .await
-        .map_err(|error| error.to_string())?;
-    let mut lines = BufReader::new(child.stdout.take().ok_or("No output.")?).lines();
-    let mut response = Response::default();
-    while let Some(line) = lines.next_line().await.map_err(|error| error.to_string())? {
-        let message = serde_json::from_str::<Value>(&line).unwrap_or_default();
-        if let Some(text) = response.accept(&message, |_| {})? {
-            return Ok(text);
+    let short = Short::start(workspace, instructions)?;
+    short.answer(prompt, None, |_| {}).await
+}
+
+/// The Claude Code started for the next screenshot. It answers only once.
+static READY: Mutex<Option<Short>> = Mutex::new(None);
+/// Counts the starts, so a timer closes only its own program.
+static STARTS: AtomicU64 = AtomicU64::new(0);
+/// A screenshot added to a thread needs no Claude Code of its own.
+const UNUSED: Duration = Duration::from_secs(60);
+
+/// Starts Claude Code before the question is known. Nothing is sent to the model.
+pub async fn prepare(workspace: &Path, instructions: &str) -> Result<(), String> {
+    let mut short = Short::start(workspace, instructions)?;
+    short.write(&control("start", "initialize")).await?;
+    let start = STARTS.fetch_add(1, Ordering::Relaxed) + 1;
+    *READY.lock().map_err(|error| error.to_string())? = Some(short);
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(UNUSED).await;
+        if STARTS.load(Ordering::Relaxed) == start {
+            close_ready();
         }
+    });
+    // The question needs this answer too, and it stays fresh for a while.
+    signed_in(workspace).await;
+    Ok(())
+}
+
+pub fn close_ready() {
+    if let Ok(mut ready) = READY.lock() {
+        ready.take();
     }
-    Err("Claude Code exited early.".into())
+}
+
+/// Like `complete`, but about an image and with the Claude Code that is ready. `emit` gets the
+/// text written so far. `prepare` has to get the same instructions.
+pub async fn complete_ready(
+    workspace: &Path,
+    instructions: &str,
+    prompt: &str,
+    image: &Path,
+    emit: impl FnMut(&str),
+) -> Result<String, String> {
+    let mut kept = READY.lock().ok().and_then(|mut ready| ready.take());
+    let running = |short: &mut Short| matches!(short.child.try_wait(), Ok(None));
+    let short = match kept.take_if(running) {
+        Some(short) => short,
+        None => Short::start(workspace, instructions)?,
+    };
+    short.answer(prompt, Some(image), emit).await
+}
+
+/// Claude Code for one short question. It ends when this is dropped.
+struct Short {
+    child: Child,
+    input: ChildStdin,
+}
+
+impl Short {
+    fn start(workspace: &Path, instructions: &str) -> Result<Self, String> {
+        let mut child = command(workspace)?
+            .args(STREAM)
+            .args(NO_TOOLS)
+            .args([
+                "--include-partial-messages",
+                "--no-session-persistence",
+                "--disable-slash-commands",
+                "--model",
+                "haiku",
+                "--effort",
+                "low",
+                "--system-prompt",
+                instructions,
+            ])
+            .stdin(Stdio::piped())
+            .spawn()
+            .map_err(|error| error.to_string())?;
+        let input = child.stdin.take().ok_or("No input.")?;
+        Ok(Self { child, input })
+    }
+
+    async fn write(&mut self, text: &str) -> Result<(), String> {
+        let written = self.input.write_all(text.as_bytes()).await;
+        written.map_err(|error| error.to_string())
+    }
+
+    async fn answer(
+        mut self,
+        prompt: &str,
+        image: Option<&Path>,
+        mut emit: impl FnMut(&str),
+    ) -> Result<String, String> {
+        let png = image.map(fs::read).transpose();
+        let pngs: Vec<_> = png
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .collect();
+        self.write(&format!("{}\n", user_message(prompt, &pngs)))
+            .await?;
+        let mut lines = BufReader::new(self.child.stdout.take().ok_or("No output.")?).lines();
+        let mut response = Response::default();
+        let mut written = String::new();
+        while let Some(line) = lines.next_line().await.map_err(|error| error.to_string())? {
+            let message = serde_json::from_str::<Value>(&line).unwrap_or_default();
+            let add = |text: &str| {
+                written.push_str(text);
+                emit(&written);
+            };
+            if let Some(text) = response.accept(&message, add)? {
+                return Ok(text);
+            }
+        }
+        Err("Claude Code exited early.".into())
+    }
 }
 
 pub async fn run_turn(

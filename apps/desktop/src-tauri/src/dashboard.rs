@@ -35,12 +35,13 @@ const PREFIX: &str = "dashboard-";
 const PART: usize = MAX_REPLY / 2 - 1024;
 /// An event is a part of no call.
 const EVENT: u32 = 0;
-const EVENTS: [&str; 5] = [
+const EVENTS: [&str; 6] = [
     "asc:delta",
     "asc:conversations-changed",
     "asc:capture-ready",
     "asc:capture-error",
     "asc:settings",
+    "asc:suggestions",
 ];
 
 pub fn is_page(label: &str) -> bool {
@@ -134,6 +135,8 @@ enum Command {
         provider: Provider,
         image: String,
         language: String,
+        /// A page from before suggestions came one by one sends none.
+        id: Option<Uuid>,
     },
     SaveSettings {
         values: Values,
@@ -219,7 +222,8 @@ async fn run(app: &AppHandle, label: &str, command: Command) -> Result<Value, St
             provider,
             image,
             language,
-        } => value(suggestions::suggest(app, label, provider, image, language).await),
+            id,
+        } => value(suggestions::suggest(app, label, provider, image, language, id).await),
         Command::SaveSettings { values, adopted } => value(synced::save(app, values, adopted)),
         Command::MergeSettings { values, sent } => {
             // The app's own account may have come in between.
