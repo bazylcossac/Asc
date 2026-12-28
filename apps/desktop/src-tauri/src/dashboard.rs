@@ -391,8 +391,11 @@ mod tests {
             "edit_queued",
             "remove_queued",
             "resume_queue",
+            "continue_at_reset",
+            "cancel_continue",
+            "snooze_until_reset",
         ] {
-            let args = json!({"provider": "claude", "text": "", "url": "https://asc.example", "conversationId": Uuid::nil(), "id": Uuid::nil()});
+            let args = json!({"provider": "claude", "text": "", "url": "https://asc.example", "conversationId": Uuid::nil(), "id": Uuid::nil(), "reset": 1});
             assert!(command(json!({"id": 7, "command": name, "args": args})).is_none());
         }
     }

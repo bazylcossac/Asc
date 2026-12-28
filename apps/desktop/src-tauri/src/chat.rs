@@ -1,6 +1,8 @@
 use crate::{
     access::{resolve, Access, Origin, Outcome, Step},
-    capture, claude, codex, notify, overlay,
+    capture, claude, codex,
+    limits::{Limits, Reached},
+    notify, overlay,
     questions::{is_complete, Answered, Answers, Pending, Question},
     queue::{Outgoing, Queues},
     store::{now, one_or_many, Conversation, Message, Provider, Store},
@@ -46,6 +48,8 @@ struct Run {
     text: String,
     /// The session of Claude Code, known before the reply ends.
     session: Option<Uuid>,
+    /// The limit that ended the reply.
+    limit: Option<Reached>,
 }
 
 #[derive(Default)]
@@ -110,6 +114,13 @@ impl RunState {
 
     fn is_idle(&self) -> bool {
         self.0.lock().is_ok_and(|runs| runs.active.is_empty())
+    }
+
+    /// Whether a thread that waited for a limit may start. Half of the places stay for the user.
+    pub fn has_room(&self) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|runs| runs.active.len() < MAX_RUNS / 2)
     }
 
     /// Known once the thread was read, before the model starts.
@@ -181,6 +192,10 @@ impl RunState {
 
     pub fn opened(&self, thread: Uuid, session: Option<Uuid>) {
         self.with(thread, |run| run.session = session);
+    }
+
+    pub fn limited(&self, thread: Uuid, limit: Option<Reached>) {
+        self.with(thread, |run| run.limit = limit);
     }
 
     /// What a reply leaves behind, also when it did not finish.
@@ -268,6 +283,7 @@ impl Run {
             steps: Vec::new(),
             text: String::new(),
             session: None,
+            limit: None,
         };
         (run, receiver)
     }
@@ -644,6 +660,9 @@ pub fn remove(app: &AppHandle, id: Uuid) -> Result<(), String> {
     let deleted =
         app.state::<Queues>()
             .delete_thread(&app.state::<RunState>(), &app.state::<Store>(), id);
+    if deleted.is_ok() {
+        app.state::<Limits>().forget(id);
+    }
     let _ = app.emit("asc:conversations-changed", ());
     deleted
 }
@@ -722,6 +741,18 @@ fn take_turn(
     Box::pin(async move {
         let result = process_message(&app, conversation_id, message, origin, &mut cancelled).await;
         let stopped = app.state::<RunState>().is_stopped(conversation_id);
+        let limit = app
+            .state::<RunState>()
+            .with(conversation_id, |run| run.limit.take())
+            .flatten()
+            .filter(|_| result.is_err() && !stopped && origin == Origin::App);
+        let waits = app.state::<Limits>().ended(
+            &app.state::<Store>(),
+            conversation_id,
+            limit,
+            stopped,
+            now(),
+        );
         let next = app.state::<Queues>().finish(
             &app.state::<RunState>(),
             &app.state::<Store>(),
@@ -730,8 +761,9 @@ fn take_turn(
         );
         // A window reopened during sign-in or image validation must also see an early failure.
         let _ = app.emit("asc:conversations-changed", ());
-        // The user hears about the last reply of a queue, not about each one.
-        if next.is_none() {
+        // The user hears about the last reply of a queue, not about each one, and not about a
+        // limit that is still used up while Asc waits for it.
+        if next.is_none() && !waits {
             notify::replied(&app, conversation_id, result.is_err(), stopped, origin);
         }
         if let Ok(thread) = &result {
@@ -849,6 +881,8 @@ async fn process_message(
             conversation.effort = effort.clone();
             conversation.updated_at = Some(now());
             conversation.snoozed_until = None;
+            // A question sent again after a limit takes the place of the failed one.
+            conversation.messages.retain(|item| item.id != Some(id));
             conversation.messages.push(Message {
                 id: Some(id),
                 role: "user".into(),
@@ -867,6 +901,7 @@ async fn process_message(
         return Err(error);
     }
     app.state::<Queues>().sent(conversation_id, id);
+    app.state::<Limits>().forget(conversation_id);
     let _ = app.emit("asc:conversations-changed", ());
     let prompt = match (text.as_str(), several) {
         ("", true) => "Describe the attached screenshots.",

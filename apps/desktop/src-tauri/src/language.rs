@@ -35,6 +35,8 @@ pub struct Texts {
     pub reply_ready: &'static str,
     pub reply_failed: &'static str,
     pub question: &'static str,
+    /// Asks the model to go on with a reply that a limit interrupted.
+    pub continue_reply: &'static str,
 }
 
 impl Language {
@@ -51,6 +53,7 @@ impl Language {
                 reply_ready: "The reply is ready.",
                 reply_failed: "The reply did not finish.",
                 question: "Your answer is needed.",
+                continue_reply: "Continue where you stopped. A usage limit interrupted your reply, so first check what is already done and do not repeat it.",
             },
             Self::De => Texts {
                 capture: "Bereich aufnehmen",
@@ -63,6 +66,7 @@ impl Language {
                 reply_ready: "Die Antwort ist fertig.",
                 reply_failed: "Die Antwort wurde nicht fertig.",
                 question: "Deine Antwort wird gebraucht.",
+                continue_reply: "Mach dort weiter, wo du aufgehört hast. Ein Nutzungslimit hat deine Antwort unterbrochen. Prüfe deshalb zuerst, was schon erledigt ist, und wiederhole es nicht.",
             },
             Self::Es => Texts {
                 capture: "Capturar una zona",
@@ -75,6 +79,7 @@ impl Language {
                 reply_ready: "La respuesta está lista.",
                 reply_failed: "La respuesta no terminó.",
                 question: "Se necesita tu respuesta.",
+                continue_reply: "Continúa donde te quedaste. Un límite de uso interrumpió tu respuesta, así que comprueba primero lo que ya está hecho y no lo repitas.",
             },
             Self::Fr => Texts {
                 capture: "Capturer une zone",
@@ -87,6 +92,7 @@ impl Language {
                 reply_ready: "La réponse est prête.",
                 reply_failed: "La réponse n’est pas terminée.",
                 question: "Votre réponse est attendue.",
+                continue_reply: "Reprends là où tu t’es arrêté. Une limite d’utilisation a interrompu ta réponse : vérifie d’abord ce qui est déjà fait et ne le répète pas.",
             },
             Self::Pl => Texts {
                 capture: "Zaznacz fragment ekranu",
@@ -99,6 +105,7 @@ impl Language {
                 reply_ready: "Odpowiedź jest gotowa.",
                 reply_failed: "Odpowiedź nie została dokończona.",
                 question: "Potrzebna jest Twoja odpowiedź.",
+                continue_reply: "Kontynuuj od miejsca, w którym przerwano. Limit użycia zatrzymał Twoją odpowiedź, więc najpierw sprawdź, co jest już zrobione, i nie powtarzaj tego.",
             },
             Self::Ja => Texts {
                 capture: "範囲をキャプチャ",
@@ -111,6 +118,7 @@ impl Language {
                 reply_ready: "返信が届きました。",
                 reply_failed: "返信は完了しませんでした。",
                 question: "回答が必要です。",
+                continue_reply: "中断したところから続けてください。使用量の上限で返信が中断されたため、まず完了済みの作業を確認し、同じ作業を繰り返さないでください。",
             },
             Self::Zh => Texts {
                 capture: "截取区域",
@@ -123,6 +131,7 @@ impl Language {
                 reply_ready: "回复已就绪。",
                 reply_failed: "回复未完成。",
                 question: "需要你的回答。",
+                continue_reply: "请从中断的地方继续。用量上限中断了你的回复，请先检查已经完成的部分，不要重复。",
             },
         }
     }

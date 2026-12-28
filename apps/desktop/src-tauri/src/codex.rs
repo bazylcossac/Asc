@@ -1,8 +1,9 @@
 use crate::{
     access::{Access, Approval, Step},
-    chat::{note, path_dirs, stream, Connection, Reply, Turn},
+    chat::{note, path_dirs, stream, Connection, Reply, RunState, Turn},
+    limits::{from_codex, may_be_codex},
     questions::{self, Choice, Question},
-    store::Store,
+    store::{now, Store},
     usage::{strings, text, Limit, Model, Status, Usage},
 };
 use semver::Version;
@@ -923,10 +924,24 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
                         })
                     };
                 }
-                let error = params["turn"]["error"]["message"]
-                    .as_str()
-                    .unwrap_or("Codex did not complete this response.");
-                return Err(readable(error));
+                let error = &params["turn"]["error"];
+                if may_be_codex(error) {
+                    // The error itself has no time of the reset.
+                    let read = client.request(91, "account/rateLimits/read", json!({}));
+                    let usage = tokio::time::timeout(EXIT, read).await;
+                    let limits = usage.map_or_else(
+                        |_| Vec::new(),
+                        |usage| usage.map(|usage| limits(&usage)).unwrap_or_default(),
+                    );
+                    let model = model.as_deref().unwrap_or_default();
+                    let limit = from_codex(error, &limits, model, now());
+                    app.state::<RunState>().limited(conversation, limit);
+                }
+                return Err(readable(
+                    error["message"]
+                        .as_str()
+                        .unwrap_or("Codex did not complete this response."),
+                ));
             }
             _ => client.reject_request(&message).await?,
         }

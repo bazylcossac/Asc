@@ -3,6 +3,7 @@ import { newAccess, renderAccess, setupAccess } from "./access.js";
 import { canMove, setupSidebarResize, slide, syncLook } from "./appearance.js";
 import { showBackdrop } from "./backdrop.js";
 import { newChoice, pickHolds, rememberChoice, threadChoice } from "./defaults.js";
+import { explains, limitOf, renderLimit, resetItem, setupLimits, takeLimits } from "./limits.js";
 import { copyButton, growingMarkdown, markdown } from "./markdown.js";
 import { dictating, finishDictation, leaveDictation, setupDictation, toggleDictation } from "./dictation.js";
 import { language, locale, t, told } from "./i18n.js";
@@ -246,6 +247,15 @@ setupQueue({
   error: showError,
 });
 
+setupLimits({
+  asked(id) {
+    asked.add(id);
+    showError();
+  },
+  redraw: () => renderMessages(),
+  error: showError,
+});
+
 function updateComposer() {
   const current = draft();
   prompt.value = current.text;
@@ -370,7 +380,7 @@ function updateNotice(key) {
   const notice = find("#connection");
   const { state } = info(key);
   const spent = canSend(key) && outOfUsage(key);
-  notice.hidden = state === "checking" || (canSend(key) && !spent);
+  notice.hidden = state === "checking" || (canSend(key) && (!spent || (!reply() && !!limitOf(active))));
   if (notice.hidden) return;
   const other = !lockedProvider() && providers.find((item) => item !== key && canSend(item) && !outOfUsage(item));
   notice.querySelector("span").textContent = spent
@@ -479,11 +489,11 @@ function threadMenu(event, thread) {
       icon: "snooze",
       label: t("Snooze"),
       disabled: running,
-      items: SNOOZES.map(([hours, label]) => ({
+      items: [...resetItem(thread, threadChoice(thread).model), ...SNOOZES.map(([hours, label]) => ({
         label,
         note: returnLabel(now() + hours * 3600),
         run: () => editThread({ snoozeHours: hours }, thread.id),
-      })),
+      }))],
     },
     "line",
     { icon: "delete", label: t("Delete…"), danger: true, disabled: running, run: () => confirmDelete(thread) },
@@ -814,6 +824,7 @@ const keepEnd = new ResizeObserver(() => { if (atEnd && transcript.children.leng
 keepEnd.observe(messages);
 keepEnd.observe(transcript);
 keepEnd.observe(find("#queue"));
+keepEnd.observe(find("#limit"));
 
 function renderMessages() {
   if (unread()) return;
@@ -855,6 +866,7 @@ function renderMessages() {
   drawn = { id: active, items };
   drawSteps();
   renderQueue(active, !!live?.question);
+  renderLimit(conversation, { running: !!live, resends: stored.at(-1)?.role === "user", queued: !!queueOf(active) });
   if (follow) toBottom();
   renderTimeline(active, stored);
 }
@@ -900,10 +912,11 @@ async function refresh() {
   const before = [...replies.values()].filter(({ sending }) => sending === undefined);
   takeReplies(replies, state);
   takeQueues(state);
+  takeLimits(state);
   // `send` does this for a reply that it waits for.
   const ended = before.filter((live) => asked.has(live.id) && replies.get(live.id) !== live);
   if (ended.length) refreshProviders([...new Set(ended.map(({ id }) => conversations.find((thread) => thread.id === id)?.provider).filter(Boolean))]);
-  for (const id of asked) if (!reply(id) && !queueOf(id)) asked.delete(id);
+  for (const id of asked) if (!reply(id) && !queueOf(id) && !limitOf(id)?.continuesAt) asked.delete(id);
   // Asc opens a closed window when a reply needs the user.
   if (!overlay && !opened && askedHere().length) active = askedHere()[0].id;
   if (overlay && askedHere().some(({ question }) => !seen.has(question.id))) fold(false);
@@ -1046,7 +1059,7 @@ async function send(event) {
         if (waits) choose(id);
       }
     }
-    if (active === id || !thread) showError(error);
+    if ((active === id && !explains(id)) || !thread) showError(error);
   } finally {
     // The next message of the queue may already have a reply, so the snapshot decides.
     if (live) {
@@ -1227,7 +1240,10 @@ await event.listen("asc:step", ({ payload }) => {
   if (follow) toBottom();
 });
 // Nobody waits for the reply to a queued message, so its error comes this way.
-await event.listen("asc:reply-failed", ({ payload }) => { if (payload.conversationId === active) showError(payload.error); });
+await event.listen("asc:reply-failed", async ({ payload: { conversationId, error } }) => {
+  await refresh().catch(showError);
+  if (conversationId === active && !explains(conversationId)) showError(error);
+});
 await event.listen("asc:conversations-changed", () => refresh().catch(showError));
 await event.listen("asc:capture-ready", () => takeCapture().catch(showError));
 if (!overlay) await event.listen("asc:handoff", () => takeHandoff().catch(showError));

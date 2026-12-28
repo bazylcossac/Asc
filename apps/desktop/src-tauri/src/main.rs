@@ -15,6 +15,7 @@ mod glass;
 mod hold;
 mod install;
 mod language;
+mod limits;
 mod notify;
 mod overlay;
 mod placing;
@@ -96,6 +97,8 @@ struct Snapshot {
     running: Vec<chat::Running>,
     /// The messages that wait. A page in the browser has no queue.
     queues: Option<HashMap<uuid::Uuid, queue::Shown>>,
+    /// The threads whose last reply ended because of a limit. A page in the browser gets none.
+    limits: Option<HashMap<uuid::Uuid, limits::Shown>>,
     /// New threads here can work on the computer. Those from the browser only chat.
     can_act: bool,
     shortcut_error: Option<String>,
@@ -140,6 +143,7 @@ fn state_for(app: &AppHandle, label: &str, thread: Option<uuid::Uuid>) -> Result
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         running: running.list(!can_act),
         queues,
+        limits: can_act.then(|| app.state::<limits::Limits>().list()),
         can_act,
         shortcut_error: app
             .state::<ShortcutStatus>()
@@ -221,6 +225,7 @@ fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
     let store = Store::load(app.path().app_local_data_dir()?).map_err(std::io::Error::other)?;
     let settings = store.settings().map_err(std::io::Error::other)?;
     app.manage(queue::Queues::load(&store).map_err(std::io::Error::other)?);
+    app.manage(limits::Limits::load(&store).map_err(std::io::Error::other)?);
     app.manage(store);
     let shortcut_error = if wayland() {
         Some("Wayland: add asc-desktop --capture in your system’s keyboard shortcuts. Capture is also available in the menu.".into())
@@ -286,6 +291,7 @@ fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
     bridge::start(app.handle());
     account::sync(app.handle());
     retention::start(app.handle());
+    limits::start(app.handle());
     let handle = app.handle().clone();
     updates::start(&handle);
     if !updated && std::env::args().any(|arg| arg == "--capture") {
@@ -452,6 +458,9 @@ fn main() {
             queue::edit_queued,
             queue::remove_queued,
             queue::resume_queue,
+            limits::continue_at_reset,
+            limits::cancel_continue,
+            limits::snooze_until_reset,
             suggestions::suggest_questions,
             dictation::start_dictation,
             dictation::stop_dictation,
