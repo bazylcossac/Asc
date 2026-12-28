@@ -178,7 +178,10 @@
               <blockquote class="quoted"></blockquote>
               <button class="icon-button" type="button" aria-label="Remove quote" title="Remove quote"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
             </div>
-            <textarea id="prompt" rows="2" placeholder="Ask anything" aria-label="Message" maxlength="16000"></textarea>
+            <div class="prompt-field">
+              <textarea id="prompt" rows="2" placeholder="Ask anything" aria-label="Message" maxlength="16000"></textarea>
+              <div id="followup" class="followup" hidden><span id="followup-text"></span> <button type="button" aria-label="Use this suggestion" title="Use this suggestion (Tab)">Suggestion <kbd>Tab</kbd></button></div>
+            </div>
             <div class="composer-controls">
               <button id="model-trigger" class="picker" type="button" popovertarget="model-popup" aria-haspopup="dialog" aria-expanded="false" title="Choose model"></button>
               <button id="effort-trigger" class="picker" type="button" popovertarget="effort-popup" aria-haspopup="menu" aria-expanded="false" title="Reasoning effort" hidden></button>
@@ -327,6 +330,10 @@
               <label class="setting">
                 <span><strong>Suggest questions</strong><span>A small model gets a new screenshot right away and suggests three questions. When off, your provider gets it only with your message.</span></span>
                 <input id="suggest" class="switch" type="checkbox" role="switch">
+              </label>
+              <label id="predict-setting" class="setting">
+                <span><strong>Suggest the next question</strong><span>After a reply, a small model gets a part of your last question and of the reply, and suggests what to ask next. This choice stays on this computer.</span></span>
+                <input id="predict" class="switch" type="checkbox" role="switch">
               </label>
             </div>
           </div>

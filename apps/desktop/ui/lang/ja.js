@@ -713,4 +713,9 @@ export default (globalThis.ascWords ??= {}).ja = {
   "Windows blocks notifications from Asc. Allow them in Settings → System → Notifications.": "Windows が Asc の通知をブロックしています。設定 → システム → 通知 で許可してください。",
   "Your system does not show notifications from Asc. Check its notification settings.": "お使いのシステムでは Asc の通知が表示されません。通知の設定を確認してください。",
   "Open the notification settings of your system.": "システムの通知設定を開いてください。",
+  "Suggest the next question": "次の質問を提案",
+  "After a reply, a small model gets a part of your last question and of the reply, and suggests what to ask next. This choice stays on this computer.": "返信のあと、小さなモデルが直前の質問と返信の一部を受け取り、次の質問を提案します。この設定はこのコンピューターにだけ保存されます。",
+  "Use this suggestion": "この提案を使う",
+  "Use this suggestion (Tab)": "この提案を使う（Tab）",
+  "Suggestion": "提案",
 };

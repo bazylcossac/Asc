@@ -713,4 +713,9 @@ export default (globalThis.ascWords ??= {}).zh = {
   "Windows blocks notifications from Asc. Allow them in Settings → System → Notifications.": "Windows 阻止了 Asc 的通知。请在“设置”→“系统”→“通知”中允许。",
   "Your system does not show notifications from Asc. Check its notification settings.": "你的系统不显示 Asc 的通知。请检查系统的通知设置。",
   "Open the notification settings of your system.": "请打开系统的通知设置。",
+  "Suggest the next question": "建议下一个问题",
+  "After a reply, a small model gets a part of your last question and of the reply, and suggests what to ask next. This choice stays on this computer.": "回复结束后，小模型会收到你上一个问题和回复的一部分，并建议接下来问什么。此选择只保存在这台电脑上。",
+  "Use this suggestion": "使用此建议",
+  "Use this suggestion (Tab)": "使用此建议（Tab）",
+  "Suggestion": "建议",
 };

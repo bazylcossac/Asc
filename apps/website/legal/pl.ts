@@ -2,7 +2,7 @@ import type { Legal } from "./index";
 
 export const privacy: Legal = {
   title: "Polityka prywatności",
-  updated: "Ostatnia zmiana: 27 grudnia 2026",
+  updated: "Ostatnia zmiana: 28 grudnia 2026",
   sections: [
     {
       heading: "Kto prowadzi Asc",
@@ -23,6 +23,7 @@ export const privacy: Legal = {
       text: [
         "Asc przekazuje Twoją wiadomość, dołączone obrazy i rozmowę do programu Codex lub Claude Code na Twoim komputerze. Programy te wysyłają je do OpenAI lub Anthropic w ramach Twojego konta i umowy z tym dostawcą.",
         "Gdy propozycje pytań są włączone, nowy zrzut trafia do dostawcy od razu po dołączeniu do nowego wątku, jeszcze przed wysłaniem wiadomości. Propozycje wyłączysz w ustawieniach.",
+        "Po odpowiedzi w Asc Desktop część Twojego ostatniego pytania i odpowiedzi trafia jeszcze raz do tego samego dostawcy, żeby mały model zaproponował następne pytanie. Nie ma w niej zrzutów ekranu. Wyłączysz to osobno w ustawieniach Asc Desktop.",
         "Jeśli w wątku dasz modelowi dostęp do komputera, może on też czytać pliki i strony potrzebne do odpowiedzi.",
       ],
     },

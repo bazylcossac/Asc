@@ -5,6 +5,7 @@ import { showBackdrop } from "./backdrop.js";
 import { newChoice, pickHolds, rememberChoice, threadChoice } from "./defaults.js";
 import { copyButton, growingMarkdown, markdown } from "./markdown.js";
 import { dictating, finishDictation, leaveDictation, setupDictation, toggleDictation } from "./dictation.js";
+import { setupFollowup, updateFollowup } from "./followup.js";
 import { language, locale, t, told } from "./i18n.js";
 import { closeMenu, openMenu } from "./menu.js";
 import { fit, fold, folded, handOff, hide, overlay, showStatus, useGlass } from "./overlay.js";
@@ -246,6 +247,21 @@ setupQueue({
   error: showError,
 });
 
+setupFollowup({
+  thread: () => active,
+  provider: currentProvider,
+  answering: () => !!reply(),
+  empty() {
+    const { text, images, quote } = draft();
+    return !text && !images.length && !quote;
+  },
+  accept(text) {
+    draft().text = text;
+    updateComposer();
+    prompt.focus();
+  },
+});
+
 function updateComposer() {
   const current = draft();
   prompt.value = current.text;
@@ -347,6 +363,7 @@ function updateSend() {
     answer: (id, answers) => ask("answer_question", { id, answers }),
     stop: stopReply,
   });
+  updateFollowup();
 }
 
 function stopReply() {

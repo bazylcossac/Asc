@@ -713,4 +713,9 @@ export default (globalThis.ascWords ??= {}).pl = {
   "Windows blocks notifications from Asc. Allow them in Settings → System → Notifications.": "Windows blokuje powiadomienia z Asc. Zezwól na nie w Ustawienia → System → Powiadomienia.",
   "Your system does not show notifications from Asc. Check its notification settings.": "Twój system nie pokazuje powiadomień z Asc. Sprawdź jego ustawienia powiadomień.",
   "Open the notification settings of your system.": "Otwórz ustawienia powiadomień w swoim systemie.",
+  "Suggest the next question": "Proponuj następne pytanie",
+  "After a reply, a small model gets a part of your last question and of the reply, and suggests what to ask next. This choice stays on this computer.": "Po odpowiedzi mały model dostaje część Twojego ostatniego pytania i odpowiedzi i proponuje, o co zapytać dalej. Ten wybór zostaje na tym komputerze.",
+  "Use this suggestion": "Użyj tej propozycji",
+  "Use this suggestion (Tab)": "Użyj tej propozycji (Tab)",
+  "Suggestion": "Propozycja",
 };
