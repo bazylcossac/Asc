@@ -47,41 +47,54 @@ export const currentScene = () => shown;
 export function showScene(next = appIcon) {
   appIcon = next;
   const theme = root.dataset.theme;
-  shown = scenes.includes(theme) && localStorage.getItem("iconSceneTheme") !== theme ? theme : appIcon;
+  shown = ascThemes.scene || (scenes.includes(theme) && localStorage.getItem("iconSceneTheme") !== theme ? theme : appIcon);
   root.dataset.scene = shown;
   root.style.setProperty("--scene", `url("scenes/${shown}.webp")`);
   document.dispatchEvent(new Event("scene-changed"));
 }
 
-function showTheme() {
-  for (const button of options.children) button.setAttribute("aria-pressed", String(button.value === root.dataset.theme));
+export function showTheme() {
+  const chosen = root.dataset.custom || root.dataset.theme;
+  for (const button of options.children) button.setAttribute("aria-pressed", String(button.value === chosen));
   showScene();
 }
 
-export function setTheme(theme) {
-  if (theme === root.dataset.theme && !localStorage.getItem("iconSceneTheme")) return;
-  localStorage.removeItem("iconSceneTheme");
-  saveSetting("theme", theme);
-  const apply = () => {
-    root.dataset.theme = theme;
-    showTheme();
-  };
-  if (document.startViewTransition && !reduced.matches) document.startViewTransition(apply);
+/** Changes the look with a short fade. */
+export function fade(apply) {
+  // A new fade ends the one before it, which is no error.
+  if (document.startViewTransition && !reduced.matches) document.startViewTransition(apply).ready.catch(() => {});
   else apply();
 }
 
-for (const theme of scenes) {
+export function setTheme(theme) {
+  const custom = ascThemes.current;
+  if (theme === root.dataset.theme && !custom && !localStorage.getItem("iconSceneTheme")) return;
+  localStorage.removeItem("iconSceneTheme");
+  saveSetting("theme", theme);
+  if (custom) document.dispatchEvent(new Event("custom-theme-off"));
+  fade(() => {
+    ascThemes.wear(null);
+    showTheme();
+  });
+}
+
+/** A small picture of the window in this theme. */
+export function themeTile(theme, name, scene = theme) {
   const picture = node("img");
-  picture.src = `scenes/${theme}.webp`;
+  picture.src = `scenes/${scene}.webp`;
   picture.alt = "";
   picture.loading = "lazy";
   const preview = node("span", "theme-preview",
     node("span", "theme-side", node("i"), node("i"), node("i")),
     node("span", "theme-chat", picture, node("span", "theme-write", node("i"))));
   preview.dataset.theme = theme;
-  const button = node("button", "theme-option", preview, titled(theme));
+  const button = node("button", "theme-option", preview, name);
   button.type = "button";
   button.value = theme;
+  return button;
+}
+for (const theme of scenes) {
+  const button = themeTile(theme, titled(theme));
   if (!inBrowser) button.title = t("Right-click to use the icon only");
   button.onclick = () => setTheme(theme);
   options.append(button);
@@ -90,12 +103,13 @@ showTheme();
 
 /** Takes over a theme or zoom chosen in the other window. */
 export function syncLook() {
-  root.dataset.theme = localStorage.getItem("theme") || "dark";
+  ascThemes.start();
   syncZoom();
 }
 
 onSynced(["theme"], () => {
-  root.dataset.theme = localStorage.getItem("theme");
+  // A custom theme stays over the one of the account.
+  ascThemes.wear(ascThemes.current);
   showTheme();
 });
 

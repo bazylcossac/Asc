@@ -8,6 +8,7 @@ mod capture;
 mod chat;
 mod claude;
 mod codex;
+mod custom_themes;
 mod dashboard;
 mod dictation;
 mod escape;
@@ -66,7 +67,8 @@ pub fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
         .title("Asc")
         .icon(settings.icon().image()?)?
         .initialization_script(synced::first_look(&settings))
-        .background_color(tauri::window::Color(6, 6, 7, 255))
+        .initialization_script(custom_themes::first_look(app))
+        .background_color(custom_themes::window_color(app))
         .inner_size(1080., 740.)
         .min_inner_size(570., 460.)
         .center();
@@ -217,6 +219,9 @@ fn set_shortcut(app: AppHandle, shortcut: String) -> Result<Settings, String> {
 fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
     #[cfg(windows)]
     app_icon::taskbar::separate(&app.config().identifier);
+    app.manage(custom_themes::Themes::load(
+        app.path().app_local_data_dir()?,
+    ));
     let store = Store::load(app.path().app_local_data_dir()?).map_err(std::io::Error::other)?;
     let settings = store.settings().map_err(std::io::Error::other)?;
     app.manage(queue::Queues::load(&store).map_err(std::io::Error::other)?);
@@ -252,6 +257,11 @@ fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
             "capture" => capture::start(app.clone()),
             "quick" => {
                 let _ = overlay::open(app);
+            }
+            "dark" => {
+                if let Err(error) = custom_themes::use_dark(app) {
+                    eprintln!("Could not switch to the dark theme: {error}");
+                }
             }
             "quit" => app.exit(0),
             _ => {}
@@ -432,6 +442,11 @@ fn main() {
             chat::provider_status,
             chat::sign_in,
             synced::save_settings,
+            custom_themes::custom_themes,
+            custom_themes::save_custom_theme,
+            custom_themes::use_custom_theme,
+            custom_themes::delete_custom_theme,
+            custom_themes::export_custom_theme,
             install::install_command,
             install::install_cli,
             account::asc_account,

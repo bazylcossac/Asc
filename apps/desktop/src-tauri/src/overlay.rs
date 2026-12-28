@@ -1,7 +1,7 @@
 //! The chat that floats over other apps, next to the captured region.
 
 use crate::{
-    dictation, escape,
+    custom_themes, dictation, escape,
     glass::{self, Glass},
     store::{NextCapture, Store},
     synced::{self, Place},
@@ -729,6 +729,7 @@ pub fn prepare(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
     let settings = app.state::<Store>().settings()?;
     let built = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .initialization_script(synced::first_look(&settings))
+        .initialization_script(custom_themes::first_look(app))
         .title("Asc")
         .inner_size(WIDTH, HEIGHT)
         .decorations(false)

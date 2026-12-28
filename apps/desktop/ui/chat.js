@@ -15,6 +15,7 @@ import { answeredList, showQuestion } from "./questions.js";
 import { canQueue, queueOf, renderQueue, setupQueue, startingMessage, takeQueues } from "./queue.js";
 import { takeReplies } from "./replies.js";
 import { stepList } from "./steps.js";
+import "./custom-themes.js";
 import "./gallery.js";
 import { closeSettings, openSettings, settingsOpen, settingsRevision, showSettings } from "./settings.js";
 import { joinMessages, setupReply, splitQuote, withQuote } from "./quote.js";
