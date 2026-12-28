@@ -78,12 +78,18 @@ describe("a message that comes back to the message field", () => {
   test("fills an empty field as it was", () => {
     const { quote, text } = splitQuote(withQuote("a part", "Why?"));
     const back = message(text, { quote, images: ["1"] });
-    expect(joinMessages(back, message(""))).toEqual({ quote: "a part", text: "Why?", images: ["1"] });
+    expect(joinMessages(back, message(""))).toEqual({ quote: "a part", text: "Why?", images: ["1"], files: [] });
   });
 
   test("goes before the message already there", () => {
     expect(joinMessages(message("one", { images: ["1"] }), message("two", { images: ["2"] })))
-      .toEqual({ quote: "", text: "one\n\ntwo", images: ["1", "2"] });
+      .toEqual({ quote: "", text: "one\n\ntwo", images: ["1", "2"], files: [] });
+  });
+
+  test("keeps the files of both", () => {
+    const [notes, plan] = [{ id: "1", name: "notes.txt" }, { id: "2", name: "plan.pdf" }];
+    const joined = joinMessages(message("", { files: [notes] }), message("two", { files: [plan] }));
+    expect(joined).toEqual({ quote: "", text: "two", images: [], files: [notes, plan] });
   });
 
   test("keeps both quotes", () => {

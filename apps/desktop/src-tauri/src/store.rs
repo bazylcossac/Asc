@@ -1,6 +1,7 @@
 use crate::{
     access::{Access, Step},
     app_icon::AppIcon,
+    files::{self, File},
     language::Language,
     questions::Answered,
     synced::Synced,
@@ -115,6 +116,8 @@ pub struct Message {
     pub text: String,
     #[serde(default, alias = "imageId", deserialize_with = "one_or_many")]
     pub image_ids: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<File>,
     pub failed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -327,7 +330,7 @@ impl Store {
         })
     }
 
-    /// Removes a thread together with its screenshots.
+    /// Removes a thread together with its screenshots and files.
     pub fn delete_thread(&self, id: Uuid) -> Result<(), String> {
         let thread = self.update(|data| {
             let index = data
@@ -337,7 +340,7 @@ impl Store {
                 .ok_or("Conversation not found.")?;
             Ok(data.conversations.remove(index))
         })?;
-        self.remove_screenshots(&[thread])
+        self.remove_attachments(&[thread])
     }
 
     /// Removes the threads that are old and not busy, and says how many there were.
@@ -358,15 +361,22 @@ impl Store {
             data.conversations = kept;
             Ok(threads)
         })?;
-        self.remove_screenshots(&threads)?;
+        self.remove_attachments(&threads)?;
         Ok(threads.len())
     }
 
     /// One that cannot be removed does not keep the others.
-    fn remove_screenshots(&self, threads: &[Conversation]) -> Result<(), String> {
+    fn remove_attachments(&self, threads: &[Conversation]) -> Result<(), String> {
         let mut result = Ok(());
-        let messages = threads.iter().flat_map(|thread| &thread.messages);
-        for image in messages.flat_map(|item| &item.image_ids) {
+        let messages = || threads.iter().flat_map(|thread| &thread.messages);
+        for file in messages().flat_map(|item| &item.files) {
+            if let Err(error) = files::remove(&self.root, file.id) {
+                result = Err(format!(
+                    "The thread is deleted, but a file stayed on the disk: {error}"
+                ));
+            }
+        }
+        for image in messages().flat_map(|item| &item.image_ids) {
             match fs::remove_file(self.image_path(*image)) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     result = Err(format!(

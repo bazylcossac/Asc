@@ -1,7 +1,7 @@
 use crate::{
     access::{Access, Approval, Outcome, Step},
     chat::{note, path_dirs, settle, stream, Connection, Reply, RunState, Turn},
-    questions,
+    files, questions,
     usage::{strings, text, Limit, Model, Status, Usage},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -728,7 +728,9 @@ pub async fn run_turn(
     let start = json!({"type":"control_request","request_id":"start","request":{
         "subtype":"initialize","sdkMcpServers":["asc"]
     }});
-    let input = format!("{start}\n{}\n", user_message(turn.prompt, &pngs));
+    let mut message = user_message(turn.prompt, &pngs);
+    files::add_documents(&mut message, turn.documents)?;
+    let input = format!("{start}\n{message}\n");
     let mut child = command
         .stdin(Stdio::piped())
         .spawn()

@@ -34,6 +34,7 @@ pub struct Entry {
     /// The first few pictures out of `image_count`.
     images: Vec<Uuid>,
     image_count: usize,
+    file_count: usize,
     /// The last question got no reply.
     failed: bool,
     unread: bool,
@@ -66,6 +67,7 @@ impl From<&Conversation> for Entry {
             }),
             images: images().take(PICTURES).copied().collect(),
             image_count: images().count(),
+            file_count: thread.messages.iter().map(|it| it.files.len()).sum(),
             failed: thread.messages.last().is_some_and(|message| message.failed),
             unread: thread.unread,
         }

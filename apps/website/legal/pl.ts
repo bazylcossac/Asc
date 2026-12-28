@@ -14,14 +14,14 @@ export const privacy: Legal = {
     {
       heading: "Co zostaje na Twoim komputerze",
       text: [
-        "Rozmowy i zrzuty ekranu są zapisywane na Twoim komputerze. Nie trafiają na serwer Asc i nie są szyfrowane, więc przeczyta je każdy, kto może otworzyć Twoje pliki.",
+        "Rozmowy, zrzuty ekranu i kopie dołączonych plików są zapisywane na Twoim komputerze. Nie trafiają na serwer Asc i nie są szyfrowane, więc przeczyta je każdy, kto może otworzyć Twoje pliki.",
         "Zostają tam, dopóki nie usuniesz wątku. W Asc Desktop możesz też włączyć automatyczne usuwanie starych wątków. Codex i Claude Code zachowują własne kopie rozmów, których Asc nie usuwa.",
       ],
     },
     {
       heading: "Co trafia do dostawcy AI",
       text: [
-        "Asc przekazuje Twoją wiadomość, dołączone obrazy i rozmowę do programu Codex lub Claude Code na Twoim komputerze. Programy te wysyłają je do OpenAI lub Anthropic w ramach Twojego konta i umowy z tym dostawcą.",
+        "Asc przekazuje Twoją wiadomość, dołączone obrazy, treść i nazwy dołączonych plików oraz rozmowę do programu Codex lub Claude Code na Twoim komputerze. Programy te wysyłają je do OpenAI lub Anthropic w ramach Twojego konta i umowy z tym dostawcą.",
         "Gdy propozycje pytań są włączone, nowy zrzut trafia do dostawcy od razu po dołączeniu do nowego wątku, jeszcze przed wysłaniem wiadomości. Propozycje wyłączysz w ustawieniach.",
         "Po odpowiedzi w Asc Desktop część Twojego ostatniego pytania i odpowiedzi trafia jeszcze raz do tego samego dostawcy, żeby mały model zaproponował następne pytanie. Nie ma w niej zrzutów ekranu. Wyłączysz to osobno w ustawieniach Asc Desktop.",
         "Jeśli w wątku dasz modelowi dostęp do komputera, może on też czytać pliki i strony potrzebne do odpowiedzi.",

@@ -1,3 +1,4 @@
+import { fileList, MAX_FILES } from "./files.js";
 import { t } from "./i18n.js";
 import { icon, modelName, node } from "./providers.js";
 import { joinMessages, splitQuote } from "./quote.js";
@@ -21,19 +22,19 @@ export const queueOf = (id) => queues?.[id];
 export function startingMessage(id, saved) {
   const first = queueOf(id)?.messages[0];
   if (!first?.starting || saved.some((message) => message.id === first.id)) return [];
-  return [{ role: "user", text: first.text, imageIds: first.imageIds }];
+  return [{ role: "user", text: first.text, imageIds: first.imageIds, files: first.files }];
 }
 
 async function edit(id, message) {
   const back = splitQuote(message.text);
-  const joined = joinMessages({ ...back, images: message.imageIds }, page.draft(id));
-  if (joined.text.length > page.limits.text || joined.images.length > page.limits.images) {
+  const joined = joinMessages({ ...back, images: message.imageIds, files: message.files }, page.draft(id));
+  if (joined.text.length > page.limits.text || joined.images.length > page.limits.images || joined.files.length > MAX_FILES) {
     throw t("Send or shorten the message you are writing first.");
   }
-  const { images, model, effort } = await core.invoke("edit_queued", { conversationId: id, id: message.id });
+  const { images, files, model, effort } = await core.invoke("edit_queued", { conversationId: id, id: message.id });
   const draft = page.draft(id);
-  const empty = !draft.text.trim() && !draft.images.length && !draft.quote;
-  Object.assign(draft, joinMessages({ ...back, images }, draft), empty && { model, effort, picked: Date.now() });
+  const empty = !draft.text.trim() && !draft.images.length && !draft.files.length && !draft.quote;
+  Object.assign(draft, joinMessages({ ...back, images, files }, draft), empty && { model, effort, picked: Date.now() });
   page.changed(id);
 }
 
@@ -67,6 +68,7 @@ function entry(id, message, asking) {
       return picture;
     })));
   }
+  if (message.files.length) bubble.append(fileList(message.files));
   if (quote) bubble.append(node("blockquote", "quoted", quote));
   if (text) bubble.append(node("div", "message-text", text));
   const details = node("footer", "queued-details", icon("snooze"), node("span", "", t("Waiting")));

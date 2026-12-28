@@ -395,8 +395,14 @@ mod tests {
             // Only a window of Asc gets the next question.
             "suggest_followup",
             "stop_followup",
+            // Files are attached and opened only in Asc.
+            "take_drop",
+            "attach_file",
+            "discard_files",
+            "read_file",
+            "open_file",
         ] {
-            let args = json!({"provider": "claude", "text": "", "url": "https://asc.example", "conversationId": Uuid::nil(), "id": Uuid::nil()});
+            let args = json!({"provider": "claude", "text": "", "url": "https://asc.example", "conversationId": Uuid::nil(), "id": Uuid::nil(), "ids": [], "name": "a", "data": ""});
             assert!(command(json!({"id": 7, "command": name, "args": args})).is_none());
         }
     }
