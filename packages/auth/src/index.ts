@@ -67,6 +67,24 @@ export async function issuePairingGrant(
   return { redirectUrl: redirect.href };
 }
 
+/**
+ * Deletes what no longer protects or signs in anyone. A used refresh token only matters while the
+ * session with the same generation is alive.
+ */
+export async function forgetExpired(query: SqlQuery, now = Date.now()) {
+  const day = 24 * 60 * 60_000;
+  await query(
+    `WITH grants AS (DELETE FROM "extensionPairingGrant" WHERE "expiresAt" < $1),
+     tokens AS (DELETE FROM "extensionUsedRefreshToken" h USING "extensionSession" s
+       WHERE s.id = h."sessionId" AND (s.connected = false OR s."expiresAt" < $1
+         OR s.generation IS DISTINCT FROM h.generation)),
+     codes AS (DELETE FROM "verification" WHERE "expiresAt" < $1),
+     limits AS (DELETE FROM "rateLimit" WHERE "lastRequest" < $2)
+     DELETE FROM "session" WHERE "expiresAt" < $1`,
+    [new Date(now - day), now - day],
+  );
+}
+
 export function createDeviceAuth(
   query: SqlQuery,
   secret: string,
@@ -140,6 +158,8 @@ export function createDeviceAuth(
       ],
     );
     if (!result.rows[0]) throw new AuthenticationError();
+    // A new connection is rare, so it is a good moment. It must not fail because of old records.
+    await forgetExpired(query, timestamp).catch(() => undefined);
     return credentials(result.rows[0], refreshToken);
   }
 

@@ -30,12 +30,20 @@ const website: MessageSender = {
   frameId: 0,
   tab: { id: 5, url: webOrigin },
 };
+const overlay: MessageSender = {
+  id: extensionId,
+  url: `chrome-extension://${extensionId}/overlay.html`,
+  frameId: 4,
+  documentId: "document",
+  tab: { id: 1, windowId: 2, url: "https://page.example/" },
+};
+/** The script on the visited page. */
 const content: MessageSender = {
   id: extensionId,
   url: "https://page.example/",
   frameId: 0,
   documentId: "document",
-  tab: { id: 1, windowId: 2 },
+  tab: overlay.tab,
 };
 const privatePage: MessageSender = {
   id: extensionId,
@@ -108,7 +116,7 @@ describe("strict protocol and response correlation", () => {
         accountLabel: "private@example.com",
       }),
     });
-    const result = await router.internal(message(RPC.AUTH_STATUS), content);
+    const result = await router.internal(message(RPC.AUTH_STATUS), overlay);
     expect(result).toMatchObject({ ok: true, result: { authenticated: true } });
     expect(JSON.stringify(result)).not.toContain("private@example.com");
     expect(
@@ -203,11 +211,11 @@ describe("sender trust boundaries", () => {
     const { router } = setup({ startTabPairing, completePairing });
     const callback = { ...message(RPC.COMPLETE_PAIRING), payload: { redirectUrl: "https://callback.example/" } };
     expect(await router.internal(message(RPC.START_TAB_PAIRING), privatePage)).toMatchObject({ ok: true, result: { opened: true } });
-    expect(await router.internal(message(RPC.START_TAB_PAIRING), content)).toMatchObject({ ok: false, error: "FORBIDDEN" });
+    expect(await router.internal(message(RPC.START_TAB_PAIRING), overlay)).toMatchObject({ ok: false, error: "FORBIDDEN" });
     expect(await router.external(message(RPC.START_TAB_PAIRING), website)).toMatchObject({ ok: false, error: "FORBIDDEN" });
     expect(startTabPairing).toHaveBeenCalledTimes(1);
     expect(await router.internal(callback, privatePage)).toMatchObject({ ok: false, error: "FORBIDDEN" });
-    expect(await router.internal(callback, content)).toMatchObject({ ok: false, error: "FORBIDDEN" });
+    expect(await router.internal(callback, overlay)).toMatchObject({ ok: false, error: "FORBIDDEN" });
     expect(await router.external(callback, { ...website, frameId: 1 })).toMatchObject({ ok: false, error: "FORBIDDEN" });
     expect(await router.external(callback, { ...website, origin: "https://evil.example" })).toMatchObject({ ok: false, error: "FORBIDDEN" });
     expect(completePairing).not.toHaveBeenCalled();
@@ -258,14 +266,14 @@ describe("sender trust boundaries", () => {
     }
     expect(deps.openConnection).not.toHaveBeenCalled();
   });
-  test("content scripts can ask questions but cannot read or replace credentials", async () => {
+  test("the window on a page can ask questions but cannot read or replace credentials", async () => {
     const { router, deps } = setup();
     for (const type of [
       RPC.START_PAIRING,
       RPC.CONNECTION_STATUS,
       RPC.DISCONNECT,
     ])
-      expect(await router.internal(message(type), content)).toMatchObject({
+      expect(await router.internal(message(type), overlay)).toMatchObject({
         error: "FORBIDDEN",
       });
     expect(
@@ -274,14 +282,17 @@ describe("sender trust boundaries", () => {
           ...message(RPC.DESCRIBE),
           payload: { query: "Question", imageUrls: [] },
         },
-        content,
+        overlay,
       ),
     ).toMatchObject({ ok: true, result: { message: { content: "Answer" } } });
     expect(deps.startPairing).not.toHaveBeenCalled();
     for (const sender of [
-      { ...content, frameId: 2 },
-      { ...content, id: "other" },
-      { ...content, documentId: undefined },
+      content,
+      { ...overlay, frameId: 0 },
+      { ...overlay, id: "other" },
+      { ...overlay, documentId: undefined },
+      { ...overlay, url: overlay.url + "?x=1" },
+      { ...overlay, url: "https://page.example/overlay.html" },
     ]) {
       expect(await router.internal(message(RPC.CAPTURE), sender)).toMatchObject(
         { error: "FORBIDDEN" },
@@ -326,7 +337,7 @@ describe("capture ownership", () => {
   test("rejects a switch away and back or a same-URL reload during capture", async () => {
     let invalidate!: () => void;
     const stop = mock(() => {});
-    const tab = { id: 1, windowId: 2, active: true, url: content.url };
+    const tab = { id: 1, windowId: 2, active: true, url: overlay.tab!.url };
     const capture = createCapture(
       async () => tab,
       async () => {
@@ -338,13 +349,13 @@ describe("capture ownership", () => {
         return stop;
       },
     );
-    await expect(capture(content)).rejects.toMatchObject({ code: "FORBIDDEN" });
+    await expect(capture(overlay)).rejects.toMatchObject({ code: "FORBIDDEN" });
     expect(stop).toHaveBeenCalledTimes(1);
   });
   test("captures the sender window and validates the tab before and after", async () => {
-    const tab = { id: 1, windowId: 2, active: true, url: content.url };
+    const tab = { id: 1, windowId: 2, active: true, url: overlay.tab!.url };
     const captureWindow = mock(async () => "image");
-    expect(await createCapture(async () => tab, captureWindow)(content)).toBe(
+    expect(await createCapture(async () => tab, captureWindow)(overlay)).toBe(
       "image",
     );
     expect(captureWindow).toHaveBeenCalledWith(2);
@@ -352,17 +363,17 @@ describe("capture ownership", () => {
       .mockImplementationOnce(async () => tab)
       .mockImplementationOnce(async () => ({ ...tab, active: false }));
     await expect(
-      createCapture(read, captureWindow)(content),
+      createCapture(read, captureWindow)(overlay),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
   });
   test("does not capture inactive or navigated tabs", async () => {
     const capture = mock(async () => "image");
     for (const tab of [
-      { id: 1, windowId: 2, active: false, url: content.url },
+      { id: 1, windowId: 2, active: false, url: overlay.tab!.url },
       { id: 1, windowId: 2, active: true, url: "https://other/" },
     ]) {
       await expect(
-        createCapture(async () => tab, capture)(content),
+        createCapture(async () => tab, capture)(overlay),
       ).rejects.toMatchObject({ code: "FORBIDDEN" });
     }
     expect(capture).not.toHaveBeenCalled();

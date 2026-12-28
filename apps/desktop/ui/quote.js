@@ -39,8 +39,6 @@ function within(answer, selected) {
  * Returns a function that takes the button away.
  */
 export function setupReply(messages, reply) {
-  // In the extension the chat is in a shadow root, which has a selection of its own.
-  const root = messages.getRootNode();
   const button = document.createElement("button");
   button.type = "button";
   button.className = "button secondary reply-button";
@@ -52,7 +50,7 @@ export function setupReply(messages, reply) {
   let selecting = false;
 
   function update() {
-    const selection = root.getSelection();
+    const selection = document.getSelection();
     const selected = !selecting && selection?.rangeCount ? selection.getRangeAt(0) : null;
     const parts = !selected || selected.collapsed ? [] : [...messages.querySelectorAll(".message.assistant > .message-text")]
       .map((answer) => within(answer, selected)).filter(({ text }) => text);
@@ -73,9 +71,8 @@ export function setupReply(messages, reply) {
   }
 
   button.onclick = (event) => {
-    // A web page can click in the extension from its own scripts.
     if (!event.isTrusted) return;
-    root.getSelection().removeAllRanges();
+    document.getSelection().removeAllRanges();
     button.hidden = true;
     reply(quote);
   };

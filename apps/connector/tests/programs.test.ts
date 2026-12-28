@@ -189,6 +189,12 @@ describe.skipIf(process.platform === "win32")("Claude Code", () => {
   });
 });
 
+test("knows which Codex has a chat without tools", () => {
+  for (const version of ["0.160.0", "0.160.10", "0.179.0", "1.0.0"]) expect(codex.isTooOld(version)).toBe(false);
+  for (const version of ["0.138.0", "0.159.99", "0.160.0-alpha.1", "0.160.10-beta", "dev", null])
+    expect(codex.isTooOld(version)).toBe(true);
+});
+
 describe.skipIf(process.platform === "win32")("Codex", () => {
   const signedIn = {
     initialize: { userAgent: "asc_connector/0.180.0 (Mac OS)" },
@@ -228,7 +234,7 @@ describe.skipIf(process.platform === "win32")("Codex", () => {
     const params = (method: string) => sent.find((message) => message.method === method)?.params;
     expect(params("thread/start")).toMatchObject({ sandbox: "read-only", approvalPolicy: "never" });
     expect(params("turn/start").sandboxPolicy).toEqual({ type: "readOnly", networkAccess: false });
-    expect((await log()).find(({ args }) => args?.[0] === "app-server").args).toContain("shell_tool");
+    expect((await log()).find(({ args }) => args?.[0] === "app-server").args.join(" ")).toContain("--disable shell_tool --disable view_image");
 
     await codex.answer(turn({ session: "t0" }).turn);
     const resumed = (await log()).find(({ got }) => got?.method === "thread/resume");
@@ -246,6 +252,12 @@ describe.skipIf(process.platform === "win32")("Codex", () => {
     for (const { params } of opened)
       expect(params.config).toEqual({ mcp_servers: { github: { enabled: false }, "my.notes": { enabled: false } } });
     expect(sent.find(({ method }) => method === "config/read").params).toEqual({ cwd: root });
+  });
+
+  test("does not chat with a version that has more tools", async () => {
+    await install("codex", { ...start, initialize: { userAgent: "asc_connector/0.138.0 (Mac OS)" }, reply: [said("Hello"), done()] });
+    await expect(codex.answer(turn().turn)).rejects.toThrow("Codex 0.160.0 or newer");
+    expect((await log()).some(({ got }) => got?.method?.startsWith("thread/"))).toBe(false);
   });
 
   test("does not chat when Codex keeps its servers to itself", async () => {

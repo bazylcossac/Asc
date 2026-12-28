@@ -111,6 +111,26 @@ function update() {
   form.querySelector("[type=submit]").disabled = !answerOf(question, entry).length;
 }
 
+/** A click meant for the previous action must not allow this one. */
+const READ_MS = 1000;
+
+/** Turns `allow` on once the user had time to read and has seen the end of the action. */
+function allowAfterReading(allow, code, hint) {
+  const shown = card;
+  let waited = false;
+  let seen = false;
+  const look = () => {
+    if (card !== shown || !code.isConnected || !code.clientHeight) return;
+    // The time counts from the moment when the action is on the screen.
+    shown.timer ??= setTimeout(() => { waited = true; look(); }, READ_MS);
+    seen ||= code.scrollHeight - code.clientHeight - code.scrollTop < 8;
+    hint.hidden = seen;
+    if (!shown.busy) allow.disabled = !waited || !seen;
+  };
+  code.onscroll = look;
+  new ResizeObserver(look).observe(code);
+}
+
 /** One action that waits for a yes. Enter does nothing here, because it could belong to a message in progress. */
 function drawApproval({ action, detail, folder, reason }) {
   const [symbol, title] = actions[action];
@@ -124,13 +144,21 @@ function drawApproval({ action, detail, folder, reason }) {
   const body = node("div", "question-body", code);
   if (folder) body.append(node("div", "muted small", t("Folder: {folder}", { folder })));
   if (reason) body.append(node("div", "muted small", t("The model says: {reason}", { reason })));
+  const hint = node("div", "muted small", t("Scroll to the end to allow this."));
+  hint.hidden = true;
+  body.append(hint);
+  const allow = button("button primary", "", () => send([["allow"]]), t("Allow"));
+  allow.disabled = true;
   const buttons = node("div", "question-actions",
     button("button", "", card.actions.stop, t("Stop")),
     button("button", "", () => send(null), t("Don’t allow")),
-    button("button primary", "", () => send([["allow"]]), t("Allow")));
+    allow);
   form.replaceChildren(node("div", "question-head", icon(symbol), node("strong", "", title)), body, node("div", "question-foot", buttons));
   form.classList.remove("secret");
   form.classList.add("approval");
+  clearTimeout(card.timer);
+  card.timer = undefined;
+  allowAfterReading(allow, code, hint);
   if (!document.querySelector("dialog[open]")) code.focus({ preventScroll: true });
 }
 

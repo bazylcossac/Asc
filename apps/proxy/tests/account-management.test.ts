@@ -250,8 +250,8 @@ describe("account deletion", () => {
 
   test("removes everything of the account, also with connected devices, and nothing of others", async () => {
     await database.exec(`
-      INSERT INTO "User" (id, username, email, password, premium) VALUES
-        ('one', 'One', 'one@example.com', 'old', false), ('two', 'Two', 'two@example.com', 'old', false);
+      INSERT INTO "User" (id, username, email, premium) VALUES
+        ('one', 'One', 'one@example.com', false), ('two', 'Two', 'two@example.com', false);
       INSERT INTO "account" (id, "userId", "providerId", "accountId") VALUES ('a1', 'one', 'google', '1');
       INSERT INTO "accountSettings" ("userId", "values") VALUES ('one', '{"theme":"dark"}'), ('two', '{}');
       INSERT INTO "device" ("deviceId", "userId", "operatingSystem") VALUES (1, 'one', 'mac'), (2, 'two', 'mac');`);

@@ -14,6 +14,7 @@ import {
   WIDTH,
   type Point,
 } from "@/lib/placement";
+import { page } from "@/lib/page";
 import type { Chat } from "@/lib/types";
 import Composer from "./Composer";
 import { Brand, IconButton } from "./Icon";
@@ -21,10 +22,7 @@ import Messages from "./Messages";
 import { useAppContext } from "./Providers/AppProvider";
 import { useChat } from "./Providers/ChatProvider";
 
-const view = () => ({
-  width: document.documentElement.clientWidth || window.innerWidth,
-  height: window.innerHeight,
-});
+const { view } = page;
 const sizeOf = (card: HTMLElement) => ({
   width: card.offsetWidth,
   height: card.offsetHeight,
@@ -110,8 +108,9 @@ const Card = ({ chat }: { chat: Chat }) => {
 
   /** Only the card used last takes the keyboard back after a capture. */
   const takeFocus = useEffectEvent(() => {
-    if (cards.every((other) => other.used <= used))
-      input.current?.focus({ preventScroll: true });
+    if (cards.some((other) => other.used > used)) return;
+    page.focus();
+    input.current?.focus({ preventScroll: true });
   });
   useEffect(() => {
     if (!away && !folded) takeFocus();
@@ -136,18 +135,15 @@ const Card = ({ chat }: { chat: Chat }) => {
     });
   };
 
-  // Escape belongs to the page unless the focus is in the card.
+  // With the focus on the page, Escape goes to the page.
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
-      const root = box.current?.getRootNode();
       if (
         !event.isTrusted ||
         event.isComposing ||
         event.key !== "Escape" ||
-        !(root instanceof ShadowRoot) ||
-        event.target !== root.host ||
-        !box.current?.contains(root.activeElement) ||
-        root.querySelector("[popover]:popover-open")
+        !box.current?.contains(document.activeElement) ||
+        document.querySelector("[popover]:popover-open")
       )
         return;
       event.preventDefault();

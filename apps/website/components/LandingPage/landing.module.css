@@ -586,6 +586,13 @@
   text-decoration: underline;
 }
 
+.help .legal {
+  display: flex;
+  gap: 20px;
+  margin-top: 26px;
+  font-size: 14px;
+}
+
 @keyframes rise {
   from {
     opacity: 0;

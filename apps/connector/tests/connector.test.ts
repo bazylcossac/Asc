@@ -288,6 +288,14 @@ describe("the link from the terminal", () => {
     expect(new Set(proofs).size).toBe(5);
   });
 
+  test("takes large messages only from the page that it let in", async () => {
+    const script = join(await folder(), "large.mjs");
+    // In a process of its own, because Bun 1.3 cannot build the same files twice in one.
+    await Bun.$`${process.execPath} build ${join(import.meta.dir, "fixtures/large.ts")} --target=node --outfile=${script}`.quiet();
+    const shell = Bun.spawn(["node", script], { stdout: "pipe", stderr: "inherit" });
+    expect(JSON.parse(await new Response(shell.stdout).text())).toEqual({ heard: false, length: 1_000_000 });
+  });
+
   test("the terminal tells a program in the place of Asc nothing", async () => {
     const heard: string[] = [];
     const token = randomProof();

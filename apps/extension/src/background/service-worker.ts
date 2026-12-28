@@ -15,8 +15,8 @@ import { BASE_URL } from "../lib/constants";
 import { createAccountController } from "./account";
 import {
   createMessageRouter,
-  isContentScript,
   isDashboard,
+  isOverlay,
   type MessageSender,
 } from "./router";
 import { createDesktop } from "./desktop";
@@ -331,7 +331,7 @@ chrome.runtime.onMessage.addListener(register(router.internal));
 chrome.runtime.onMessageExternal.addListener(register(router.external));
 chrome.runtime.onConnect.addListener((port) => {
   if (port.name !== DESKTOP_PORT) return;
-  if (!isContentScript(port.sender as MessageSender, chrome.runtime.id))
+  if (!isOverlay(port.sender as MessageSender, chrome.runtime.id))
     return port.disconnect();
   desktop.answer(port);
 });

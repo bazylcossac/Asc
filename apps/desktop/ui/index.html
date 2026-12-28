@@ -405,8 +405,19 @@
                 <span><strong>Screenshots</strong><span>They stay on this computer until you delete their thread.</span></span>
                 <button id="browse-screenshots" class="button secondary" type="button">Browse screenshots</button>
               </div>
+              <div id="keep-setting" class="setting" hidden>
+                <label for="keep-days"><strong>Delete old threads</strong><span id="keep-help">With their screenshots, after this long without a message. Pinned threads stay.</span></label>
+                <select id="keep-days" aria-describedby="keep-help">
+                  <option value="0">Never</option>
+                  <option value="7">After 7 days</option>
+                  <option value="30">After 30 days</option>
+                  <option value="90">After 90 days</option>
+                  <option value="365">After a year</option>
+                </select>
+                <p id="keep-status" class="muted small" role="status"></p>
+              </div>
             </div>
-            <p class="muted small">Conversations stay on this computer. Codex and Claude Code use their own accounts.</p>
+            <p class="muted small">Conversations and screenshots stay on this computer and are not encrypted. Codex and Claude Code use their own accounts and keep their own copies of conversations.</p>
           </div>
         </section>
         <section data-panel="screenshots" hidden>
@@ -504,6 +515,16 @@
         <div class="actions">
           <button type="button" class="button" id="keep-thread" autofocus>Cancel</button>
           <button type="button" class="button danger" id="delete-thread">Delete</button>
+        </div>
+      </div>
+    </dialog>
+    <dialog id="old-dialog" aria-labelledby="old-title" aria-describedby="old-note">
+      <div class="rename-form">
+        <h2 id="old-title">Delete old threads?</h2>
+        <p id="old-note" class="muted"></p>
+        <div class="actions">
+          <button type="button" class="button" id="keep-old" autofocus>Cancel</button>
+          <button type="button" class="button danger" id="delete-old">Delete</button>
         </div>
       </div>
     </dialog>

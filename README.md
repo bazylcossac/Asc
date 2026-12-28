@@ -98,9 +98,11 @@ All ten themes have their own landscape and app icon. Dark pairs a full moon wit
 
 The packages have no Apple or Microsoft certificate yet, so your system may warn you when you first open one. On macOS, close the warning, then choose **System Settings → Privacy & Security → Open Anyway**. On Windows, choose **More info → Run anyway**.
 
+To check that a file comes from this repository, compare its SHA-256 with `SHA256SUMS.txt` of the release, or run `gh attestation verify <file> --repo bazylcossac/Asc`. Releases up to 0.9.0 have neither.
+
 ## Privacy
 
-- Your threads and screenshots are saved on your computer.
+- Your threads and screenshots are saved on your computer. They are not encrypted. **Settings → Account and data → Delete old threads** removes them after a time you choose. Codex and Claude Code keep their own copies of conversations.
 - A screenshot goes to Codex or Claude Code when you attach it to a new thread, so a small model can suggest questions. Turn off **Settings → Capture → Suggest questions** to send it only with your message.
 - After the first reply, the beginning of your question and of the reply goes to a small model of the same provider, which writes a short title for the thread.
 - You choose what Codex or Claude Code may do when you start a thread in Asc Desktop. The thread keeps that choice, and new threads start with your last one. **Chat only** is the first default and cannot run commands or read your files. **Ask every time** shows you each command, file and change, and does it only when you allow it. **Full access** runs commands, changes files and uses the network without asking you first.

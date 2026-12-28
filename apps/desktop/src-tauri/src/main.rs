@@ -22,6 +22,7 @@ mod questions;
 mod region;
 #[cfg(windows)]
 mod region_windows;
+mod retention;
 mod store;
 mod suggestions;
 mod synced;
@@ -271,6 +272,7 @@ fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
 
     bridge::start(app.handle());
     account::sync(app.handle());
+    retention::start(app.handle());
     let handle = app.handle().clone();
     updates::start(&handle);
     if !updated && std::env::args().any(|arg| arg == "--capture") {
@@ -413,6 +415,8 @@ fn main() {
             chat::search_threads,
             chat::edit_thread,
             chat::delete_thread,
+            retention::count_old_threads,
+            retention::set_keep_days,
             chat::provider_status,
             chat::sign_in,
             synced::save_settings,

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, mock, test } from "bun:test";
 import { localProof, randomProof, type AccountSettings } from "@asc/contracts";
 import {
@@ -298,11 +299,27 @@ describe("the connector in the terminal", () => {
   });
 
   test("the command survives the quotes of every shell", () => {
-    const command = localCommand("https://asc.example");
+    const command = localCommand("https://asc.example", "0".repeat(64));
     expect(command).toStartWith(`node -e "fetch('https://asc.example/local.js')`);
     expect(command).toEndWith(" https://asc.example");
     expect(command).not.toMatch(/[$`!%\\]/);
     expect(command.match(/"/g)).toHaveLength(2);
+  });
+
+  test("the command runs only the file it was made for", async () => {
+    const script = "console.log('ran', process.argv[1])";
+    const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response(script) });
+    const origin = `http://127.0.0.1:${server.port}`;
+    const run = async (hash: string) => {
+      // The part between the double quotes is what the shell gives to Node.js.
+      const [, code] = localCommand(origin, hash).split('"');
+      const shell = Bun.spawn(["node", "-e", code!, origin], { stdout: "pipe", stderr: "pipe" });
+      return (await Promise.all([new Response(shell.stdout).text(), new Response(shell.stderr).text()])).map((text) => text.trim());
+    };
+    const hash = createHash("sha256").update(script).digest("hex");
+    expect(await run(hash)).toEqual([`ran ${origin}`, ""]);
+    expect(await run("0".repeat(64))).toEqual(["", "Asc has a new version. Reload the page and copy the command again."]);
+    server.stop(true);
   });
 });
 

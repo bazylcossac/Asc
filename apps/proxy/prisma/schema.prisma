@@ -7,14 +7,13 @@ datasource db {
   provider = "postgresql"
 }
 
-// Historical data is kept intact until its password format and retention are reviewed.
-// This archive is excluded from Prisma Client and is not used by Better Auth.
+// Profiles from before Better Auth. Nothing reads them, and an account takes its row along when
+// it is deleted. Their passwords are gone, because Asc has only Google and GitHub.
 model legacyUser {
   id        String   @id
   createdAt DateTime @default(now())
   username  String   @unique
   email     String
-  password  String
   premium   Boolean
 
   @@map("User")

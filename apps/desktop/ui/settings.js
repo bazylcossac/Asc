@@ -19,6 +19,9 @@ const iconOptions = find("#icon-options");
 const iconResult = find("#icon-result");
 const themeMenu = find("#theme-menu");
 const useIcon = themeMenu.querySelector("button");
+const keepChoice = find("#keep-days");
+const oldDialog = find("#old-dialog");
+let keptDays = "0";
 let selectedIcon = lastIcon();
 let iconRevision = 0;
 let iconSaving = false;
@@ -63,7 +66,7 @@ document.addEventListener("open-settings", (event) => openSettings(event.detail)
 const readable = (shortcut) => shortcut.replace("CommandOrControl", apple ? "Cmd" : "Ctrl").replaceAll("+", " + ");
 
 export function showSettings(state) {
-  const { shortcut, holdDelay, nextCapture, appIcon, plainIcon, synced } = state.data.settings;
+  const { shortcut, holdDelay, keepDays, nextCapture, appIcon, plainIcon, synced } = state.data.settings;
   startSettings(synced, { nextCapture });
   showNextCapture();
   showPlaces(state.screens);
@@ -73,6 +76,10 @@ export function showSettings(state) {
   find("#shortcut-status").textContent = told(state.shortcutError || "");
   find("#hold-setting").hidden = !state.canHold;
   find("#hold").value = String(holdDelay);
+  // Only the app deletes threads by itself.
+  find("#keep-setting").hidden = inBrowser;
+  keptDays = String(keepDays ?? 0);
+  if (!oldDialog.open) keepChoice.value = keptDays;
   find("#dictation-setting").hidden = !state.canDictate;
   if (state.canDictate) setupLanguages(find("#dictation-language")).catch(console.error);
   find("#autostart").checked = state.autostart;
@@ -218,6 +225,35 @@ find("#hold").addEventListener("change", async (event) => {
     status.textContent = told(error);
   }
 });
+
+async function keepFor(days) {
+  try {
+    await ask("set_keep_days", { days: Number(days) });
+    keptDays = days;
+  } catch (error) {
+    find("#keep-status").textContent = told(error);
+  }
+  keepChoice.value = keptDays;
+}
+keepChoice.addEventListener("change", async () => {
+  const days = keepChoice.value;
+  find("#keep-status").textContent = "";
+  try {
+    const count = await ask("count_old_threads", { days: Number(days) });
+    if (!count) return void keepFor(days);
+    find("#old-note").textContent = t("{count} threads will be removed from this computer now, and others when they get as old. You cannot undo this.", { count });
+    find("#delete-old").onclick = () => {
+      oldDialog.close();
+      void keepFor(days);
+    };
+    oldDialog.showModal();
+  } catch (error) {
+    find("#keep-status").textContent = told(error);
+    keepChoice.value = keptDays;
+  }
+});
+find("#keep-old").onclick = () => oldDialog.close();
+oldDialog.addEventListener("close", () => { keepChoice.value = keptDays; });
 
 const showNextCapture = () => { find("#next-capture").value = localStorage.getItem("nextCapture") || "add"; };
 showNextCapture();

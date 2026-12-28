@@ -1,6 +1,14 @@
 import type { NextConfig } from "next";
 
+// Next.js puts its own scripts and styles in the page, so inline code has to stay allowed here.
+// The development server also needs eval and a WebSocket, so there only framing is forbidden.
+const pages =
+  process.env.NODE_ENV === "production"
+    ? "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+    : "frame-ancestors 'none'";
+
 const nextConfig: NextConfig = {
+  poweredByHeader: false,
   cacheComponents: true,
   partialPrefetching: true,
   reactStrictMode: false,
@@ -9,15 +17,28 @@ const nextConfig: NextConfig = {
     const strict = (source: string, policy: string) => ({
       source,
       headers: [
-        { key: "X-Frame-Options", value: "DENY" },
         { key: "Content-Security-Policy", value: policy },
         { key: "Referrer-Policy", value: "no-referrer" },
         { key: "Cache-Control", value: "no-store" },
       ],
     });
+    // The last rule that matches a page wins.
     return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Content-Security-Policy", value: pages },
+          { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
+          {
+            key: "Permissions-Policy",
+            value: "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=()",
+          },
+        ],
+      },
       ...["/connect", "/login", "/auth/complete"].map((source) =>
-        strict(source, "frame-ancestors 'none'"),
+        strict(source, pages),
       ),
       // The dashboard reaches threads on the user's computer, so no foreign code may run in it.
       // On that computer, apps/connector waits for it at 127.0.0.1.

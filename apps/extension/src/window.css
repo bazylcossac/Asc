@@ -1,4 +1,5 @@
 /* What a web page needs on top of the styles of Asc Desktop from apps/desktop/ui. */
+body { background: none; overflow: hidden; }
 .asc-root { color: var(--foreground); }
 .asc-root .capture-surface { position: fixed; inset: 0; pointer-events: auto; }
 .asc-root .card-place { position: fixed; z-index: 0; overflow: visible; pointer-events: auto; }

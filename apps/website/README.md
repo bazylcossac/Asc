@@ -45,8 +45,10 @@ Wystarczy Node.js 20 lub nowszy oraz zalogowany Codex albo Claude Code. Dashboar
 Komenda łącznika:
 
 ```sh
-node -e "fetch('https://<adres strony>/local.js').then(r=>r.text()).then(eval)" https://<adres strony>
+node -e "fetch('https://<adres strony>/local.js').then(r=>r.text()).then(t=>…)" https://<adres strony>
 ```
+
+Pełna komenda zawiera SHA-256 pliku i uruchamia go tylko wtedy, gdy się zgadza. Po wdrożeniu nowej wersji łącznika trzeba ją skopiować ponownie. Składa ją `localCommand` w `features/Dashboard/web/local.ts`.
 
 Komenda pobiera [łącznik](../connector/README.md), uruchamia go i otwiera dashboard z adresem i tokenem po znaku `#`. Przy pierwszym połączeniu i przy zamianie na inny łącznik strona pyta o zgodę. Łącznik działa potem w tle, bez okna, więc terminal można zamknąć. Kończy się po restarcie komputera albo po kliknięciu **Disconnect** w **Settings → Account and data**. Ponowne wklejenie komendy zastępuje działającą kopię najnowszą, a ta sama przeglądarka łączy się sama. Połączenie należy do konta, które je utworzyło. Gdy w tej przeglądarce zaloguje się inne konto, strona je usuwa i trzeba wkleić komendę ponownie. Chrome może raz zapytać o dostęp do aplikacji na urządzeniu. Safari blokuje takie połączenia ze stron HTTPS.
 
@@ -75,5 +77,11 @@ Bez połączenia działają konto, sesje i ustawienia, a zamiast czatu widać ko
 Modele domyślne, motyw, ulubione modele, propozycje pytań, zachowanie po nowym zrzucie i miejsca okienek są zapisywane na koncie w tabeli `accountSettings`. Bez Asc Desktop strona czyta je i zapisuje bezpośrednio przez `/api/account/settings`. Gdy aplikacja jest połączona, ale niezalogowana, strona wymienia ustawienia między nią a kontem. Zalogowana aplikacja robi to sama. Kod jest w `features/Dashboard/web/settings.ts`. Listę ekranów zna tylko Asc Desktop. Bez niego edytor miejsc pokazuje ekran, na którym jest przeglądarka.
 
 Dashboard i Asc Desktop to osobne aplikacje. Mogą używać tego samego konta Asc, ale każda loguje się i wylogowuje sama. Logowanie rozpoczęte w Asc Desktop przechodzi przez `/login` i `/connect`, po czym wraca do aplikacji. Nie otwiera dashboardu ani strony konta wtyczki. Rozpoznaje je `isDesktopSignIn` w `utils/extension-client.ts`. Przeglądarka pozostaje po nim zalogowana na stronie Asc.
+
+### Nagłówki i strony prawne
+
+`next.config.ts` ustawia nagłówki bezpieczeństwa na każdej stronie. Dashboard ma ostrzejszą CSP bez skryptów inline. Pozostałe strony muszą je dopuszczać, bo wstawia je Next.js. Pełna CSP działa tylko w buildzie produkcyjnym.
+
+Treść `/privacy` i `/terms` jest w `legal/`, po angielsku i po polsku. Pozostałe języki dostają angielską. Operatora wskazuje link do profilu LinkedIn (`OPERATOR` w `legal/index.ts`), a `ASC_CONTACT_EMAIL` dodaje adres do kontaktu. Po zmianie w przetwarzaniu danych popraw obie wersje i datę.
 
 Pełna instrukcja: [README monorepo](../../README.md). Zachowano dotychczasowe notatki `bugs.md` i `todo.md`.
