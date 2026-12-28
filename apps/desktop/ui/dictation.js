@@ -1,5 +1,6 @@
 import { language, locale, t } from "./i18n.js";
 import { icon, node } from "./providers.js";
+import { takeSound } from "./reading.js";
 
 const { core, event } = window.__TAURI__;
 const ask = (name, args) => core.invoke(name, args);
@@ -97,6 +98,8 @@ async function start() {
     after: value.slice(selectionEnd),
     waiting: [],
   };
+  // The microphone must not hear a reply.
+  takeSound();
   current = session;
   fail("");
   draw();

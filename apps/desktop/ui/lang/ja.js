@@ -780,4 +780,7 @@ export default (globalThis.ascWords ??= {}).ja = {
   "The custom CSS is too long.": "カスタム CSS が長すぎます。",
   "The custom CSS can load something from outside the theme.": "カスタム CSS がテーマの外部から何かを読み込む可能性があります。",
   "The Downloads folder already has too many copies of this theme.": "ダウンロードフォルダーにこのテーマのコピーが多すぎます。",
+  "Read aloud": "読み上げる",
+  "Stop reading": "読み上げを停止",
+  "The system voice could not read this reply.": "システムの音声でこの回答を読み上げられませんでした。",
 };

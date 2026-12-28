@@ -780,4 +780,7 @@ export default (globalThis.ascWords ??= {}).zh = {
   "The custom CSS is too long.": "自定义 CSS 太长。",
   "The custom CSS can load something from outside the theme.": "自定义 CSS 可能会从主题外部加载内容。",
   "The Downloads folder already has too many copies of this theme.": "“下载”文件夹中此主题的副本太多。",
+  "Read aloud": "朗读",
+  "Stop reading": "停止朗读",
+  "The system voice could not read this reply.": "系统语音无法朗读此回复。",
 };

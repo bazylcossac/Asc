@@ -780,4 +780,7 @@ export default (globalThis.ascWords ??= {}).fr = {
   "The custom CSS is too long.": "Le CSS personnalisé est trop long.",
   "The custom CSS can load something from outside the theme.": "Le CSS personnalisé peut charger un élément extérieur au thème.",
   "The Downloads folder already has too many copies of this theme.": "Le dossier Téléchargements contient déjà trop de copies de ce thème.",
+  "Read aloud": "Lire à voix haute",
+  "Stop reading": "Arrêter la lecture",
+  "The system voice could not read this reply.": "La voix du système n’a pas pu lire cette réponse.",
 };

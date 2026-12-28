@@ -390,9 +390,7 @@ fn main() {
             // The page stays loaded, so the next capture opens at once.
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                dictation::leave(window.app_handle(), window.label());
-                let _ = window.hide();
-                escape::sync(window.app_handle());
+                let _ = overlay::put_away(window.app_handle(), window.label());
             }
             tauri::WindowEvent::Focused(true) => {
                 overlay::focused(window.app_handle(), window.label());

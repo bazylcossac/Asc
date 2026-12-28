@@ -1072,13 +1072,21 @@ pub fn overlay_requested(window: WebviewWindow) -> bool {
             .unwrap_or(false)
 }
 
+/// Hides a card. Its page stays loaded, so it must stop listening and reading aloud.
+pub fn put_away(app: &AppHandle, label: &str) -> Result<(), String> {
+    dictation::leave(app, label);
+    let _ = app.emit_to(label, "asc:hidden", label);
+    if let Some(window) = app.get_webview_window(label) {
+        window.hide().map_err(|error| error.to_string())?;
+    }
+    escape::sync(app);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn hide_overlay(window: WebviewWindow) -> Result<(), String> {
     require_card(&window)?;
-    dictation::leave(window.app_handle(), window.label());
-    window.hide().map_err(|error| error.to_string())?;
-    escape::sync(window.app_handle());
-    Ok(())
+    put_away(window.app_handle(), window.label())
 }
 
 /// The card after this one, or before it. The order does not depend on which was used last.
@@ -1122,9 +1130,7 @@ pub async fn open_in_app(window: WebviewWindow, handoff: Value) -> Result<(), St
         .handoff
         .lock()
         .map_err(|error| error.to_string())? = Some(handoff);
-    dictation::leave(app, window.label());
-    window.hide().map_err(|error| error.to_string())?;
-    escape::sync(app);
+    put_away(app, window.label())?;
     super::open_chat(app).map_err(|error| error.to_string())?;
     app.emit_to("main", "asc:handoff", ())
         .map_err(|error| error.to_string())
