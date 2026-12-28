@@ -681,4 +681,13 @@ export default (globalThis.ascWords ??= {}).zh = {
   "{count} not completed": "{count} 个未完成",
   "This reply did not finish.": "此回复未完成。",
   "This reply did not finish. Changes that were already made stay.": "此回复未完成。已进行的更改会保留。",
+  "Notifications": "通知",
+  "When a reply is ready": "回复就绪时",
+  "Also when a reply fails. The thread you are looking at sends none.": "回复失败时也会通知。你正在查看的会话不会发送通知。",
+  "When your answer is needed": "需要你的回答时",
+  "For a question, a private value or an action that waits for your approval.": "适用于问题、私密值或等待你批准的操作。",
+  "macOS blocks notifications from Asc. Allow them in System Settings → Notifications → Asc Desktop.": "macOS 阻止了 Asc 的通知。请在“系统设置”→“通知”→ Asc Desktop 中允许。",
+  "Windows blocks notifications from Asc. Allow them in Settings → System → Notifications.": "Windows 阻止了 Asc 的通知。请在“设置”→“系统”→“通知”中允许。",
+  "Your system does not show notifications from Asc. Check its notification settings.": "你的系统不显示 Asc 的通知。请检查系统的通知设置。",
+  "Open the notification settings of your system.": "请打开系统的通知设置。",
 };

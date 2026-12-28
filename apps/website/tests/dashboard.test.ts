@@ -355,6 +355,16 @@ describe("the browser in place of Tauri", () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 
+  test("leaves notifications to Asc Desktop", async () => {
+    const { invoke, api } = make();
+    await api.core.invoke("view_thread", { thread: null });
+    expect(await api.core.invoke("notification_permission")).toBe("allowed");
+    await expect(
+      api.core.invoke("set_notifications", { choice: { replies: false, questions: false } }),
+    ).rejects.toBeString();
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   test("opens web links only", async () => {
     const { openLink, api } = make();
     await expect(

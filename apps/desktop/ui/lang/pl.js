@@ -681,4 +681,13 @@ export default (globalThis.ascWords ??= {}).pl = {
   "{count} not completed": "{count} bez powodzenia",
   "This reply did not finish.": "Ta odpowiedź nie została dokończona.",
   "This reply did not finish. Changes that were already made stay.": "Ta odpowiedź nie została dokończona. Wprowadzone już zmiany zostają.",
+  "Notifications": "Powiadomienia",
+  "When a reply is ready": "Gdy odpowiedź jest gotowa",
+  "Also when a reply fails. The thread you are looking at sends none.": "Także gdy odpowiedź się nie uda. Wątek, na który patrzysz, ich nie wysyła.",
+  "When your answer is needed": "Gdy potrzebna jest Twoja odpowiedź",
+  "For a question, a private value or an action that waits for your approval.": "Przy pytaniu, prywatnej wartości lub działaniu, które czeka na Twoją zgodę.",
+  "macOS blocks notifications from Asc. Allow them in System Settings → Notifications → Asc Desktop.": "macOS blokuje powiadomienia z Asc. Zezwól na nie w Ustawienia systemowe → Powiadomienia → Asc Desktop.",
+  "Windows blocks notifications from Asc. Allow them in Settings → System → Notifications.": "Windows blokuje powiadomienia z Asc. Zezwól na nie w Ustawienia → System → Powiadomienia.",
+  "Your system does not show notifications from Asc. Check its notification settings.": "Twój system nie pokazuje powiadomień z Asc. Sprawdź jego ustawienia powiadomień.",
+  "Open the notification settings of your system.": "Otwórz ustawienia powiadomień w swoim systemie.",
 };

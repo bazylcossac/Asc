@@ -2,6 +2,7 @@ use crate::{
     access::{Access, Step},
     app_icon::AppIcon,
     language::Language,
+    notify,
     questions::Answered,
     synced::Synced,
     usage::Usage,
@@ -83,6 +84,8 @@ pub struct Settings {
     #[serde(default)]
     pub autostart_offered: bool,
     #[serde(default)]
+    pub notifications: notify::Choice,
+    #[serde(default)]
     pub synced: Synced,
 }
 
@@ -96,6 +99,7 @@ impl Default for Settings {
             plain_icon: None,
             language: Language::default(),
             autostart_offered: false,
+            notifications: notify::Choice::default(),
             synced: Synced::default(),
         }
     }
@@ -373,6 +377,7 @@ mod tests {
         assert_eq!(settings.shortcut, "Ctrl+Shift+7");
         assert_eq!(settings.hold_delay, 1000);
         assert_eq!(settings.next_capture, NextCapture::Add);
+        assert_eq!(settings.notifications, notify::Choice::default());
     }
 
     #[test]

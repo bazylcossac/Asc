@@ -64,7 +64,7 @@ Gdy w Chrome lub Edge nie ma wtyczki, nad czatem wisi ostrzeżenie z przyciskiem
 
 ### Dane i ustawienia
 
-Wątki i zrzuty pozostają na komputerze i nie trafiają na serwer Asc. Dyktowanie, skrót globalny, autostart, ikona aplikacji, aktualizacje i instalacja CLI są dostępne tylko w Asc Desktop. Skopiowana odpowiedź zawiera znaczniki zamiast prywatnych wartości. Konto i sesje są pod `/dashboard/settings`.
+Wątki i zrzuty pozostają na komputerze i nie trafiają na serwer Asc. Dyktowanie, skrót globalny, autostart, powiadomienia, ikona aplikacji, aktualizacje i instalacja CLI są dostępne tylko w Asc Desktop. Skopiowana odpowiedź zawiera znaczniki zamiast prywatnych wartości. Konto i sesje są pod `/dashboard/settings`.
 
 **Settings → Appearance → Picture** zmienia sam obrazek, bez kolorów motywu. Wybór zostaje w tej przeglądarce i nie zmienia ikony Asc Desktop. Wybranie motywu przywraca jego obrazek.
 

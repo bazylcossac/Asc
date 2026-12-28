@@ -15,6 +15,7 @@ mod glass;
 mod hold;
 mod install;
 mod language;
+mod notify;
 mod overlay;
 mod placing;
 mod questions;
@@ -273,6 +274,7 @@ fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
             .map_err(std::io::Error::other)?;
     }
 
+    notify::start(app.handle());
     bridge::start(app.handle());
     account::sync(app.handle());
     let handle = app.handle().clone();
@@ -317,6 +319,7 @@ fn main() {
         .manage(overlay::Overlay::default())
         .manage(escape::Held::default())
         .manage(placing::Placing::default())
+        .manage(notify::Notices::default())
         .manage(questions::Secrets::default())
         .manage(suggestions::Suggesting::default())
         .manage(dashboard::Pages::default())
@@ -349,6 +352,7 @@ fn main() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Focused(_) = event {
                 escape::sync(window.app_handle());
+                notify::looked(window.app_handle());
             }
         })
         .on_window_event(|window, event| match event {
@@ -356,6 +360,7 @@ fn main() {
                 dictation::leave(window.app_handle(), window.label());
                 updates::forget_draft(window.app_handle(), window.label());
                 placing::closed(window.app_handle(), window.label());
+                notify::closed(window.app_handle(), window.label());
             }
             tauri::WindowEvent::Focused(true) if window.label() == "main" => {
                 account::sync_if_old(window.app_handle());
@@ -387,6 +392,10 @@ fn main() {
             set_shortcut,
             hold::set_hold,
             language::set_language,
+            notify::view_thread,
+            notify::notification_permission,
+            notify::set_notifications,
+            notify::open_notification_settings,
             capture::begin_capture,
             #[cfg(target_os = "linux")]
             capture::capture_preview,

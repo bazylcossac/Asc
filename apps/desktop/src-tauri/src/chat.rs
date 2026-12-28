@@ -1,6 +1,6 @@
 use crate::{
     access::{resolve, Access, Origin, Outcome, Step},
-    capture, claude, codex, overlay,
+    capture, claude, codex, notify, overlay,
     questions::{is_complete, Answered, Answers, Pending, Question},
     store::{now, one_or_many, Conversation, Message, Provider, Store},
     suggestions::Suggesting,
@@ -158,7 +158,7 @@ impl RunState {
         Ok((RunGuard(self, thread), receiver))
     }
 
-    fn asks(&self, thread: Uuid) -> bool {
+    pub fn asks(&self, thread: Uuid) -> bool {
         self.with(thread, |run| run.question.is_some()) == Some(true)
     }
 
@@ -218,6 +218,11 @@ impl RunState {
 
     pub fn cancel(&self, thread: Uuid) {
         self.with(thread, Run::cancel);
+    }
+
+    /// True when the user ended the reply of this thread.
+    fn stopped(&self, thread: Uuid) -> bool {
+        self.with(thread, |run| run.cancel.is_none()) == Some(true)
     }
 
     /// Asc is quitting. Without a moment to stop, a model would leave its commands running.
@@ -613,9 +618,11 @@ pub async fn ask(
     let state = app.state::<RunState>();
     let (active, mut cancelled) = state.begin(conversation_id)?;
     let result = process_message(app, conversation_id, request, origin, &mut cancelled).await;
+    let stopped = state.stopped(conversation_id);
     drop(active);
     // A window reopened during sign-in or image validation must also see an early failure.
     let _ = app.emit("asc:conversations-changed", ());
+    notify::replied(app, conversation_id, result.is_err(), stopped, origin);
     if let Ok(thread) = &result {
         titles::name(app, thread);
     }

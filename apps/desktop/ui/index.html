@@ -236,6 +236,24 @@
             </div>
           </div>
           <p id="settings-result" class="muted small" role="status"></p>
+          <div id="notification-group" class="group">
+            <h3>Notifications</h3>
+            <div class="card">
+              <label class="setting">
+                <span><strong>When a reply is ready</strong><span>Also when a reply fails. The thread you are looking at sends none.</span></span>
+                <input id="notify-replies" class="switch" type="checkbox" role="switch">
+              </label>
+              <label class="setting">
+                <span><strong>When your answer is needed</strong><span>For a question, a private value or an action that waits for your approval.</span></span>
+                <input id="notify-questions" class="switch" type="checkbox" role="switch">
+              </label>
+              <div id="notify-blocked" class="setting" hidden>
+                <span id="notify-place" class="small" role="status"></span>
+                <button id="notify-open" class="button secondary" type="button">Open settings</button>
+              </div>
+            </div>
+            <p id="notify-result" class="muted small" role="status"></p>
+          </div>
           <div id="update-group" class="group">
             <h3>Updates</h3>
             <div class="card">

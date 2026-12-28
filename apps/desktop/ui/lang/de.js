@@ -681,4 +681,13 @@ export default (globalThis.ascWords ??= {}).de = {
   "{count} not completed": "{count} nicht abgeschlossen",
   "This reply did not finish.": "Diese Antwort wurde nicht fertig.",
   "This reply did not finish. Changes that were already made stay.": "Diese Antwort wurde nicht fertig. Bereits gemachte Änderungen bleiben.",
+  "Notifications": "Mitteilungen",
+  "When a reply is ready": "Wenn eine Antwort fertig ist",
+  "Also when a reply fails. The thread you are looking at sends none.": "Auch wenn eine Antwort fehlschlägt. Der Thread, den du gerade ansiehst, sendet keine.",
+  "When your answer is needed": "Wenn deine Antwort gebraucht wird",
+  "For a question, a private value or an action that waits for your approval.": "Bei einer Frage, einem privaten Wert oder einer Aktion, die auf deine Zustimmung wartet.",
+  "macOS blocks notifications from Asc. Allow them in System Settings → Notifications → Asc Desktop.": "macOS blockiert Mitteilungen von Asc. Erlaube sie unter Systemeinstellungen → Mitteilungen → Asc Desktop.",
+  "Windows blocks notifications from Asc. Allow them in Settings → System → Notifications.": "Windows blockiert Benachrichtigungen von Asc. Erlaube sie unter Einstellungen → System → Benachrichtigungen.",
+  "Your system does not show notifications from Asc. Check its notification settings.": "Dein System zeigt keine Mitteilungen von Asc. Prüfe seine Einstellungen für Mitteilungen.",
+  "Open the notification settings of your system.": "Öffne die Einstellungen für Mitteilungen in deinem System.",
 };

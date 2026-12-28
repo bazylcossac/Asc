@@ -3,6 +3,7 @@ import { currentScene, inBrowser, lastIcon, scenes, showScene, titled } from "./
 import { setupLanguages } from "./dictation.js";
 import { language, languages, t, told } from "./i18n.js";
 import { handOff, overlay } from "./overlay.js";
+import { showNotifications } from "./notifications.js";
 import { showPlaces } from "./places.js";
 import { node, renderAccounts } from "./providers.js";
 import { setSuggesting, suggesting } from "./suggestions.js";
@@ -63,7 +64,7 @@ document.addEventListener("open-settings", (event) => openSettings(event.detail)
 const readable = (shortcut) => shortcut.replace("CommandOrControl", apple ? "Cmd" : "Ctrl").replaceAll("+", " + ");
 
 export function showSettings(state) {
-  const { shortcut, holdDelay, nextCapture, appIcon, plainIcon, synced } = state.data.settings;
+  const { shortcut, holdDelay, nextCapture, appIcon, plainIcon, notifications, synced } = state.data.settings;
   startSettings(synced, { nextCapture });
   showNextCapture();
   showPlaces(state.screens);
@@ -76,6 +77,7 @@ export function showSettings(state) {
   find("#dictation-setting").hidden = !state.canDictate;
   if (state.canDictate) setupLanguages(find("#dictation-language")).catch(console.error);
   find("#autostart").checked = state.autostart;
+  showNotifications(notifications);
   find("#version").textContent = state.version;
   find("#glass-setting").hidden = !state.glass;
   if (!iconSaving) {
