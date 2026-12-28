@@ -7,6 +7,7 @@
 use crate::{
     access::Access,
     chat::{self, Begun, RunGuard, RunState},
+    files::{self, Drafts, File},
     overlay::Overlay,
     store::{now, Conversation, Data, Provider, Store},
     titles,
@@ -37,6 +38,8 @@ pub struct Outgoing {
     /// The pictures of `image_ids` until they are on the disk.
     #[serde(skip)]
     pub images: Vec<String>,
+    #[serde(default)]
+    pub files: Vec<File>,
     #[serde(default)]
     pub model: Option<String>,
     #[serde(default)]
@@ -78,6 +81,7 @@ struct Item {
     id: Uuid,
     text: String,
     image_ids: Vec<Uuid>,
+    files: Vec<File>,
     model: Option<String>,
     starting: bool,
 }
@@ -100,7 +104,7 @@ fn adopt(store: &Store, thread: Uuid, message: &Outgoing) -> Result<(), String> 
     }
     let conversation = Conversation {
         id: thread,
-        title: titles::from_question(&message.text),
+        title: titles::from_message(&message.text, &message.files),
         provider: message.provider,
         access: message.access,
         model: message.model.clone(),
@@ -123,6 +127,13 @@ fn keep_thread(store: &Store, thread: Uuid, message: &Outgoing) {
 fn delete_images(store: &Store, ids: &[Uuid]) {
     for id in ids {
         let _ = fs::remove_file(store.image_path(*id));
+    }
+}
+
+fn delete_attachments(store: &Store, message: &Outgoing) {
+    delete_images(store, &message.image_ids);
+    for file in &message.files {
+        let _ = files::remove(store.root(), file.id);
     }
 }
 
@@ -374,7 +385,7 @@ impl Queues {
         if threads.contains_key(&thread) {
             let queue = self.update(&mut threads, |threads| Ok(threads.remove(&thread)))?;
             for message in queue.into_iter().flat_map(|queue| queue.messages) {
-                delete_images(store, &message.image_ids);
+                delete_attachments(store, &message);
             }
         }
         deleted
@@ -389,6 +400,14 @@ impl Queues {
     ) -> Result<usize, String> {
         let threads = self.lock();
         store.delete_old_threads(before, |id| run.is_running(id) || threads.contains_key(&id))
+    }
+
+    /// The files of the messages that wait.
+    pub fn files(&self) -> Vec<Uuid> {
+        let threads = self.lock();
+        let messages = threads.values().flat_map(|queue| &queue.messages);
+        let files = messages.flat_map(|message| &message.files);
+        files.map(|file| file.id).collect()
     }
 
     /// The threads that have a message waiting.
@@ -407,6 +426,7 @@ impl Queues {
                 id: message.id,
                 text: message.text.clone(),
                 image_ids: message.image_ids.clone(),
+                files: message.files.clone(),
                 model: message.model.clone(),
                 starting: queue.starting && index == 0,
             });
@@ -426,6 +446,7 @@ impl Queues {
 pub struct Returned {
     text: String,
     images: Vec<String>,
+    files: Vec<File>,
     model: Option<String>,
     effort: Option<String>,
 }
@@ -441,8 +462,11 @@ pub fn edit_queued(
     let message = app.state::<Queues>().remove(conversation_id, id)?;
     let pictures = message.image_ids.iter();
     let images = pictures.filter_map(|id| chat::image(app, *id).ok());
+    // They go on waiting on the disk, now for the draft.
+    app.state::<Drafts>().put(&message.files);
     let returned = Returned {
         images: images.collect(),
+        files: message.files,
         text: message.text,
         model: message.model,
         effort: message.effort,
@@ -457,7 +481,7 @@ pub fn remove_queued(window: WebviewWindow, conversation_id: Uuid, id: Uuid) -> 
     chat::require_chat(&window)?;
     let app = window.app_handle();
     let message = app.state::<Queues>().remove(conversation_id, id)?;
-    delete_images(&app.state::<Store>(), &message.image_ids);
+    delete_attachments(&app.state::<Store>(), &message);
     let _ = app.emit("asc:conversations-changed", ());
     Ok(())
 }

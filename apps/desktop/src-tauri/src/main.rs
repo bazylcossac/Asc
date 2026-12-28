@@ -11,6 +11,7 @@ mod codex;
 mod dashboard;
 mod dictation;
 mod escape;
+mod files;
 mod glass;
 mod hold;
 mod install;
@@ -220,7 +221,11 @@ fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
     app_icon::taskbar::separate(&app.config().identifier);
     let store = Store::load(app.path().app_local_data_dir()?).map_err(std::io::Error::other)?;
     let settings = store.settings().map_err(std::io::Error::other)?;
-    app.manage(queue::Queues::load(&store).map_err(std::io::Error::other)?);
+    let queues = queue::Queues::load(&store).map_err(std::io::Error::other)?;
+    if let Err(error) = files::clean(&store, &queues) {
+        eprintln!("Asc could not delete unsent files: {error}");
+    }
+    app.manage(queues);
     app.manage(store);
     let shortcut_error = if wayland() {
         Some("Wayland: add asc-desktop --capture in your system’s keyboard shortcuts. Capture is also available in the menu.".into())
@@ -302,6 +307,9 @@ fn main() {
     if bridge::started_by_browser() {
         bridge::relay();
     }
+    if files::started_to_read() {
+        files::read_and_exit();
+    }
     // An update restarts Asc with the old arguments, but the user clicked in the window.
     let updated = updates::just_installed();
     let builder = tauri::Builder::default();
@@ -326,6 +334,7 @@ fn main() {
         .manage(capture::Selection::default())
         .manage(chat::RunState::default())
         .manage(overlay::Overlay::default())
+        .manage(files::Drafts::default())
         .manage(escape::Held::default())
         .manage(placing::Placing::default())
         .manage(notify::Notices::default())
@@ -362,6 +371,9 @@ fn main() {
             if let tauri::WindowEvent::Focused(_) = event {
                 escape::sync(window.app_handle());
                 notify::looked(window.app_handle());
+            }
+            if let tauri::WindowEvent::DragDrop(event) = event {
+                files::dragged(window, event);
             }
         })
         .on_window_event(|window, event| match event {
@@ -449,6 +461,11 @@ fn main() {
             account::asc_sign_out,
             questions::answer_question,
             questions::fill_secrets,
+            files::take_drop,
+            files::attach_file,
+            files::discard_files,
+            files::read_file,
+            files::open_file,
             queue::edit_queued,
             queue::remove_queued,
             queue::resume_queue,

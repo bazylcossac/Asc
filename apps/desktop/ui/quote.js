@@ -17,7 +17,7 @@ export function joinMessages(first, second) {
   const quote = first.quote || (first.text.trim() ? "" : second.quote) || "";
   // One message has one quote. A second one stays in the text, next to what it is about.
   const rest = second.quote && second.quote !== quote ? withQuote(second.quote, second.text) : second.text;
-  return { quote, text: [first.text, rest].filter((text) => text.trim()).join("\n\n"), images: [...first.images, ...second.images] };
+  return { quote, text: [first.text, rest].filter((text) => text.trim()).join("\n\n"), images: [...first.images, ...second.images], files: [...(first.files || []), ...(second.files || [])] };
 }
 
 /** The selection as text. The browser's own version joins lines or adds the head of a code block. */

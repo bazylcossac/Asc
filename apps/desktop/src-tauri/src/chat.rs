@@ -1,6 +1,8 @@
 use crate::{
     access::{resolve, Access, Origin, Outcome, Step},
-    capture, claude, codex, notify, overlay,
+    capture, claude, codex,
+    files::{self, Document, Drafts},
+    notify, overlay,
     questions::{is_complete, Answered, Answers, Pending, Question},
     queue::{Outgoing, Queues},
     store::{now, one_or_many, Conversation, Message, Provider, Store},
@@ -454,6 +456,9 @@ pub struct Request {
     /// The browser extension sends a single `image`.
     #[serde(default, alias = "image", deserialize_with = "one_or_many")]
     images: Vec<String>,
+    /// Files that already wait in Asc. Only its own windows have them.
+    #[serde(default)]
+    files: Vec<Uuid>,
     pub model: Option<String>,
     pub effort: Option<String>,
     /// The choice for a new thread. A saved thread keeps its own.
@@ -462,7 +467,7 @@ pub struct Request {
 }
 
 impl Request {
-    fn check(self) -> Result<Outgoing, String> {
+    fn check(self, drafts: &Drafts) -> Result<Outgoing, String> {
         let text = self.text.trim().to_owned();
         if [&self.model, &self.effort]
             .into_iter()
@@ -471,7 +476,8 @@ impl Request {
         {
             return Err("Choose a model from the list.".into());
         }
-        if (text.is_empty() && self.images.is_empty()) || text.len() > MAX_PROMPT {
+        let nothing = text.is_empty() && self.images.is_empty() && self.files.is_empty();
+        if nothing || text.len() > MAX_PROMPT {
             return Err(
                 "Enter a question or attach an image. Questions can contain up to 32 KB of text."
                     .into(),
@@ -480,12 +486,15 @@ impl Request {
         if self.images.len() > MAX_IMAGES {
             return Err(format!("Attach up to {MAX_IMAGES} images."));
         }
+        let files = drafts.find(&self.files)?;
+        files::check(self.provider, &files)?;
         Ok(Outgoing {
             id: Uuid::new_v4(),
             provider: self.provider,
             text,
             image_ids: self.images.iter().map(|_| Uuid::new_v4()).collect(),
             images: self.images,
+            files,
             model: self.model,
             effort: self.effort,
             access: self.access,
@@ -498,6 +507,8 @@ pub struct Turn<'a> {
     pub conversation_id: Uuid,
     pub prompt: &'a str,
     pub image_paths: &'a [PathBuf],
+    /// PDFs for Claude Code. Everything else is in the prompt.
+    pub documents: &'a [Document],
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub workspace: &'a Path,
@@ -664,7 +675,8 @@ pub async fn send_message(
 
 /// Sends a message from a window of Asc, or queues it while the thread answers.
 async fn send(app: &AppHandle, conversation_id: Uuid, request: Request) -> Result<(), String> {
-    let mut message = request.check()?;
+    let drafts = app.state::<Drafts>();
+    let mut message = request.check(&drafts)?;
     let (run, queues, store) = (
         app.state::<RunState>(),
         app.state::<Queues>(),
@@ -683,6 +695,7 @@ async fn send(app: &AppHandle, conversation_id: Uuid, request: Request) -> Resul
         .iter()
         .map(|id| store.image_path(*id))
         .collect();
+    let files = message.files.clone();
     let saved = write_images(std::mem::take(&mut message.images), &paths).await;
     let next = queues.join(&run, &store, conversation_id, saved.map(|()| message));
     drop(order);
@@ -694,6 +707,7 @@ async fn send(app: &AppHandle, conversation_id: Uuid, request: Request) -> Resul
             return Err(error);
         }
     }
+    drafts.sent(&files);
     let _ = app.emit("asc:conversations-changed", ());
     Ok(())
 }
@@ -705,7 +719,10 @@ pub async fn ask(
     request: Request,
     origin: Origin,
 ) -> Result<Conversation, String> {
-    let message = request.check()?;
+    if !request.files.is_empty() {
+        return Err("Attach files in Asc Desktop.".into());
+    }
+    let message = request.check(&app.state::<Drafts>())?;
     let begun = app.state::<RunState>().begin(conversation_id)?;
     take_turn(app.clone(), conversation_id, message, origin, begun).await
 }
@@ -791,6 +808,7 @@ async fn process_message(
         text,
         image_ids,
         images,
+        files,
         model,
         effort,
         access,
@@ -826,7 +844,12 @@ async fn process_message(
         }
     }
     let image_paths: Vec<_> = image_ids.iter().map(|id| store.image_path(*id)).collect();
-    let several = image_paths.len() > 1;
+    let question = match text.as_str() {
+        "" => files::request(image_paths.len(), files.len()),
+        text => text,
+    };
+    // Before the thread gets the message, so a missing file leaves it in the draft or the queue.
+    let (prompt, documents) = files::compose(store.root(), provider, &files, question)?;
     // A queued message has its pictures on the disk, and keeps them for another try.
     let new_images = !images.is_empty();
     let saved = write_images(images, &image_paths).await;
@@ -840,7 +863,7 @@ async fn process_message(
                 .map(|index| data.conversations.remove(index))
                 .unwrap_or_else(|| Conversation {
                     id: conversation_id,
-                    title: titles::from_question(&text),
+                    title: titles::from_message(&text, &files),
                     provider,
                     access,
                     ..Default::default()
@@ -854,6 +877,7 @@ async fn process_message(
                 role: "user".into(),
                 text: text.clone(),
                 image_ids,
+                files: files.clone(),
                 ..Default::default()
             });
             data.conversations.insert(0, conversation);
@@ -866,17 +890,14 @@ async fn process_message(
         }
         return Err(error);
     }
+    app.state::<Drafts>().sent(&files);
     app.state::<Queues>().sent(conversation_id, id);
     let _ = app.emit("asc:conversations-changed", ());
-    let prompt = match (text.as_str(), several) {
-        ("", true) => "Describe the attached screenshots.",
-        ("", false) => "Describe the attached screenshot.",
-        (text, _) => text,
-    };
     let turn = Turn {
         conversation_id,
-        prompt,
+        prompt: &prompt,
         image_paths: &image_paths,
+        documents: &documents,
         model: model.as_deref(),
         effort: effort.as_deref(),
         workspace: &workspace,

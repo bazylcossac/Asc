@@ -102,8 +102,9 @@ To check that a file comes from this repository, compare its SHA-256 with `SHA25
 
 ## Privacy
 
-- Your threads and screenshots are saved on your computer. They are not encrypted. **Settings → Account and data → Delete old threads** removes them after a time you choose. Codex and Claude Code keep their own copies of conversations.
+- Your threads, screenshots and copies of attached files are saved on your computer. They are not encrypted. **Settings → Account and data → Delete old threads** removes them after a time you choose. Codex and Claude Code keep their own copies of conversations.
 - A screenshot goes to Codex or Claude Code when you attach it to a new thread, so a small model can suggest questions. Turn off **Settings → Capture → Suggest questions** to send it only with your message.
+- The files you attach in Asc Desktop go to Codex or Claude Code only with your message. Their content is part of the message, so the model can read them in every access mode, also in **Chat only**.
 - After the first reply, the beginning of your question and of the reply goes to a small model of the same provider, which writes a short title for the thread.
 - You choose what Codex or Claude Code may do when you start a thread in Asc Desktop. The thread keeps that choice, and new threads start with your last one. **Chat only** is the first default and cannot run commands or read your files. **Ask every time** shows you each command, file and change, and does it only when you allow it. **Full access** runs commands, changes files and uses the network without asking you first.
 - Every reply lists the commands, file changes and other actions behind it. The list stays in the thread on your computer.

@@ -3,6 +3,7 @@
 
 use crate::{
     claude, codex,
+    files::File,
     store::{Conversation, Provider, Store},
 };
 use std::{fs, path::Path, time::Duration};
@@ -25,6 +26,15 @@ pub fn from_question(text: &str) -> String {
     }
     let words: Vec<_> = text.split_whitespace().collect();
     words.join(" ").chars().take(72).collect()
+}
+
+/// A message without a question names its thread after its first file. That name stays, because
+/// a model would not see more than the reply.
+pub fn from_message(text: &str, files: &[File]) -> String {
+    match files.first() {
+        Some(file) if text.is_empty() => from_question(&file.name),
+        _ => from_question(text),
+    }
 }
 
 /// The question and the reply that a title needs. `None` when the user or a model has already

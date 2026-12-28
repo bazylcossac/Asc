@@ -347,6 +347,16 @@ button.group-label:hover { color: var(--foreground); }
 .message-images img { display: block; max-width: 100%; max-height: 260px; border-radius: 9px; object-fit: contain; }
 .message-images img:not(:only-child) { max-height: 150px; }
 .message-images + .message-text { margin-top: 8px; }
+/* A file has a name instead of a picture. */
+.message-files { display: flex; flex-wrap: wrap; gap: 6px; margin: 3px 0; }
+.message-images + .message-files { margin-top: 6px; }
+.message-files + :is(.message-text, .quoted) { margin-top: 8px; }
+.file { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 5px 9px 5px 7px; border: 1px solid var(--border); border-radius: 9px; background: var(--soft); font-size: 12.5px; line-height: 18px; text-align: left; }
+.file .icon { flex: none; width: 15px; height: 15px; color: var(--muted); }
+.file-name { overflow: hidden; max-width: 220px; white-space: nowrap; text-overflow: ellipsis; }
+.file small { flex: none; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+button.file:not(:disabled):hover { border-color: var(--edge); background: var(--hover); }
+.file.adding { color: var(--muted); }
 .quoted { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; margin: 0; padding-left: 10px; overflow: hidden; overflow-wrap: anywhere; white-space: pre-line; border-left: 2px solid var(--accent); font-size: 13px; line-height: 1.5; color: var(--secondary); }
 .message.user .quoted { margin: 2px 0; }
 .quoted + .message-text { margin-top: 7px; }
@@ -451,6 +461,11 @@ code { font-family: var(--mono); font-size: .88em; }
 :is(#connection, #asking) .button { min-height: 26px; color: var(--foreground); }
 .error { color: var(--error); border-color: color-mix(in srgb, var(--error-bar) 40%, transparent); background: color-mix(in srgb, var(--error-bar) 9%, var(--background)); }
 .composer { padding: 10px; border: 1px solid var(--edge); border-radius: 20px; background: var(--panel); box-shadow: 0 2px 12px #0000000a; transition: border-color .16s ease; }
+/* Where dragged files go. A row of the list takes them as well. */
+.drop { position: absolute; z-index: 3; inset: 8px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--background) 82%, transparent); font-weight: 550; pointer-events: none; }
+.drop span { display: flex; align-items: center; gap: 8px; }
+.thread-row.drop-here .thread { background: var(--active); box-shadow: inset 0 0 0 2px var(--accent); }
+.pill.drop-here { outline: 2px dashed var(--accent); outline-offset: -3px; }
 .composer:focus-within { border-color: color-mix(in srgb, var(--edge), var(--foreground) 18%); }
 textarea { display: block; width: 100%; min-height: 48px; max-height: 120px; padding: 3px 6px; outline: none; resize: none; font-size: 14px; }
 textarea:focus-visible { outline: none; }
@@ -802,6 +817,13 @@ dialog::backdrop { background: #0007; }
 .gallery-thread small { font-size: 11px; }
 #gallery-note:empty { display: none; }
 .viewer { width: fit-content; max-width: 94vw; max-height: 94vh; border: 0; border-radius: 12px; background: none; }
+.file-viewer { width: min(820px, calc(100vw - 40px)); max-height: calc(100vh - 40px); }
+.file-viewer[open] { display: flex; flex-direction: column; }
+.file-viewer header { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 16px; border-bottom: 1px solid var(--border); }
+.file-viewer .icon { flex: none; }
+.file-viewer h2 { overflow: hidden; min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.file-viewer small { flex: 1 0 auto; }
+.file-viewer pre { min-height: 0; margin: 0; padding: 14px 16px; overflow: auto; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .viewer button { display: block; cursor: zoom-out; }
 .viewer img { display: block; max-width: 94vw; max-height: 94vh; border-radius: 12px; }
 
@@ -829,6 +851,9 @@ dialog::backdrop { background: #0007; }
 .overlay .transcript { width: 100%; gap: 12px; padding: 4px 16px 16px; font-size: 13.5px; line-height: 1.6; }
 .overlay .message-images img { max-height: 84px; }
 .overlay .message.user { padding: 7px 12px; }
+.overlay .file { padding: 3px 7px 3px 5px; font-size: 12px; }
+.overlay .file-name { max-width: 150px; }
+.overlay .drop { inset: 4px; border-radius: 13px; }
 .overlay .message-details span:nth-of-type(n + 3) { display: none; }
 .overlay #suggestions { margin-top: 0; }
 .overlay .suggestions { justify-content: flex-start; }

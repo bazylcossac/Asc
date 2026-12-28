@@ -7,6 +7,7 @@ import { copyButton, growingMarkdown, markdown } from "./markdown.js";
 import { dictating, finishDictation, leaveDictation, setupDictation, toggleDictation } from "./dictation.js";
 import { language, locale, t, told } from "./i18n.js";
 import { closeMenu, openMenu } from "./menu.js";
+import { adding, addFiles, canAttach, discardFiles, draftChips, fileList, setupFiles, takeAccess } from "./files.js";
 import { fit, fold, folded, handOff, hide, overlay, showStatus, useGlass } from "./overlay.js";
 import { coverOf, hidePeek, peekOn } from "./peek.js";
 import { renderTriggers, setupPicker } from "./picker.js";
@@ -116,8 +117,14 @@ function choiceOf(id) {
 }
 
 function draft(id = active) {
-  if (!drafts.has(id)) drafts.set(id, { text: "", images: [], ...choiceOf(id) });
+  if (!drafts.has(id)) drafts.set(id, { text: "", images: [], files: [], ...choiceOf(id) });
   return drafts.get(id);
+}
+
+/** Forgets a draft that will never be sent. One that moves elsewhere keeps its files. */
+function dropDraft(id) {
+  if (drafts.has(id)) discardFiles(drafts.get(id));
+  drafts.delete(id);
 }
 
 /** A thread follows the defaults until the user picks a model in it. */
@@ -246,12 +253,29 @@ setupQueue({
   error: showError,
 });
 
+setupFiles({
+  active: () => active,
+  draft,
+  open: choose,
+  image(image, id) {
+    if (draft(id).images.length >= MAX_IMAGES) return t("One message can have up to {count} images.", { count: MAX_IMAGES });
+    attach(image, id);
+  },
+  changed(id) {
+    if (id !== active) return updateSend();
+    updateComposer();
+    prompt.focus();
+  },
+  error: showError,
+});
+
 function updateComposer() {
   const current = draft();
   prompt.value = current.text;
   updateQuote();
-  find("#attachment").hidden = !current.images.length;
-  find("#attachment-images").replaceChildren(...current.images.map(attached));
+  const chips = draftChips(active);
+  find("#attachment").hidden = !current.images.length && !chips.length;
+  find("#attachment-images").replaceChildren(...current.images.map(attached), ...chips);
   updatePreview();
   resizePrompt();
   updateSend();
@@ -260,7 +284,7 @@ function updateComposer() {
 let previewed;
 function updatePreview() {
   const fresh = !currentThread() && !reply();
-  const { images } = draft();
+  const { images, files } = draft();
   const shown = fresh && images.length > 0;
   find("#empty").hidden = !fresh || shown;
   find("#preview").hidden = !shown;
@@ -272,8 +296,9 @@ function updatePreview() {
     find("#preview-images").replaceChildren(...images.map((image) => picture(image, t("Unsent screenshot"))));
   }
   updateSuggestions();
-  find("#move").hidden = !shown || !conversations.length;
-  if (shown) {
+  const movable = shown || (fresh && files.length > 0 && !adding(active));
+  find("#move").hidden = !movable || !conversations.length;
+  if (movable) {
     const target = find("#target-thread");
     target.replaceChildren(new Option(t("Add to thread"), ""));
     target.options[0].disabled = true;
@@ -281,7 +306,7 @@ function updatePreview() {
       const option = new Option(thread.title, thread.id);
       option.dataset.icon = thread.provider;
       const saved = drafts.get(thread.id);
-      option.disabled = !!(saved?.images.length || saved?.text);
+      option.disabled = !!(saved?.images.length || saved?.files.length || saved?.text);
       target.add(option);
     }
   }
@@ -330,7 +355,7 @@ function updateSend() {
   const here = reply();
   setAnswering(replies.size > 0);
   noteThread(active);
-  noteDraft([...drafts.values()].some(({ text, images }) => text.trim() || images.length));
+  noteDraft([...drafts.values()].some(({ text, images, files }) => text.trim() || images.length || files.length));
   showStatus({ running: !!here, asking: !!here?.question, name: providerName(key), title: currentThread()?.title || t("New thread") });
   renderTriggers();
   renderAccess();
@@ -338,7 +363,7 @@ function updateSend() {
   updateAsking();
   const send = find("#send");
   send.hidden = !!here && !canQueue();
-  send.disabled = send.hidden || !ready(key) || (!draft().text.trim() && !draft().images.length);
+  send.disabled = send.hidden || !ready(key) || adding(active) || (!draft().text.trim() && !draft().images.length && !draft().files.length);
   setLabel(send, here ? t("Add to queue") : t("Send"));
   send.title = here ? t("Add to queue (Enter)") : t("Send (Enter)");
   find("#cancel").hidden = !here;
@@ -511,6 +536,7 @@ function threadRow(thread, hit) {
   time.classList.add("thread-time");
   const details = node("span", "thread-details", node("span", "", threadModel(thread)));
   if (thread.imageCount) details.append(node("small", "", icon("picture"), String(thread.imageCount)));
+  if (thread.fileCount) details.append(node("small", "", icon("attach"), String(thread.fileCount)));
   const queued = queueOf(thread.id)?.messages.length;
   if (queued) {
     const count = node("small", "", icon("thread"), String(queued));
@@ -697,8 +723,10 @@ find("#rename-form").onsubmit = (event) => {
 
 const deleteDialog = find("#delete-dialog");
 function confirmDelete(thread) {
-  const { title, imageCount: count } = thread;
-  find("#delete-note").textContent = count
+  const { title, imageCount: count, fileCount } = thread;
+  find("#delete-note").textContent = fileCount
+    ? t("“{title}” with its screenshots and files will be removed from this computer. You cannot undo this.", { title })
+    : count
     ? t("“{title}” and its {count} screenshots will be removed from this computer. You cannot undo this.", { title, count })
     : t("“{title}” will be removed from this computer. You cannot undo this.", { title });
   find("#delete-thread").onclick = async () => {
@@ -765,6 +793,7 @@ function bubble(message) {
     return image;
   });
   if (pictures?.length) item.append(node("div", "message-images", ...pictures));
+  if (message.files?.length) item.append(fileList(message.files));
   if (user) {
     const { quote, text } = splitQuote(message.text);
     if (quote) item.append(node("blockquote", "quoted", quote));
@@ -895,6 +924,8 @@ async function refresh() {
   found = { query: "", hits: new Map() };
   keepMessages(read, thread, state.messages || []);
   canAct = !!state.canAct;
+  // The browser has no way to Asc for files, so it stays with images.
+  takeAccess(canAct);
   const seen = new Set(askedHere().map(({ question }) => question.id));
   single = !state.running;
   const before = [...replies.values()].filter(({ sending }) => sending === undefined);
@@ -912,7 +943,7 @@ async function refresh() {
   // The open thread can be deleted here or in the other window.
   const deleted = known.filter((id) => !currentIds().has(id));
   known = [...currentIds()];
-  for (const id of deleted) drafts.delete(id);
+  for (const id of deleted) dropDraft(id);
   const closed = deleted.includes(active);
   if (closed) {
     leaveDictation();
@@ -954,6 +985,12 @@ async function addImage(file) {
   reader.readAsDataURL(file);
 }
 
+/** The browser takes one image at a time, as before. */
+function addAll(files) {
+  if (canAttach()) void addFiles(files);
+  else if (files.length) void addImage(files[0]);
+}
+
 async function takeCapture() {
   const capture = await ask("take_capture");
   const requested = overlay && await ask("overlay_requested");
@@ -963,7 +1000,8 @@ async function takeCapture() {
     closeSettings();
     if (!capture.add) {
       choose(pending);
-      draft().images = [];
+      discardFiles(draft());
+      Object.assign(draft(), { images: [], files: [] });
     }
     showError();
     attach(capture.image);
@@ -990,7 +1028,11 @@ async function takeHandoff() {
   if (handoff.settings) return openSettings(handoff.settings);
   await refresh();
   const id = conversations.some((thread) => thread.id === handoff.id) ? handoff.id : pending;
-  if (handoff.draft.text || handoff.draft.quote || handoff.draft.images.length) drafts.set(id, { ...handoff.draft, picked: Date.now() });
+  const { text, quote, images, files } = handoff.draft;
+  if (text || quote || images.length || files.length) {
+    dropDraft(id);
+    drafts.set(id, { ...handoff.draft, picked: Date.now() });
+  }
   choose(id);
 }
 
@@ -1010,13 +1052,14 @@ async function send(event) {
     if (active !== target) return;
   }
   const current = draft();
-  if ((reply() && !canQueue()) || !ready(currentProvider()) || (!current.text.trim() && !current.images.length)) return;
+  if ((reply() && !canQueue()) || !ready(currentProvider()) || adding(active) || (!current.text.trim() && !current.images.length && !current.files.length)) return;
   const id = active;
-  const { text, images, quote } = current;
+  const { text, images, files, quote } = current;
+  const fileIds = files.map((file) => file.id);
   const key = currentProvider();
   const { model, effort, picked } = current;
   const access = accessOf();
-  drafts.set(id, { text: "", images: [], provider: key, model, effort, picked, access });
+  drafts.set(id, { text: "", images: [], files: [], provider: key, model, effort, picked, access });
   showError();
   asked.add(id);
   // While a reply runs, Asc puts the message in the queue. This page then has no reply of its own.
@@ -1029,17 +1072,17 @@ async function send(event) {
   toBottom();
 
   try {
-    await ask("send_message", { conversationId: id, request: { provider: key, text: withQuote(quote, text), images, model, effort, ...(canAct && { access }) } });
+    await ask("send_message", { conversationId: id, request: { provider: key, text: withQuote(quote, text), images, ...(fileIds.length && { files: fileIds }), model, effort, ...(canAct && { access }) } });
   } catch (error) {
     await refresh().catch(() => {});
     const thread = conversations.find((entry) => entry.id === id);
     // The thread shows a question that failed, but not one that never got into it.
     const last = thread?.failed && (await ask("read_thread", { id }).catch(() => [])).findLast(({ role }) => role === "user");
-    const kept = last && last.text === withQuote(quote, text).trim();
-    if (!kept) Object.assign(draft(id), joinMessages({ text, images, quote }, draft(id)));
+    const kept = last && last.text === withQuote(quote, text).trim() && String((last.files || []).map((file) => file.id)) === String(fileIds);
+    if (!kept) Object.assign(draft(id), joinMessages({ text, images, files, quote }, draft(id)));
     if (!thread) {
       const next = draft(pending);
-      if (next.text || next.images.length) unsent.push(id);
+      if (next.text || next.images.length || next.files.length) unsent.push(id);
       else {
         const waits = active === pending;
         pending = id;
@@ -1105,8 +1148,7 @@ search.addEventListener("keydown", (event) => {
 find("#cancel").addEventListener("click", stopReply);
 for (const button of ["#attach", "#empty-attach"]) find(button).addEventListener("click", () => find("#file").click());
 find("#file").addEventListener("change", (event) => {
-  const [file] = event.target.files;
-  if (file) void addImage(file);
+  addAll([...event.target.files]);
   event.target.value = "";
 });
 search.addEventListener("input", () => {
@@ -1127,10 +1169,12 @@ prompt.addEventListener("keydown", (event) => {
 });
 document.addEventListener("paste", (event) => {
   if (document.querySelector("dialog[open]") || settingsOpen() || event.target === search) return;
-  const file = [...(event.clipboardData?.items || [])].find((item) => item.type.startsWith("image/"))?.getAsFile();
-  if (file) {
+  const image = [...(event.clipboardData?.items || [])].find((item) => item.type.startsWith("image/"))?.getAsFile();
+  const files = canAttach() ? [...(event.clipboardData?.files || [])] : [];
+  if (!files.length && image) files.push(image);
+  if (files.length) {
     event.preventDefault();
-    void addImage(file);
+    addAll(files);
   }
 });
 
@@ -1149,6 +1193,8 @@ if (overlay) {
   };
   for (const button of document.querySelectorAll("[data-hide]")) button.onclick = () => hide().catch(showError);
   find("#open-app").onclick = async () => {
+    // The file would come to a draft that is no longer here.
+    if (adding(active)) return;
     leaveDictation();
     try {
       await handOff({ id: active, draft: draft() });

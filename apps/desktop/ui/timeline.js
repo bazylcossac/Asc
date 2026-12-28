@@ -134,10 +134,10 @@ export function renderTimeline(id, saved) {
   const used = new Set(saved.flatMap(({ imageIds }) => imageIds));
   images = new Map([...images].filter(([image]) => used.has(image)));
   if (overlay) return;
-  turns = saved.flatMap(({ role, text, imageIds }, index) => {
+  turns = saved.flatMap(({ role, text, imageIds, files = [] }, index) => {
     if (role !== "user") return [];
     const { quote, text: question } = splitQuote(text);
-    return [{ index, text: (question.trim() || quote).slice(0, 240), imageIds }];
+    return [{ index, text: (question.trim() || quote || files.map(({ name }) => name).join(", ")).slice(0, 240), imageIds }];
   });
   const key = JSON.stringify([id, turns]);
   if (key === drawn) return mark();

@@ -13,6 +13,7 @@ const english = {
   "{count} days": { one: "{count} day" },
   "{count} hours": { one: "{count} hour" },
   "{count} minutes": { one: "{count} minute" },
+  "{count} pages": { one: "{count} page" },
   "{count} places": { one: "{count} place" },
   "{count} replies": { one: "{count} reply" },
   "“{title}” and its {count} screenshots will be removed from this computer. You cannot undo this.":
