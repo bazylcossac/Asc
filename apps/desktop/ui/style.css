@@ -361,6 +361,21 @@ button.reply-button:not(:disabled):hover { background: color-mix(in srgb, var(--
 .message-details span + span::before { content: "·"; margin-inline: 6px; }
 .message-details .copy { margin-right: 4px; }
 .copy .icon { width: 14px; height: 14px; }
+/* Messages that wait for the reply above them. */
+.queue { padding-top: 0; gap: 12px; }
+.transcript:not(:empty):has(+ .queue:not([hidden])) { padding-bottom: 20px; }
+.queued-item { display: grid; justify-items: end; gap: 3px; min-width: 0; }
+.queued-item.enter { animation: rise .24s var(--ease-out) backwards; }
+.message.queued { padding: 8px 13px; border: 1px dashed var(--edge); background: transparent; color: var(--secondary); }
+.message.queued .message-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.message.queued .message-images img { max-height: 64px; }
+.queued-details { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; color: var(--muted); font-size: 12px; line-height: 20px; }
+.queued-details .icon { width: 13px; height: 13px; margin-right: 5px; }
+.queued-details span + span::before { content: "·"; margin-inline: 6px; }
+.queued-action { margin-left: 4px; padding: 0 6px; border-radius: 6px; color: var(--secondary); font-weight: 500; }
+.queued-action:not(:disabled):hover { color: var(--foreground); background: var(--hover); }
+.queue-paused { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-block: 5px; padding-right: 5px; }
+.queue-paused .button { min-height: 26px; color: var(--foreground); }
 .waiting { display: flex; gap: 5px; padding: 8px 0; }
 .waiting i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: pulse 1.2s infinite; }
 .waiting i:nth-child(2) { animation-delay: .15s; }
@@ -514,7 +529,7 @@ textarea:focus-visible { outline: none; }
 #send { width: 32px; min-height: 32px; border-radius: 50%; margin-left: 6px; color: var(--primary-text); }
 #send .icon { width: 17px; height: 17px; stroke-width: 2.1; }
 #send:disabled { color: var(--muted); background: var(--active); opacity: 1; }
-#cancel { margin-left: 6px; border-radius: 16px; }
+#cancel { flex: none; gap: 3px; min-height: 32px; margin-left: 6px; padding: 4px 13px 4px 7px; border-radius: 16px; }
 .composer:not(.dictating) :is(#discard-dictation, .wave), .composer.dictating :is(#model-trigger, #effort-trigger, #access-trigger, .divider, #attach, #recapture, .spacer, #context-trigger) { display: none; }
 .dictating #dictate { color: var(--error-bar); }
 .dictating #dictate .icon { width: 26px; height: 26px; }
@@ -815,7 +830,15 @@ dialog::backdrop { background: #0007; }
 .overlay .composer-controls { margin-top: 4px; }
 .overlay #model-trigger { max-width: 180px; }
 .overlay #access-trigger span { display: none; }
-@media (max-width: 760px) { #access-trigger span { display: none; } }
+.overlay .message.queued .message-text { -webkit-line-clamp: 2; }
+.overlay .message.queued .message-images img { max-height: 44px; }
+/* With little room Stop is a round button, the pair of the one that sends. */
+.overlay #cancel { width: 32px; padding: 0; }
+.overlay #cancel span { display: none; }
+@media (max-width: 760px) {
+  #access-trigger span, #cancel span { display: none; }
+  #cancel { width: 32px; padding: 0; }
+}
 .overlay .question { max-height: 380px; }
 /* The list of threads takes over the card, which needs some height for it. */
 .overlay .shell:not(.collapsed) { min-height: 400px; }

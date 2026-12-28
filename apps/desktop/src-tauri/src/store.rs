@@ -104,6 +104,9 @@ impl Default for Settings {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
+    /// The name of a question, so a message from the queue is not sent twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Uuid>,
     pub role: String,
     pub text: String,
     #[serde(default, alias = "imageId", deserialize_with = "one_or_many")]
@@ -233,6 +236,10 @@ impl Store {
 
     pub fn take_notice(&self) -> Option<String> {
         self.notice.lock().ok()?.take()
+    }
+
+    pub fn root(&self) -> &Path {
+        &self.root
     }
 
     pub fn image_path(&self, id: Uuid) -> PathBuf {

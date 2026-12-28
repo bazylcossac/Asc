@@ -15,9 +15,11 @@ export function takeReplies(replies, state) {
   for (const [id, { sending }] of replies) {
     if (!sending && !running.some((run) => run.thread === id)) replies.delete(id);
   }
-  for (const { thread: id, text, question, answered, steps } of running) {
-    if (!replies.has(id)) replies.set(id, { id, text });
+  for (const { thread: id, run, text, question, answered, steps } of running) {
+    const known = replies.get(id);
+    // The next message of a queue follows at once, and its reply is a new one.
+    if (!known || (known.run && known.run !== run)) replies.set(id, { id, text });
     const live = replies.get(id);
-    Object.assign(live, { question, answered: answered || [], steps: mergeSteps(live.steps, steps) });
+    Object.assign(live, { run, question, answered: answered || [], steps: mergeSteps(live.steps, steps) });
   }
 }

@@ -157,6 +157,7 @@
             <div id="suggestions" class="closed" inert><div class="suggestions" role="group" aria-label="Suggested questions"></div></div>
           </div>
           <div id="transcript" class="transcript" aria-live="polite"></div>
+          <div id="queue" class="transcript queue" role="group" aria-label="Queued messages" hidden></div>
         </section>
         <div class="compose-area">
           <p id="error" class="notice error" role="alert" hidden></p>
@@ -189,7 +190,7 @@
               <span class="spacer"></span>
               <button id="context-trigger" class="icon-button" type="button" popovertarget="context-popup" aria-expanded="false"><i class="ring"></i></button>
               <button id="dictate" class="icon-button" type="button" hidden></button>
-              <button id="cancel" class="button secondary" type="button" hidden>Stop</button>
+              <button id="cancel" class="button secondary" type="button" title="Stop" aria-label="Stop" hidden><svg class="icon" aria-hidden="true"><use href="#i-stop"/></svg><span>Stop</span></button>
               <button id="send" class="icon-button primary" type="submit" title="Send (Enter)" aria-label="Send"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button>
             </div>
           </form>

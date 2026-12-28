@@ -384,8 +384,12 @@ mod tests {
             "set_autostart",
             "open_link",
             "open_in_app",
+            // Only a window of Asc fills or starts a queue. Its thread may work on the computer.
+            "edit_queued",
+            "remove_queued",
+            "resume_queue",
         ] {
-            let args = json!({"provider": "claude", "text": "", "url": "https://asc.example"});
+            let args = json!({"provider": "claude", "text": "", "url": "https://asc.example", "conversationId": Uuid::nil(), "id": Uuid::nil()});
             assert!(command(json!({"id": 7, "command": name, "args": args})).is_none());
         }
     }

@@ -18,6 +18,7 @@ mod language;
 mod overlay;
 mod placing;
 mod questions;
+mod queue;
 #[cfg(target_os = "macos")]
 mod region;
 #[cfg(windows)]
@@ -32,7 +33,7 @@ mod usage;
 
 use app_icon::TRAY_ID;
 use serde::Serialize;
-use std::{error::Error, sync::Mutex};
+use std::{collections::HashMap, error::Error, sync::Mutex};
 use store::{Settings, Store};
 use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -91,6 +92,8 @@ struct Snapshot {
     notice: Option<String>,
     autostart: bool,
     running: Vec<chat::Running>,
+    /// The messages that wait. A page in the browser has no queue.
+    queues: Option<HashMap<uuid::Uuid, queue::Shown>>,
     /// New threads here can work on the computer. Those from the browser only chat.
     can_act: bool,
     shortcut_error: Option<String>,
@@ -115,6 +118,10 @@ fn snapshot(window: WebviewWindow, thread: Option<uuid::Uuid>) -> Result<Snapsho
 
 fn state_for(app: &AppHandle, label: &str, thread: Option<uuid::Uuid>) -> Result<Snapshot, String> {
     let store = app.state::<Store>();
+    let running = app.state::<chat::RunState>();
+    let can_act = !dashboard::is_page(label);
+    // A message that leaves the queue meanwhile is then in both, and the page shows one.
+    let queues = can_act.then(|| app.state::<queue::Queues>().list(&running));
     let (data, messages) = store.view(|data| {
         let open = data
             .conversations
@@ -122,8 +129,6 @@ fn state_for(app: &AppHandle, label: &str, thread: Option<uuid::Uuid>) -> Result
             .find(|item| Some(item.id) == thread);
         (data.into(), open.map(|item| item.messages.clone()))
     })?;
-    let running = app.state::<chat::RunState>();
-    let can_act = !dashboard::is_page(label);
     Ok(Snapshot {
         version: env!("CARGO_PKG_VERSION"),
         data,
@@ -132,6 +137,7 @@ fn state_for(app: &AppHandle, label: &str, thread: Option<uuid::Uuid>) -> Result
         notice: (label == "main").then(|| store.take_notice()).flatten(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         running: running.list(!can_act),
+        queues,
         can_act,
         shortcut_error: app
             .state::<ShortcutStatus>()
@@ -212,6 +218,7 @@ fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
     app_icon::taskbar::separate(&app.config().identifier);
     let store = Store::load(app.path().app_local_data_dir()?).map_err(std::io::Error::other)?;
     let settings = store.settings().map_err(std::io::Error::other)?;
+    app.manage(queue::Queues::load(&store).map_err(std::io::Error::other)?);
     app.manage(store);
     let shortcut_error = if wayland() {
         Some("Wayland: add asc-desktop --capture in your system’s keyboard shortcuts. Capture is also available in the menu.".into())
@@ -429,6 +436,9 @@ fn main() {
             account::asc_sign_out,
             questions::answer_question,
             questions::fill_secrets,
+            queue::edit_queued,
+            queue::remove_queued,
+            queue::resume_queue,
             suggestions::suggest_questions,
             dictation::start_dictation,
             dictation::stop_dictation,
