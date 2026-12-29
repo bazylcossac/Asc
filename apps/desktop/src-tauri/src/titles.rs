@@ -119,16 +119,21 @@ async fn write(workspace: &Path, provider: Provider, prompt: &str) -> Result<Str
     parse(&reply).ok_or_else(|| "The model did not write a title.".into())
 }
 
-/// The user may have renamed or deleted the thread while the model was writing.
-fn save(store: &Store, id: Uuid, title: String) -> Result<bool, String> {
-    let waits = |thread: &Conversation| thread.id == id && unnamed(thread).is_some();
+/// The user may have renamed, deleted or changed the thread while the model was writing.
+fn save(store: &Store, id: Uuid, old: &str, title: String) -> Result<bool, String> {
+    let waits =
+        |thread: &Conversation| thread.id == id && thread.title == old && unnamed(thread).is_some();
     // Every save writes the whole history.
     if !store.view(|data| data.conversations.iter().any(waits))? {
         return Ok(false);
     }
     store.update(|data| {
         let thread = data.conversations.iter_mut().find(|thread| waits(thread));
-        Ok(thread.map(|thread| thread.title = title).is_some())
+        let named = thread.map(|thread| {
+            thread.title = title;
+            thread.model_title = true;
+        });
+        Ok(named.is_some())
     })
 }
 
@@ -139,11 +144,12 @@ pub fn name(app: &AppHandle, thread: &Conversation) {
         return;
     };
     let (id, provider, prompt) = (thread.id, thread.provider, prompt(question, reply));
+    let old = thread.title.clone();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let store = app.state::<Store>();
         let named = match write(&store.workspace(), provider, &prompt).await {
-            Ok(title) => save(&store, id, title),
+            Ok(title) => save(&store, id, &old, title),
             Err(error) => Err(error),
         };
         match named {
@@ -245,9 +251,9 @@ mod tests {
         store
             .edit_thread(second, Some("Mine".into()), None, None)
             .unwrap();
-        assert!(save(&store, first, "Greeting".into()).unwrap());
-        assert!(!save(&store, second, "Greeting".into()).unwrap());
-        assert!(!save(&store, Uuid::new_v4(), "Greeting".into()).unwrap());
+        assert!(save(&store, first, "Hi", "Greeting".into()).unwrap());
+        assert!(!save(&store, second, "Hi", "Greeting".into()).unwrap());
+        assert!(!save(&store, Uuid::new_v4(), "Hi", "Greeting".into()).unwrap());
         let titles = store.view(|data| {
             let titles = data.conversations.iter().map(|thread| thread.title.clone());
             titles.collect::<Vec<_>>()

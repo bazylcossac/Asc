@@ -3,6 +3,7 @@
 mod access;
 mod account;
 mod app_icon;
+mod branch;
 mod bridge;
 mod capture;
 mod chat;
@@ -11,6 +12,7 @@ mod codex;
 mod custom_themes;
 mod dashboard;
 mod dictation;
+mod edit;
 mod escape;
 mod files;
 mod followup;
@@ -53,6 +55,11 @@ fn wayland() -> bool {
     cfg!(target_os = "linux")
         && (std::env::var("XDG_SESSION_TYPE").is_ok_and(|session| session == "wayland")
             || std::env::var_os("WAYLAND_DISPLAY").is_some())
+}
+
+/// In one place, because the macro may stand in the program only once.
+fn context() -> tauri::Context {
+    tauri::generate_context!()
 }
 
 pub fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
@@ -479,6 +486,7 @@ fn main() {
             files::discard_files,
             files::read_file,
             files::open_file,
+            edit::edit_message,
             queue::edit_queued,
             queue::remove_queued,
             queue::resume_queue,
@@ -497,7 +505,7 @@ fn main() {
             updates::note_draft,
             updates::open_link,
         ])
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("could not start Asc Desktop");
     app.run(|app, event| match event {
         tauri::RunEvent::ExitRequested {

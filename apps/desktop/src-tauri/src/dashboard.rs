@@ -392,6 +392,8 @@ mod tests {
             "edit_queued",
             "remove_queued",
             "resume_queue",
+            // Only a window of Asc edits a question, as its thread may work on the computer.
+            "edit_message",
             // Only a window of Asc gets the next question.
             "suggest_followup",
             "stop_followup",
@@ -406,7 +408,7 @@ mod tests {
             "cancel_continue",
             "snooze_until_reset",
         ] {
-            let args = json!({"provider": "claude", "text": "", "url": "https://asc.example", "conversationId": Uuid::nil(), "id": Uuid::nil(), "ids": [], "name": "a", "data": "", "reset": 1});
+            let args = json!({"provider": "claude", "text": "", "url": "https://asc.example", "conversationId": Uuid::nil(), "id": Uuid::nil(), "ids": [], "name": "a", "data": "", "place": {"index": 0, "id": null, "count": 1, "imageIds": [], "files": []}, "reset": 1});
             assert!(command(json!({"id": 7, "command": name, "args": args})).is_none());
         }
     }

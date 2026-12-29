@@ -131,6 +131,9 @@ pub struct Message {
     /// Why Auto asked about every action. A word that this version does not know is fine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice: Option<String>,
+    /// Where this message ends in the session of the CLI. See `branch.rs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -138,6 +141,9 @@ pub struct Message {
 pub struct Conversation {
     pub id: Uuid,
     pub title: String,
+    /// A model wrote the title, so it may change with the first question.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub model_title: bool,
     #[serde(default)]
     pub pinned: bool,
     #[serde(default)]
@@ -169,6 +175,23 @@ pub struct Conversation {
 }
 
 impl Conversation {
+    /// The session of its provider.
+    pub fn session(&self) -> Option<String> {
+        match self.provider {
+            Provider::Codex => self.codex_thread.clone(),
+            Provider::Claude => self.claude_session.map(|id| id.to_string()),
+        }
+    }
+
+    pub fn set_session(&mut self, session: Option<String>) {
+        match self.provider {
+            Provider::Codex => self.codex_thread = session,
+            Provider::Claude => {
+                self.claude_session = session.and_then(|id| Uuid::parse_str(&id).ok());
+            }
+        }
+    }
+
     /// Nothing happened in it since `before`. A thread of an old version has no time, so it stays.
     pub fn is_old(&self, before: u64) -> bool {
         !self.pinned
@@ -304,6 +327,7 @@ impl Store {
                     return Err("Enter a title of 1–120 characters.".into());
                 }
                 thread.title = title.to_owned();
+                thread.model_title = false;
             }
             if let Some(pinned) = pinned {
                 thread.pinned = pinned;
@@ -375,7 +399,7 @@ impl Store {
     }
 
     /// One that cannot be removed does not keep the others.
-    fn remove_attachments(&self, threads: &[Conversation]) -> Result<(), String> {
+    pub fn remove_attachments(&self, threads: &[Conversation]) -> Result<(), String> {
         let mut result = Ok(());
         let messages = || threads.iter().flat_map(|thread| &thread.messages);
         for file in messages().flat_map(|item| &item.files) {
