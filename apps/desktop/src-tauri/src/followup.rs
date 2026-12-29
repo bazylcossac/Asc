@@ -345,6 +345,7 @@ mod tests {
     #[test]
     fn sends_a_limited_part_of_the_last_question_and_reply() {
         let step = Step {
+            reason: None,
             id: String::new(),
             action: Action::Command,
             detail: "cat private.txt".into(),

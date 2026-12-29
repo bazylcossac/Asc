@@ -45,7 +45,7 @@ pub struct Outgoing {
     #[serde(default)]
     pub effort: Option<String>,
     /// The choice for a new thread. A saved thread keeps its own.
-    #[serde(default)]
+    #[serde(flatten, with = "crate::access::saved")]
     pub access: Access,
 }
 
@@ -817,7 +817,7 @@ mod tests {
             image_ids: vec![image],
             model: Some("opus".into()),
             effort: Some("high".into()),
-            access: Access::Ask,
+            access: Access::Auto,
             ..message("two")
         };
         let begun = desk.send(message("one")).unwrap();
@@ -859,7 +859,7 @@ mod tests {
         desk.queues.begin(&desk.run, thread).unwrap();
         let next = Outgoing {
             provider: Provider::Claude,
-            access: Access::Ask,
+            access: Access::Auto,
             ..message("What is this?")
         };
         // Its reply can end first.
@@ -875,7 +875,7 @@ mod tests {
         assert_eq!(made.title, "What is this?");
         assert_eq!(
             (made.provider, made.access),
-            (Provider::Claude, Access::Ask)
+            (Provider::Claude, Access::Auto)
         );
 
         // The history was damaged and set aside, and the queue is still there.

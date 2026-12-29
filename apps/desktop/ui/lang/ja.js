@@ -835,4 +835,13 @@ export default (globalThis.ascWords ??= {}).ja = {
   "Asc does not know when this limit resets.": "Asc はこの上限がいつリセットされるかわかりません。",
   "This thread no longer waits for a limit.": "このスレッドはもう上限のリセットを待っていません。",
   "The usage limit is used up.": "使用量の上限に達しました。",
+  "Auto": "自動",
+  "Works on your computer while a second model decides which actions may run, and it can be wrong.": "コンピュータ上で作業し、どの操作を実行してよいかは別のモデルが判断します。その判断は間違うことがあります。",
+  "Asc asks before every action, because your settings or your organization turn Auto off.": "設定または組織によって自動モードがオフになっているため、Asc は操作のたびに確認します。",
+  "Asc asks before every action, because this model does not work with Auto. Choose another model to use it.": "このモデルは自動モードに対応していないため、Asc は操作のたびに確認します。使うには別のモデルを選んでください。",
+  "Asc asks before every action, because Auto needs the Windows sandbox of Codex. Set it up in Codex first.": "自動モードには Codex の Windows サンドボックスが必要なため、Asc は操作のたびに確認します。先に Codex で設定してください。",
+  "Asc asks before every action, because Auto is not available right now. An update of the CLI can help.": "自動モードは現在利用できないため、Asc は操作のたびに確認します。CLI を更新すると解決する場合があります。",
+  "The reviewer says: {reason}": "審査の理由：{reason}",
+  "Codex stopped, because its reviewer refused too many actions.": "審査するモデルが多くの操作を拒否したため、Codex は停止しました。",
+  "Claude Code left Auto and could not ask about every action, so Asc stopped it.": "Claude Code が自動モードを抜け、操作ごとに確認できなかったため、Asc が停止しました。",
 };

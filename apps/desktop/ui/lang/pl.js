@@ -835,4 +835,13 @@ export default (globalThis.ascWords ??= {}).pl = {
   "Asc does not know when this limit resets.": "Asc nie wie, kiedy ten limit się odnowi.",
   "This thread no longer waits for a limit.": "Ten wątek nie czeka już na limit.",
   "The usage limit is used up.": "Limit użycia został wyczerpany.",
+  "Auto": "Automatycznie",
+  "Works on your computer while a second model decides which actions may run, and it can be wrong.": "Działa na komputerze, a o tym, co może wykonać, decyduje drugi model, który może się mylić.",
+  "Asc asks before every action, because your settings or your organization turn Auto off.": "Asc pyta przed każdym działaniem, bo tryb automatyczny wyłączają Twoje ustawienia lub Twoja organizacja.",
+  "Asc asks before every action, because this model does not work with Auto. Choose another model to use it.": "Asc pyta przed każdym działaniem, bo ten model nie działa w trybie automatycznym. Aby z niego skorzystać, wybierz inny model.",
+  "Asc asks before every action, because Auto needs the Windows sandbox of Codex. Set it up in Codex first.": "Asc pyta przed każdym działaniem, bo tryb automatyczny wymaga piaskownicy Codexa dla Windows. Najpierw skonfiguruj ją w Codexie.",
+  "Asc asks before every action, because Auto is not available right now. An update of the CLI can help.": "Asc pyta przed każdym działaniem, bo tryb automatyczny jest teraz niedostępny. Może pomóc aktualizacja CLI.",
+  "The reviewer says: {reason}": "Uzasadnienie oceny: {reason}",
+  "Codex stopped, because its reviewer refused too many actions.": "Codex przerwał pracę, bo sprawdzający ją model odrzucił zbyt wiele działań.",
+  "Claude Code left Auto and could not ask about every action, so Asc stopped it.": "Claude Code wyszedł z trybu automatycznego i nie mógł pytać o każde działanie, więc Asc go zatrzymał.",
 };
