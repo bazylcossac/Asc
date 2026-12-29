@@ -17,7 +17,7 @@ let languageOf: (text: string, fallback: string) => string;
 let pickVoice: (voices: Voice[], code: string, tags?: string[]) => Voice | undefined;
 let split: (text: string, code: string) => string[];
 let readButton: (thread: string, index: number, text: string) => Button[];
-let stopReading: (thread?: string) => void;
+let stopReading: (thread?: string, from?: number) => void;
 let takeSound: () => void;
 
 let voices: Voice[] = [];
@@ -234,6 +234,15 @@ describe("reading a reply aloud", () => {
       expect(reads()).toBe(false);
     }
     expect(stored.sound).toBeString();
+  });
+
+  test("stops for an edited question only when the reply goes away", () => {
+    const read = button("a", 3, POLISH);
+    read.onclick();
+    stopReading("a", 4);
+    expect(read.title).toBe("Stop reading");
+    stopReading("a", 2);
+    expect(read.title).toBe("Read aloud");
   });
 
   test("tells about a voice that fails", () => {

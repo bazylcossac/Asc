@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { joinMessages, splitQuote, withQuote } from "../../desktop/ui/quote.js";
-import { mergeSteps, takeReplies } from "../../desktop/ui/replies.js";
+import { mergeSteps, takeReplies, withEdit } from "../../desktop/ui/replies.js";
 
 const step = (detail: string, outcome = "done") => ({ action: "command", detail, outcome });
 const running = (thread: string, more: object = {}) => ({ thread, text: "", question: null, answered: [], steps: [], ...more });
@@ -56,6 +56,17 @@ describe("replies in the chat window", () => {
     takeReplies(replies, { running: [running("a", { run: "1" })] });
     expect(replies.get("a")).toBe(live);
     expect(live).toMatchObject({ run: "1", text: "Hi", sending: true });
+  });
+
+  test("an edited question covers what comes after it until the model takes it", () => {
+    const messages = [{ text: "one" }, { text: "1" }, { text: "two" }, { text: "2" }];
+    const edit = { index: 2, question: { text: "three" } };
+    const replies = new Map();
+    takeReplies(replies, { running: [running("a", { edit })] });
+    expect(withEdit(messages, replies.get("a").edit)).toEqual([{ text: "one" }, { text: "1" }, { text: "three" }]);
+    // Refused, so the old messages are back.
+    takeReplies(replies, { running: [] });
+    expect(withEdit(messages, replies.get("a")?.edit)).toBe(messages);
   });
 
   test("an older Asc reports a single one", () => {
