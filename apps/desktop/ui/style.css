@@ -393,7 +393,8 @@ button.file:not(:disabled):hover { border-color: var(--edge); background: var(--
 .message.editing .actions { margin-top: 8px; }
 .message.editing .button { min-height: 28px; }
 /* It lies in the scrolled area, so it moves with the text it belongs to. */
-.reply-button { position: absolute; z-index: 1; gap: 5px; min-height: 28px; padding: 3px 10px 3px 8px; font-size: 12px; box-shadow: 0 2px 8px #0005; animation: rise .14s var(--ease-out); --rise: 3px; }
+.reply-bar { position: absolute; z-index: 1; display: flex; gap: 4px; animation: rise .14s var(--ease-out); --rise: 3px; }
+.reply-button { gap: 5px; min-height: 28px; padding: 3px 10px 3px 8px; font-size: 12px; box-shadow: 0 2px 8px #0005; }
 button.reply-button:not(:disabled):hover { background: color-mix(in srgb, var(--panel), var(--foreground) 8%); }
 .reply-button .icon { width: 14px; height: 14px; }
 .message.found { outline: 2px solid var(--focus); outline-offset: 6px; border-radius: 8px; }
@@ -608,9 +609,9 @@ textarea:focus-visible { outline: none; }
 .divider { width: 1px; height: 15px; margin-inline: 4px; background: var(--edge); flex: none; }
 .spacer { flex: 1; }
 #attach .icon { width: 17px; height: 17px; }
-#send { width: 32px; min-height: 32px; border-radius: 50%; margin-left: 6px; color: var(--primary-text); }
-#send .icon { width: 17px; height: 17px; stroke-width: 2.1; }
-#send:disabled { color: var(--muted); background: var(--active); opacity: 1; }
+:is(#send, #side-send) { width: 32px; min-height: 32px; border-radius: 50%; margin-left: 6px; color: var(--primary-text); }
+:is(#send, #side-send) .icon { width: 17px; height: 17px; stroke-width: 2.1; }
+:is(#send, #side-send):disabled { color: var(--muted); background: var(--active); opacity: 1; }
 #cancel { flex: none; gap: 3px; min-height: 32px; margin-left: 6px; padding: 4px 13px 4px 7px; border-radius: 16px; }
 .composer:not(.dictating) :is(#discard-dictation, .wave), .composer.dictating :is(#model-trigger, #effort-trigger, #access-trigger, .divider, #attach, #recapture, .spacer, #context-trigger) { display: none; }
 .dictating #dictate { color: var(--error-bar); }
@@ -853,6 +854,27 @@ dialog::backdrop { background: #0007; }
 .message.jumped { animation: jumped 1.3s ease; }
 @keyframes jumped { 0%, 45% { box-shadow: 0 0 0 2px var(--focus); } 100% { box-shadow: 0 0 0 2px transparent; } }
 
+/* The side question stands beside the conversation, and lies over it where there is no room. */
+.workspace:has(> .side:not([hidden])) { grid-template-columns: minmax(0, 1fr) auto; }
+.workspace:has(> .side:not([hidden])) > :is(.messages, .compose-area) { grid-column: 1; }
+.side { grid-area: 1 / 2 / 3 / 3; z-index: 2; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; width: 340px; min-height: 0; padding: 6px 12px 16px; border-left: 1px solid var(--border); background: var(--background); color: var(--foreground); animation: rise .2s var(--ease-out); }
+.side h2 { font-size: 13px; font-weight: 600; }
+.side-talk { flex: 1; min-height: 0; overflow: auto; overflow-wrap: anywhere; }
+.side-talk > p + p { margin-top: 6px; }
+.side-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px 0 8px; font-size: 13px; line-height: 1.6; }
+.side-list .message.user { max-width: 90%; padding: 7px 12px; }
+.side .notice { flex: none; }
+.side .composer { flex: none; padding: 7px 7px 7px 9px; border-radius: 18px; }
+.side-field { display: flex; align-items: flex-end; }
+.side-field textarea { flex: 1; min-width: 0; min-height: 32px; padding: 5px 4px; font-size: 13px; }
+#side-stop { width: 32px; min-height: 32px; margin-left: 6px; border-radius: 50%; background: var(--active); color: var(--foreground); }
+@media (max-width: 1272px) {
+  .shell:has(.side:not([hidden])) :is(.shots, #toggle-shots) { display: none; }
+}
+/* The box below stays free, because the questions about permissions stand there. */
+@media (max-width: 1060px) {
+  .side { position: absolute; grid-area: 1 / 1 / 2 / 2; inset: 0 0 0 auto; width: min(340px, 100%); padding-bottom: 10px; border-bottom: 1px solid var(--border); box-shadow: var(--shadow); }
+}
 .shots { grid-column: 3; display: flex; flex-direction: column; width: 212px; min-height: 0; padding: 0 4px 8px 12px; border-left: 1px solid var(--border); }
 #toggle-shots { margin-right: 10px; }
 #shots-count { padding-right: 10px; font-variant-numeric: tabular-nums; }

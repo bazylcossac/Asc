@@ -862,7 +862,7 @@ impl Short {
         }
         Err(match self.may_be_lost {
             true => LOST,
-            false => "Claude Code exited early.",
+            false => "Claude Code exited early. Update the CLI and check your sign-in.",
         }
         .into())
     }
