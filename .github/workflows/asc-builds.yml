@@ -90,10 +90,23 @@ jobs:
         working-directory: apps/desktop
         run: bun run tauri build --no-bundle --target ${{ matrix.target }} -- --locked
       # These packages are signed ad hoc on macOS, so they lose its permissions with each build.
+      # On macOS hdiutil sometimes fails with "Resource busy", so packaging gets two more tries.
       - name: Package desktop
         if: env.SIGNED != 'true'
         working-directory: apps/desktop
-        run: bun run tauri bundle --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+        shell: bash
+        run: |
+          package() {
+            bun run tauri bundle --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          }
+          again() {
+            [ "$RUNNER_OS" = macOS ] || return 1
+            echo "::warning::Packaging failed, trying again."
+            rm -rf src-tauri/target/${{ matrix.target }}/release/bundle
+            sleep 20
+            package
+          }
+          package || again || again
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: env.SIGNED != 'true'
         with:
@@ -201,7 +214,19 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: bun run tauri bundle --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config src-tauri/tauri.updater.conf.json
+        shell: bash
+        run: |
+          package() {
+            bun run tauri bundle --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config src-tauri/tauri.updater.conf.json
+          }
+          again() {
+            [ "$RUNNER_OS" = macOS ] || return 1
+            echo "::warning::Packaging failed, trying again."
+            rm -rf src-tauri/target/${{ matrix.target }}/release/bundle
+            sleep 20
+            package
+          }
+          package || again || again
       - name: Check that macOS will keep the permissions after an update
         if: runner.os == 'macOS'
         working-directory: apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos
