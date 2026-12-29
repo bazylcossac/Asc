@@ -462,6 +462,8 @@ pub mod tests {
             "*.txt filter=evil diff=evil\n",
         )
         .unwrap();
+        git(&folder, &["add", ".gitattributes"]);
+        git(&folder, &["commit", "--quiet", "-m", "Attributes"]);
         for (key, value) in [
             ("core.fsmonitor", evil("fsmonitor")),
             ("core.sshCommand", evil("ssh")),
@@ -487,7 +489,7 @@ pub mod tests {
         fs::write(folder.join("a.txt"), "two\n").unwrap();
 
         let read = state(&folder).await.unwrap().unwrap();
-        assert_eq!(read.changes, 2);
+        assert_eq!(read.changes, 1);
         assert_eq!(branch(&folder).await.as_deref(), Some("main"));
         let tree = root.path().join("tree");
         add_worktree(&folder, "topic", &tree).await.unwrap();

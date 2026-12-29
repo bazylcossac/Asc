@@ -10,6 +10,8 @@ import { setupFollowup, updateFollowup } from "./followup.js";
 import { language, locale, t, told } from "./i18n.js";
 import { closeMenu, openMenu } from "./menu.js";
 import { adding, addFiles, canAttach, discardFiles, draftChips, fileList, setupFiles, takeAccess } from "./files.js";
+import { draftFor, emptyDraft, folderLabels, groupState, removeGroup, shownGroups, startOf } from "./folders.js";
+import { renderGit, setupGit } from "./git.js";
 import { fit, fold, folded, handOff, hide, overlay, showStatus, useGlass } from "./overlay.js";
 import { coverOf, hidePeek, peekOn } from "./peek.js";
 import { renderTriggers, setupPicker } from "./picker.js";
@@ -120,7 +122,7 @@ function choiceOf(id) {
 }
 
 function draft(id = active) {
-  if (!drafts.has(id)) drafts.set(id, { text: "", images: [], files: [], ...choiceOf(id) });
+  if (!drafts.has(id)) drafts.set(id, emptyDraft(choiceOf(id)));
   return drafts.get(id);
 }
 
@@ -190,6 +192,34 @@ setupAccess({
   },
 });
 setHistoryUsage((key) => usage[key] || {});
+
+/** The folder of a new thread that has not begun. A thread that only chats has none. */
+const newFolder = () => !currentThread() && accessOf() !== "chat" && draft().project;
+
+/** The same provider, model and access as in the open thread, in a folder that a button chose. */
+function startWith(project) {
+  const { provider, access } = currentThread();
+  const { model, effort } = draft();
+  return { provider, model, effort, access, project };
+}
+
+/**
+ * Opens a new thread that begins in a folder. It never uses `pending`, so "New thread", a capture
+ * and the quick chat stay without one.
+ */
+function startIn(start) {
+  const isUnsent = (id) => !reply(id) && !conversations.some((thread) => thread.id === id);
+  const id = draftFor(drafts, start.project, isUnsent) || crypto.randomUUID();
+  if (!drafts.has(id)) drafts.set(id, emptyDraft({ ...start, picked: Date.now() }));
+  choose(id);
+}
+
+setupGit({
+  state: () => ({ thread: currentThread(), draft: newFolder(), running: !!reply() }),
+  start: (project) => startIn(startWith(project)),
+  beside: (project) => ask("open_beside", { start: startWith(project) }).catch(showError),
+  error: showError,
+});
 
 function showError(error = "") {
   const notice = find("#error");
@@ -341,7 +371,7 @@ function updatePreview() {
 find("#target-thread").onchange = (event) => {
   const thread = conversations.find(item => String(item.id) === event.target.value);
   if (!thread) return;
-  drafts.set(thread.id, { ...draft(), ...threadChoice(thread), picked: undefined });
+  drafts.set(thread.id, { ...draft(), ...threadChoice(thread), picked: undefined, project: undefined });
   drafts.delete(active);
   choose(thread.id);
 };
@@ -396,8 +426,10 @@ function updateSend() {
   showQuestion(here?.question, {
     answer: (id, answers) => ask("answer_question", { id, answers }),
     stop: stopReply,
+    folder: (id) => ask("pick_folder", { id }),
   });
   updateFollowup();
+  renderGit();
 }
 
 function stopReply() {
@@ -592,6 +624,11 @@ function threadRow(thread, hit) {
     count.title = t("Queued messages");
     details.append(count);
   }
+  if (thread.project?.worktree && thread.project.branch) {
+    const branch = node("small", "thread-branch", icon("branch"), node("span", "", thread.project.branch));
+    branch.title = t("Worktree on the branch {branch}", { branch: thread.project.branch });
+    details.append(branch);
+  }
   details.append(time);
   button.append(cover, title, details);
   if (hit) button.append(node("small", "thread-snippet", hit.snippet));
@@ -626,15 +663,55 @@ function waitForSnoozed() {
 }
 
 function snoozedHeading(count, open) {
-  const button = node("button", "group-label", `${t("Snoozed")} (${count})`, icon("next"));
+  const button = node("button", "group-label snoozed-label", `${t("Snoozed")} (${count})`, icon("next"));
   button.type = "button";
   button.setAttribute("aria-expanded", String(open));
   button.onclick = (event) => {
     showSnoozed = !open;
     renderThreads();
-    if (!event.detail) find("button.group-label")?.focus();
+    if (!event.detail) find(".snoozed-label")?.focus();
   };
   return button;
+}
+
+/** Which groups are folded, and when the user removed one. This stays on the computer. */
+const savedGroups = (key, none) => {
+  try {
+    return JSON.parse(localStorage.getItem(key)) || none;
+  } catch {
+    return none;
+  }
+};
+
+function folderHeading(folder, label, threads, open) {
+  const state = open ? undefined : groupState(threads.map(([thread]) => threadState(thread)));
+  const button = node("button", "group-label", icon("folder"), node("span", "", `${label} (${threads.length})`), ...(state ? [node("small", state[0], state[1])] : []), icon("next"));
+  button.type = "button";
+  button.title = folder;
+  button.setAttribute("aria-expanded", String(open));
+  const heading = node("div", "folder-group", button);
+  const focus = () => [...document.querySelectorAll(".folder-group")].find((item) => item.dataset.folder === folder)?.firstChild.focus();
+  heading.dataset.folder = folder;
+  button.onclick = (event) => {
+    const folded = savedGroups("foldedGroups", []).filter((item) => item !== folder);
+    localStorage.setItem("foldedGroups", JSON.stringify(open ? [...folded, folder] : folded));
+    renderThreads();
+    if (!event.detail) focus();
+  };
+  const removeIt = (event) => {
+    localStorage.setItem("removedGroups", JSON.stringify(removeGroup(conversations, savedGroups("removedGroups", {}), folder, now())));
+    renderThreads();
+    if (!event?.detail) find(".thread, .group-label")?.focus();
+  };
+  const remove = node("button", "icon-button", icon("close"));
+  remove.type = "button";
+  setLabel(remove, t("Remove group. Its threads go back to the list and keep their folder."));
+  remove.onclick = removeIt;
+  heading.append(remove);
+  const menu = (event) => openMenu(event, button, [{ icon: "close", label: t("Remove group"), note: t("Threads stay"), run: removeIt }], focus);
+  heading.addEventListener("contextmenu", menu);
+  if (apple) heading.addEventListener("keydown", (event) => { if (event.shiftKey && event.key === "F10") menu(event); });
+  return heading;
 }
 
 /** What the last search found in messages. The pages have only the titles. */
@@ -696,6 +773,10 @@ function renderThreads() {
   const listed = new Map([t("Pinned"), ...groups.map(([label]) => label)].map((label) => [label, []]));
   let count = 0;
   const snoozed = [];
+  const removed = savedGroups("removedGroups", {});
+  const folded = savedGroups("foldedGroups", []);
+  const withGroup = shownGroups(conversations, removed);
+  const folders = new Map();
   for (const thread of [...conversations].sort((a, b) => usedAt(b) - usedAt(a))) {
     if (imagesOnly && !thread.imageCount) continue;
     const hit = query ? found.hits.get(thread.id) : undefined;
@@ -705,6 +786,12 @@ function renderThreads() {
       snoozed.push([thread, hit]);
       continue;
     }
+    const folder = thread.project?.folder;
+    if (!thread.pinned && withGroup.has(folder)) {
+      if (!folders.has(folder)) folders.set(folder, []);
+      folders.get(folder).push([thread, hit]);
+      continue;
+    }
     const days = daysAgo(usedAt(thread));
     const label = thread.pinned ? t("Pinned") : groups.find(([, fits]) => fits(days))[0];
     listed.get(label).push([thread, hit]);
@@ -712,12 +799,27 @@ function renderThreads() {
   // The row under the card is about to be replaced.
   hidePeek();
   let room = limit;
-  const items = [...listed].flatMap(([label, threads]) => {
+  let hidden = 0;
+  const rowsOf = (threads) => {
     const shown = threads.slice(0, room);
     room -= shown.length;
-    return shown.length ? [node("div", "group-label", label), ...shown.map(([thread, hit]) => row(thread, hit))] : [];
-  });
-  const hidden = count - snoozed.length - (limit - room);
+    hidden += threads.length - shown.length;
+    return shown.map(([thread, hit]) => row(thread, hit));
+  };
+  const section = ([label, threads]) => {
+    const shown = rowsOf(threads);
+    return shown.length ? [node("div", "group-label", label), ...shown] : [];
+  };
+  const names = folderLabels([...folders.keys()]);
+  const [pinned, ...dated] = listed;
+  const items = [
+    ...section(pinned),
+    ...[...folders].flatMap(([folder, threads]) => {
+      const open = !!query || imagesOnly || !folded.includes(folder);
+      return [folderHeading(folder, names.get(folder), threads, open), ...(open ? rowsOf(threads) : [])];
+    }),
+    ...dated.flatMap(section),
+  ];
   if (hidden) items.push(moreRows(hidden));
   // A search shows what it found, also among the snoozed threads.
   const open = showSnoozed || !!query;
@@ -771,7 +873,24 @@ find("#rename-form").onsubmit = (event) => {
 };
 
 const deleteDialog = find("#delete-dialog");
-function confirmDelete(thread) {
+/** A worktree with work that exists nowhere else always stays. */
+function showWorktrees(worktrees) {
+  const list = (saved) => worktrees.filter((item) => item.saved === saved).map(({ path }) => path).join("\n");
+  const [clean, kept] = [list(true), list(false)];
+  const box = find("#clean-worktrees");
+  box.hidden = !clean;
+  box.querySelector("input").checked = false;
+  box.querySelector("span").textContent = t("Also remove its worktree {path}. The branch stays, and files that Git ignores are deleted.", { path: clean });
+  find("#kept-worktrees").hidden = !kept;
+  find("#kept-worktrees").textContent = t("Its worktree has work that is saved nowhere else, so it stays in {path}", { path: kept });
+  ascThemes.guard(worktrees.length > 0, "delete");
+}
+deleteDialog.addEventListener("close", () => ascThemes.guard(false, "delete"));
+
+async function confirmDelete(thread) {
+  const worktrees = thread.project ? await ask("thread_worktrees", { id: thread.id }).catch((error) => (showError(error), [])) : [];
+  if (deleteDialog.open) return;
+  showWorktrees(worktrees);
   const { title, imageCount: count, fileCount } = thread;
   find("#delete-note").textContent = fileCount
     ? t("“{title}” with its screenshots and files will be removed from this computer. You cannot undo this.", { title })
@@ -779,9 +898,10 @@ function confirmDelete(thread) {
     ? t("“{title}” and its {count} screenshots will be removed from this computer. You cannot undo this.", { title, count })
     : t("“{title}” will be removed from this computer. You cannot undo this.", { title });
   find("#delete-thread").onclick = async () => {
+    const cleanWorktrees = find("#clean-worktrees input").checked;
     deleteDialog.close();
     try {
-      await ask("delete_thread", { id: thread.id });
+      await ask("delete_thread", { id: thread.id, ...(cleanWorktrees && { cleanWorktrees }) });
     } catch (error) {
       showError(error);
     }
@@ -1051,6 +1171,7 @@ function addAll(files) {
 async function takeCapture() {
   const capture = await ask("take_capture");
   const requested = overlay && await ask("overlay_requested");
+  const start = overlay && await ask("take_handoff");
   if (capture) {
     closeMenu();
     for (const modal of document.querySelectorAll("dialog[open]")) modal.close();
@@ -1065,8 +1186,13 @@ async function takeCapture() {
     updateComposer();
     prompt.focus();
   }
+  if (start) {
+    closeMenu();
+    for (const modal of document.querySelectorAll("dialog[open]")) modal.close();
+    startIn(start);
+  }
   if (requested) {
-    if (!capture && !reply()?.question && askedHere().length) choose(askedHere()[0].id);
+    if (!capture && !start && !reply()?.question && askedHere().length) choose(askedHere()[0].id);
     syncLook();
     useGlass();
     fold(false);
@@ -1082,9 +1208,10 @@ async function takeHandoff() {
   if (!handoff) return;
   if (handoff.settings) return openSettings(handoff.settings);
   await refresh();
-  const id = conversations.some((thread) => thread.id === handoff.id) ? handoff.id : pending;
-  const { text, quote, images, files } = handoff.draft;
-  if (text || quote || images.length || files.length) {
+  const { text, quote, images, files, project } = handoff.draft;
+  const known = conversations.some((thread) => thread.id === handoff.id);
+  const id = known || project ? handoff.id : pending;
+  if (text || quote || images.length || files.length || (project && !known)) {
     dropDraft(id);
     drafts.set(id, { ...handoff.draft, picked: Date.now() });
   }
@@ -1112,9 +1239,10 @@ async function send(event) {
   const { text, images, files, quote } = current;
   const fileIds = files.map((file) => file.id);
   const key = currentProvider();
-  const { model, effort, picked } = current;
+  const { model, effort, picked, project } = current;
+  const folder = newFolder();
   const access = accessOf();
-  drafts.set(id, { text: "", images: [], files: [], provider: key, model, effort, picked, access });
+  drafts.set(id, { text: "", images: [], files: [], provider: key, model, effort, picked, access, project });
   showError();
   asked.add(id);
   // While a reply runs, Asc puts the message in the queue. This page then has no reply of its own.
@@ -1127,7 +1255,7 @@ async function send(event) {
   toBottom();
 
   try {
-    await ask("send_message", { conversationId: id, request: { provider: key, text: withQuote(quote, text), images, ...(fileIds.length && { files: fileIds }), model, effort, ...(canAct && { access }) } });
+    await ask("send_message", { conversationId: id, request: { provider: key, text: withQuote(quote, text), images, ...(fileIds.length && { files: fileIds }), model, effort, ...(canAct && { access }), ...(folder && { project: startOf(folder, text) }) } });
   } catch (error) {
     await refresh().catch(() => {});
     const thread = conversations.find((entry) => entry.id === id);
@@ -1135,7 +1263,8 @@ async function send(event) {
     const last = thread?.failed && (await ask("read_thread", { id }).catch(() => [])).findLast(({ role }) => role === "user");
     const kept = last && last.text === withQuote(quote, text).trim() && String((last.files || []).map((file) => file.id)) === String(fileIds);
     if (!kept) Object.assign(draft(id), joinMessages({ text, images, files, quote }, draft(id)));
-    if (!thread) {
+    // One with a folder keeps its place, or the next new thread would get the folder.
+    if (!thread && !project) {
       const next = draft(pending);
       if (next.text || next.images.length || next.files.length) unsent.push(id);
       else {
@@ -1261,6 +1390,15 @@ if (overlay) {
     }
   };
   setLabel(find("#recapture"), t("Add another region to this thread"));
+  // The next chat in this card is an ordinary one again.
+  await event.listen("asc:hidden", ({ payload }) => {
+    if (payload !== nativeWindow.label || currentThread() || reply() || !draft().project) return;
+    const { text, quote, images, files } = draft();
+    const next = draft(pending);
+    if (!next.text && !next.images.length && !next.files.length) Object.assign(next, { text, quote, images, files });
+    drafts.delete(active);
+    choose(pending);
+  });
 }
 
 let drawing = 0;

@@ -507,9 +507,9 @@ async fn new_worktree(
 }
 
 /// Opens the folder dialog of the system for the card, after the user's click. Closing the
-/// dialog leaves the card as it was.
+/// dialog leaves the card as it was, and the answer is then `false`.
 #[tauri::command]
-pub async fn pick_folder(window: WebviewWindow, id: Uuid) -> Result<(), String> {
+pub async fn pick_folder(window: WebviewWindow, id: Uuid) -> Result<bool, String> {
     require_chat(&window)?;
     let run = window.state::<RunState>();
     if !run.asks_for_folder(id) {
@@ -521,12 +521,13 @@ pub async fn pick_folder(window: WebviewWindow, id: Uuid) -> Result<(), String> 
         let _ = sender.send(folder);
     });
     let Some(folder) = receiver.await.ok().flatten() else {
-        return Ok(());
+        return Ok(false);
     };
     let folder = folder.into_path().map_err(|error| error.to_string())?;
     let folder = resolve(&folder.to_string_lossy(), Path::new(""));
     let folder = folder.ok_or("Asc cannot use this folder.")?;
-    run.answer(id, Some(vec![vec![folder.to_string_lossy().into_owned()]]))
+    let answer = folder.to_string_lossy().into_owned();
+    run.answer(id, Some(vec![vec![answer]])).map(|()| true)
 }
 
 /// Looks at the branch again. The windows get it with the list of threads when it changed.
