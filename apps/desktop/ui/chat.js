@@ -6,6 +6,8 @@ import { newChoice, pickHolds, rememberChoice, threadChoice } from "./defaults.j
 import { copyButton, growingMarkdown, markdown } from "./markdown.js";
 import { dictating, finishDictation, leaveDictation, setupDictation, toggleDictation } from "./dictation.js";
 import { language, locale, t, told } from "./i18n.js";
+import { setupFolders } from "./folders.js";
+import { updateList } from "./thread-list.js";
 import { closeMenu, openMenu } from "./menu.js";
 import { fit, fold, folded, handOff, hide, overlay, showStatus, useGlass } from "./overlay.js";
 import { coverOf, hidePeek, peekOn } from "./peek.js";
@@ -441,6 +443,19 @@ function returnLabel(seconds) {
   return formatTime(time, { ...(today ? {} : { weekday: "short" }), hour: "2-digit", minute: "2-digit" });
 }
 
+const folders = setupFolders({
+  render: renderThreads, showError, confirm: confirmRemoval,
+  async save(change) {
+    await ask("edit_folder", { change });
+    if (change.kind === "create" && !change.thread) {
+      search.value = "";
+      imagesOnly = false;
+      find("#images-only").setAttribute("aria-pressed", "false");
+    }
+    await refresh();
+  },
+});
+
 function threadMenu(event, thread) {
   // A reply in progress belongs to a thread that has to stay in sight.
   const running = !!reply(thread.id);
@@ -448,6 +463,7 @@ function threadMenu(event, thread) {
   openMenu(event, event.currentTarget, [
     { icon: "pin", label: thread.pinned ? t("Unpin") : t("Pin"), run: () => editThread({ pinned: !thread.pinned }, thread.id) },
     { icon: "rename", label: t("Rename…"), run: () => renameThread(thread) },
+    ...(!find("#new-folder").hidden ? [folders.menu(thread)] : []),
     ...(asleep(thread) ? [{ icon: "up", label: t("Wake now"), run: () => editThread({ snoozeHours: 0 }, thread.id) }] : []),
     {
       icon: "snooze",
@@ -501,6 +517,8 @@ function threadRow(thread, hit) {
     if (!event.detail) find(`.thread-pin[data-thread="${thread.id}"]`)?.focus();
   };
   const row = node("div", "thread-row", button, pin);
+  row.dataset.key = thread.id;
+  if (thread.folderId) row.dataset.folder = thread.folderId;
   row.addEventListener("contextmenu", (event) => threadMenu(event, thread));
   // Windows opens the menu for this shortcut on its own.
   if (apple) row.addEventListener("keydown", (event) => { if (event.shiftKey && event.key === "F10") threadMenu(event, thread); });
@@ -521,6 +539,7 @@ function waitForSnoozed() {
 function snoozedHeading(count, open) {
   const button = node("button", "group-label", `${t("Snoozed")} (${count})`, icon("next"));
   button.type = "button";
+  button.dataset.key = "snoozed";
   button.setAttribute("aria-expanded", String(open));
   button.onclick = (event) => {
     showSnoozed = !open;
@@ -553,6 +572,7 @@ let limit = MORE_ROWS;
 function moreRows(hidden) {
   const button = node("button", "option-more", `${t("Show more")} (${hidden})`);
   button.type = "button";
+  button.dataset.key = "more";
   button.onclick = () => {
     limit += MORE_ROWS;
     renderThreads();
@@ -571,6 +591,7 @@ function showLast() {
   row.onclick = () => choose(last.id);
 }
 
+let lastFilter;
 function renderThreads() {
   const query = search.value.trim().toLocaleLowerCase();
   // The list stays as it is until the messages have been searched.
@@ -587,6 +608,7 @@ function renderThreads() {
     return item.node;
   };
   const listed = new Map([t("Pinned"), ...groups.map(([label]) => label)].map((label) => [label, []]));
+  const byFolder = new Map(folders.list.map(({ id }) => [id, []]));
   let count = 0;
   const snoozed = [];
   for (const thread of [...conversations].sort((a, b) => usedAt(b) - usedAt(a))) {
@@ -598,30 +620,58 @@ function renderThreads() {
       snoozed.push([thread, hit]);
       continue;
     }
+    if (byFolder.has(thread.folderId)) {
+      byFolder.get(thread.folderId).push([thread, hit]);
+      continue;
+    }
     const days = daysAgo(usedAt(thread));
     const label = thread.pinned ? t("Pinned") : groups.find(([, fits]) => fits(days))[0];
     listed.get(label).push([thread, hit]);
   }
   // The row under the card is about to be replaced.
   hidePeek();
+  const items = [];
+  const appendRows = (threads) => {
+    for (const [thread, hit] of threads) items.push(row(thread, hit));
+  };
   let room = limit;
-  const items = [...listed].flatMap(([label, threads]) => {
+  let hidden = 0;
+  function appendDays(label, threads) {
     const shown = threads.slice(0, room);
     room -= shown.length;
-    return shown.length ? [node("div", "group-label", label), ...shown.map(([thread, hit]) => row(thread, hit))] : [];
-  });
-  const hidden = count - snoozed.length - (limit - room);
+    hidden += threads.length - shown.length;
+    if (!shown.length) return;
+    const heading = node("div", "group-label", label);
+    heading.dataset.key = "day-" + label;
+    items.push(heading);
+    appendRows(shown);
+  }
+  appendDays(t("Pinned"), listed.get(t("Pinned")));
+  const filter = JSON.stringify([query, imagesOnly]);
+  if (lastFilter !== filter) folders.filter(query || imagesOnly);
+  for (const folder of folders.list) {
+    const threads = byFolder.get(folder.id);
+    if ((query || imagesOnly) && !threads.length) continue;
+    const open = folders.isOpen(folder.id);
+    items.push(folders.heading(folder, threads.length, open));
+    if (!open) continue;
+    // Keep a folder's pins at its top without duplicating them among global pins.
+    threads.sort(([a], [b]) => Number(b.pinned) - Number(a.pinned));
+    appendRows(threads.slice(0, limit));
+    if (threads.length > limit) {
+      const more = moreRows(threads.length - limit);
+      more.dataset.key = "more-" + folder.id;
+      items.push(more);
+    }
+  }
+  for (const [label] of groups) appendDays(label, listed.get(label));
   if (hidden) items.push(moreRows(hidden));
   // A search shows what it found, also among the snoozed threads.
   const open = showSnoozed || !!query;
   if (snoozed.length) items.push(snoozedHeading(snoozed.length, open), ...(open ? snoozed.map(([thread, hit]) => row(thread, hit)) : []));
   rows = next;
-  // Moving a row takes the focus away from it, so only the changed ones move.
-  const stays = new Set(items);
-  for (const child of [...nav.children]) if (!stays.has(child)) child.remove();
-  for (const [index, item] of items.entries()) {
-    if (nav.children[index] !== item) nav.insertBefore(item, nav.children[index] || null);
-  }
+  updateList(nav, items, lastFilter === filter);
+  lastFilter = filter;
   waitForSnoozed();
   showLast();
   find("#results-label").textContent = query ? `${t("Results")} (${count})` : imagesOnly ? t("With screenshots") : t("Threads");
@@ -664,21 +714,29 @@ find("#rename-form").onsubmit = (event) => {
 };
 
 const deleteDialog = find("#delete-dialog");
+function confirmRemoval(title, note, remove) {
+  find("#delete-title").textContent = title;
+  find("#delete-note").textContent = note;
+  find("#delete-thread").onclick = () => {
+    deleteDialog.close();
+    remove();
+  };
+  deleteDialog.showModal();
+}
+
 function confirmDelete(thread) {
   const { title, imageCount: count } = thread;
-  find("#delete-note").textContent = count
+  const note = count
     ? t("“{title}” and its {count} screenshots will be removed from this computer. You cannot undo this.", { title, count })
     : t("“{title}” will be removed from this computer. You cannot undo this.", { title });
-  find("#delete-thread").onclick = async () => {
-    deleteDialog.close();
+  confirmRemoval(t("Delete thread?"), note, async () => {
     try {
       await ask("delete_thread", { id: thread.id });
     } catch (error) {
       showError(error);
     }
     await refresh().catch(showError);
-  };
-  deleteDialog.showModal();
+  });
 }
 find("#keep-thread").onclick = () => deleteDialog.close();
 
@@ -854,6 +912,7 @@ async function refresh() {
   const state = await ask("snapshot", { thread });
   if (sequence !== snapshotSequence) return;
   conversations = state.data.conversations;
+  folders.set(state.data.folders);
   // Asc gives this title to a thread that began without a question.
   for (const thread of conversations) if (thread.title === "Screenshot") thread.title = t(thread.title);
   usage = state.data.usage;
@@ -1042,7 +1101,7 @@ search.addEventListener("keydown", (event) => {
     // Focus moves to the message field, which would receive this key as a new line.
     event.preventDefault();
     // The list may still wait for the last letters.
-    void Promise.resolve(searching).then(() => find(".thread")?.click());
+    void Promise.resolve(searching).then(() => find("#threads .thread")?.click());
   }
   if (event.key === "Escape") {
     search.value = "";

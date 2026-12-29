@@ -5,7 +5,7 @@
 
 use crate::{
     access::Access,
-    store::{Conversation, Data, Message, Provider, Settings},
+    store::{Conversation, Data, Folder, Message, Provider, Settings},
 };
 use serde::Serialize;
 use uuid::Uuid;
@@ -23,6 +23,7 @@ pub struct Entry {
     id: Uuid,
     title: String,
     pinned: bool,
+    folder_id: Option<Uuid>,
     provider: Provider,
     access: Access,
     model: Option<String>,
@@ -54,6 +55,7 @@ impl From<&Conversation> for Entry {
             id: thread.id,
             title: thread.title.clone(),
             pinned: thread.pinned,
+            folder_id: thread.folder_id,
             provider: thread.provider,
             access: thread.access,
             model: thread.model.clone(),
@@ -104,6 +106,7 @@ pub struct Usage {
 pub struct Overview {
     settings: Settings,
     conversations: Vec<Entry>,
+    folders: Vec<Folder>,
     usage: Usage,
 }
 
@@ -121,6 +124,7 @@ impl From<&Data> for Overview {
         }
         Self {
             settings: data.settings.clone(),
+            folders: data.folders.clone(),
             conversations: data.conversations.iter().map(Entry::from).collect(),
             usage,
         }

@@ -236,6 +236,19 @@ function renderContext() {
   find("#context-popup").replaceChildren(...parts);
 }
 
+function effortBars(level) {
+  const count = { minimal: 1, low: 1, medium: 2, high: 3, xhigh: 4, max: 4 }[level] || 0;
+  const bars = node("span", "effort-bars");
+  bars.setAttribute("aria-hidden", "true");
+  for (let i = 1; i <= 4; i++) {
+    const bar = node("i");
+    bar.style.height = `${i * 3}px`;
+    if (i > count) bar.style.opacity = ".27";
+    bars.append(bar);
+  }
+  return bars;
+}
+
 export function renderTriggers() {
   const { provider, model, effort } = host.choice();
   const current = modelOf(provider, model);
@@ -243,7 +256,7 @@ export function renderTriggers() {
   const efforts = find("#effort-trigger");
   efforts.hidden = !current?.efforts.length;
   const level = effort || current?.defaultEffort;
-  efforts.replaceChildren(node("span", "", level ? effortName(level) : t("Effort")), icon("down"));
+  efforts.replaceChildren(effortBars(level), node("span", "", level ? effortName(level) : t("Effort")), icon("down"));
   const percent = contextPercent(sumUsage(host.messages()).last);
   const ring = find("#context-trigger");
   ring.style.setProperty("--used", percent === null ? 0 : Math.max(2, percent));

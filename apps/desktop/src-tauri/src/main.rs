@@ -95,8 +95,9 @@ struct Snapshot {
     /// New threads here can work on the computer. Those from the browser only chat.
     can_act: bool,
     shortcut_error: Option<String>,
-    /// This system can capture when a single key is held.
+    /// This session can detect held modifiers globally.
     can_hold: bool,
+    hold_error: Option<String>,
     /// This system can turn speech into text.
     can_dictate: bool,
     /// This system can draw the overlay as Liquid Glass.
@@ -140,7 +141,8 @@ fn state_for(app: &AppHandle, label: &str, thread: Option<uuid::Uuid>) -> Result
             .lock()
             .map_err(|error| error.to_string())?
             .clone(),
-        can_hold: hold::SUPPORTED,
+        can_hold: hold::supported(app),
+        hold_error: hold::error(app),
         can_dictate: dictation::SUPPORTED,
         glass: glass::supported(),
         screens: overlay::screens(app),
@@ -172,38 +174,70 @@ fn set_shortcut(app: AppHandle, shortcut: String) -> Result<Settings, String> {
     let status = app.state::<ShortcutStatus>();
     let mut registration = status.0.lock().map_err(|error| error.to_string())?;
     let store = app.state::<Store>();
-    let previous: Shortcut = store
-        .settings()?
+    let settings = store.settings()?;
+    if settings.hold_keys.parse::<Shortcut>().ok() == Some(replacement) {
+        return Err(hold::CONFLICT.into());
+    }
+    let previous: Shortcut = settings
         .shortcut
         .parse()
         .map_err(|_| "Invalid saved shortcut.")?;
-    let had_registration = registration.is_none();
-    if replacement == previous && had_registration {
-        return store.settings();
+    if replacement == previous && registration.is_none() {
+        return Ok(settings);
+    }
+    replace_registration(
+        &app,
+        Some(previous),
+        Some(replacement),
+        &mut registration,
+        || {
+            store.update(|data| {
+                data.settings.shortcut = shortcut;
+                Ok(data.settings.clone())
+            })
+        },
+    )
+}
+
+/// Keep the old binding if registration or persistence fails. A modifier-only
+/// hold, or a disabled hold, has no system shortcut to register.
+fn replace_registration<T>(
+    app: &AppHandle,
+    previous: Option<Shortcut>,
+    replacement: Option<Shortcut>,
+    error: &mut Option<String>,
+    save: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    let previous = previous.filter(|_| error.is_none());
+    if previous == replacement {
+        let value = save()?;
+        *error = None;
+        return Ok(value);
     }
     let manager = app.global_shortcut();
-    manager
-        .register(replacement)
-        .map_err(|error| format!("Could not register shortcut: {error}"))?;
-    if had_registration {
+    if let Some(replacement) = replacement {
+        manager
+            .register(replacement)
+            .map_err(|error| format!("Could not register shortcut: {error}"))?;
+    }
+    if let Some(previous) = previous {
         if let Err(error) = manager.unregister(previous) {
-            let _ = manager.unregister(replacement);
+            if let Some(replacement) = replacement {
+                let _ = manager.unregister(replacement);
+            }
             return Err(error.to_string());
         }
     }
-    let result = store.update(|data| {
-        data.settings.shortcut = shortcut;
-        Ok(data.settings.clone())
-    });
+    let result = save();
     if result.is_err() {
-        let _ = manager.unregister(replacement);
-        if had_registration {
-            if let Err(error) = manager.register(previous) {
-                *registration = Some(error.to_string());
-            }
+        if let Some(replacement) = replacement {
+            let _ = manager.unregister(replacement);
+        }
+        if let Some(previous) = previous {
+            *error = manager.register(previous).err().map(|e| e.to_string());
         }
     } else {
-        *registration = None;
+        *error = None;
     }
     result
 }
@@ -223,7 +257,7 @@ fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
             .map(|error| error.to_string())
     };
     app.manage(ShortcutStatus(Mutex::new(shortcut_error)));
-    hold::start(app.handle(), settings.hold_delay);
+    hold::start(app.handle(), &settings);
     escape::keyboard::watch(app.handle());
 
     #[cfg(target_os = "macos")]
@@ -333,7 +367,9 @@ fn main() {
                 .with_handler(|app, shortcut, event| {
                     if escape::is_key(shortcut) {
                         escape::pressed(app, event.state);
-                    } else if event.state == ShortcutState::Pressed {
+                    } else if !hold::handle(app, shortcut, event.state)
+                        && event.state == ShortcutState::Pressed
+                    {
                         capture::start(app.clone());
                     }
                 })
@@ -349,6 +385,14 @@ fn main() {
     let app = builder
         .setup(move |app| setup(app, updated))
         .on_window_event(|window, event| {
+            if window.label() == "main"
+                && matches!(
+                    event,
+                    tauri::WindowEvent::Focused(false) | tauri::WindowEvent::Destroyed
+                )
+            {
+                hold::set_recording(window.app_handle(), false);
+            }
             if let tauri::WindowEvent::Focused(_) = event {
                 escape::sync(window.app_handle());
             }
@@ -388,6 +432,7 @@ fn main() {
             app_icon::set_app_icon,
             set_shortcut,
             hold::set_hold,
+            hold::record_shortcut,
             language::set_language,
             capture::begin_capture,
             #[cfg(target_os = "linux")]
@@ -418,6 +463,7 @@ fn main() {
             chat::read_thread,
             chat::search_threads,
             chat::edit_thread,
+            chat::edit_folder,
             chat::delete_thread,
             retention::count_old_threads,
             retention::set_keep_days,

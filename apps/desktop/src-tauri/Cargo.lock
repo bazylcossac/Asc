@@ -96,6 +96,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winreg",
+ "x11rb",
  "xcap",
 ]
 

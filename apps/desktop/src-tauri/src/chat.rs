@@ -2,7 +2,7 @@ use crate::{
     access::{resolve, Access, Origin, Outcome, Step},
     capture, claude, codex, overlay,
     questions::{is_complete, Answered, Answers, Pending, Question},
-    store::{now, one_or_many, Conversation, Message, Provider, Store},
+    store::{now, one_or_many, Conversation, FolderChange, Message, Provider, Store},
     suggestions::Suggesting,
     threads, titles,
     usage::{Status, Usage},
@@ -550,6 +550,18 @@ pub fn change(
     app.state::<Store>()
         .edit_thread(id, title, pinned, snooze_hours)?;
     // The desktop window, the overlay and the dashboard list the same threads.
+    let _ = app.emit("asc:conversations-changed", ());
+    Ok(())
+}
+
+#[tauri::command(async)]
+pub fn edit_folder(window: WebviewWindow, change: FolderChange) -> Result<(), String> {
+    require_chat(&window)?;
+    organize(window.app_handle(), change)
+}
+
+pub fn organize(app: &AppHandle, change: FolderChange) -> Result<(), String> {
+    app.state::<Store>().update(|data| data.organize(change))?;
     let _ = app.emit("asc:conversations-changed", ());
     Ok(())
 }

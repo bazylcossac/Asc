@@ -172,6 +172,28 @@ describe("the chat of the connector", () => {
     expect((await snapshot()).data.conversations).toEqual([]);
   });
 
+  test("folders persist and moving or deleting a folder preserves the chat", async () => {
+    const { root, chat, id: thread, send, snapshot } = await make();
+    await send();
+    const edit = (change: object) => chat.run("edit_folder", { change });
+    await edit({ kind: "create", name: " Work ", thread });
+    const { id } = (await snapshot()).data.folders[0];
+    expect((await openStore(root)).find(thread)?.folderId).toBe(id);
+    await expect(edit({ kind: "create", name: "work" })).rejects.toThrow("already exists");
+    await expect(edit({ kind: "create", name: "  " })).rejects.toThrow("1–60");
+    await edit({ kind: "rename", id, name: "Projects" });
+    await edit({ kind: "move", thread, folder: null });
+    expect((await snapshot()).data.conversations[0].folderId).toBeNull();
+    expect((await openStore(root)).folders).toEqual([{ id, name: "Projects" }]);
+    await edit({ kind: "move", thread, folder: id });
+    await edit({ kind: "delete", id });
+    await expect(edit({ kind: "move", thread, folder: id })).rejects.toThrow("not found");
+    const saved = await openStore(root);
+    expect(saved.folders).toEqual([]);
+    expect(saved.find(thread)?.folderId).toBeNull();
+    expect(saved.find(thread)?.messages).toHaveLength(2);
+  });
+
   test("names of models cannot be read as flags", () => {
     expect(readChoice("claude-opus-5-6[1m]")).toBe("claude-opus-5-6[1m]");
     expect(readChoice(null)).toBeNull();

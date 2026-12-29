@@ -14,6 +14,9 @@
   <body>
     <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute">
       <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2.5"/><path d="M9 3v18m8-12-3 3 3 3"/></symbol>
+      <symbol id="i-folder" viewBox="0 0 24 24"><path d="M2.5 6a2 2 0 0 1 2-2H10l2.5 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2z"/></symbol>
+      <symbol id="i-folder-add" viewBox="0 0 24 24"><use href="#i-folder"/><path d="M12 10.5v6M9 13.5h6"/></symbol>
+      <symbol id="i-dots" viewBox="0 0 24 24"><path stroke-width="3" d="M5 12h.1M12 12h.1M19 12h.1"/></symbol>
       <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6M10 14l1-4 8-8 3 3-8 8z"/></symbol>
       <symbol id="i-search" viewBox="0 0 24 24"><path d="M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 0 1 15 0ZM16 16l5 5"/></symbol>
       <symbol id="i-picture" viewBox="0 0 24 24"><path d="M5 3h14q2 0 2 2v14q0 2-2 2H5q-2 0-2-2V5q0-2 2-2ZM3 17l5-5 4 4 4-5 5 5M16 8a1 1 0 1 1-2 0 1 1 0 0 1 2 0"/></symbol>
@@ -84,6 +87,7 @@
           <label class="side-row search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input id="search" type="search" placeholder="Search threads" aria-label="Search threads"><kbd data-key="K">Ctrl K</kbd></label>
           <div class="history">
             <div class="section-title"><span id="results-label">Threads</span>
+              <button id="new-folder" class="icon-button" type="button" aria-label="New folder" title="New folder"><svg class="icon" aria-hidden="true"><use href="#i-folder-add"/></svg></button>
               <button id="images-only" class="icon-button" type="button" aria-label="Only threads with screenshots" title="Only threads with screenshots"><svg class="icon" aria-hidden="true"><use href="#i-picture"/></svg></button>
             </div>
             <nav id="threads" aria-label="Saved threads"></nav>
@@ -175,12 +179,8 @@
               <blockquote class="quoted"></blockquote>
               <button class="icon-button" type="button" aria-label="Remove quote" title="Remove quote"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
             </div>
-            <textarea id="prompt" rows="2" placeholder="Ask anything" aria-label="Message" maxlength="16000"></textarea>
+            <textarea id="prompt" rows="1" placeholder="Ask anything" aria-label="Message" maxlength="16000"></textarea>
             <div class="composer-controls">
-              <button id="model-trigger" class="picker" type="button" popovertarget="model-popup" aria-haspopup="dialog" aria-expanded="false" title="Choose model"></button>
-              <button id="effort-trigger" class="picker" type="button" popovertarget="effort-popup" aria-haspopup="menu" aria-expanded="false" title="Reasoning effort" hidden></button>
-              <button id="access-trigger" class="picker" type="button" popovertarget="access-popup" aria-haspopup="menu" aria-expanded="false" title="Access to your computer" hidden></button>
-              <span class="divider"></span>
               <button id="attach" class="icon-button" type="button" aria-label="Attach image" title="Attach image"><svg class="icon" aria-hidden="true"><use href="#i-attach"/></svg></button>
               <button id="recapture" class="icon-button" type="button" aria-label="Capture region" title="Capture region"><svg class="icon" aria-hidden="true"><use href="#i-capture"/></svg></button>
               <input id="file" type="file" accept="image/png,image/jpeg" hidden>
@@ -193,6 +193,12 @@
               <button id="send" class="icon-button primary" type="submit" title="Send (Enter)" aria-label="Send"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button>
             </div>
           </form>
+          <div class="composer-settings">
+            <button id="model-trigger" class="picker" type="button" popovertarget="model-popup" aria-haspopup="dialog" aria-expanded="false" title="Choose model"></button>
+            <span class="divider"></span>
+            <button id="effort-trigger" class="picker" type="button" popovertarget="effort-popup" aria-haspopup="menu" aria-expanded="false" title="Reasoning effort" hidden></button>
+            <button id="access-trigger" class="picker" type="button" popovertarget="access-popup" aria-haspopup="menu" aria-expanded="false" title="Access to your computer" hidden></button>
+          </div>
         </div>
       </main>
       <aside id="shots" class="shots chat-only" aria-label="Screenshots in this thread" hidden>
@@ -258,9 +264,15 @@
                 <input id="shortcut" aria-describedby="shortcut-help" readonly>
                 <p id="shortcut-status" class="muted small" role="status"></p>
               </div>
+              <div id="hold-keys-setting" class="setting" hidden>
+                <label for="hold-keys"><strong>Hold to capture</strong><span id="hold-help">Click the field, then press and release a modifier or a combination.</span></label>
+                <input id="hold-keys" aria-describedby="hold-help hold-note" readonly>
+                <p id="hold-note" class="muted small" hidden>Asc reserves this shortcut even for a short press. Choose one you don’t use in other apps.</p>
+                <p id="hold-status" class="muted small" role="status"></p>
+              </div>
               <div id="hold-setting" class="setting" hidden>
-                <label for="hold"><strong>Hold <span id="hold-key">Ctrl</span> to capture</strong><span id="hold-help">Hold the key on its own, then select a region.</span></label>
-                <select id="hold" aria-describedby="hold-help">
+                <label for="hold"><strong>Hold duration</strong></label>
+                <select id="hold">
                   <option value="0">Off</option>
                   <option value="300">0.3 seconds</option>
                   <option value="500">0.5 seconds</option>
@@ -268,7 +280,6 @@
                   <option value="1000">1 second</option>
                   <option value="1500">1.5 seconds</option>
                 </select>
-                <p id="hold-status" class="muted small" role="status"></p>
               </div>
             </div>
           </div>
@@ -425,6 +436,10 @@
             <h2>Screenshots</h2>
             <button id="open-screenshots" class="button secondary" type="button"><svg class="icon" aria-hidden="true"><use href="#i-open"/></svg> Open folder</button>
           </div>
+          <label class="gallery-search search">
+            <svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+            <input id="gallery-search" type="search" placeholder="Search by title or date" aria-label="Search by title or date" aria-controls="gallery">
+          </label>
           <p id="gallery-note" class="muted" role="status"></p>
           <div id="gallery" class="gallery"></div>
         </section>
@@ -444,7 +459,7 @@
     <div id="thread-menu" class="popup menu" popover="manual" role="menu" tabindex="-1" aria-label="Thread options"></div>
     <div id="thread-submenu" class="popup menu" popover="manual" role="menu"></div>
     <div id="effort-popup" class="popup" popover role="menu" aria-label="Reasoning effort"></div>
-    <div id="access-popup" class="popup access-popup" popover role="menu" aria-label="Access to your computer"></div>
+    <div id="access-popup" class="popup access-popup" popover data-align="end" role="menu" aria-label="Access to your computer"></div>
     <div id="context-popup" class="popup context-popup" popover data-align="end" role="dialog" aria-label="Context, cost and limits"></div>
     <div id="zoom-bar" class="stepper" hidden>
       <button type="button" class="icon-button" data-zoom="out"></button>
@@ -496,6 +511,17 @@
         </div>
       </div>
       <div class="welcome-show"></div>
+    </dialog>
+    <dialog id="folder-dialog" aria-labelledby="folder-title">
+      <form class="rename-form" id="folder-form">
+        <h2 id="folder-title">New folder</h2>
+        <input id="folder-name" maxlength="60" required aria-label="Folder name" autofocus>
+        <p id="folder-error" class="small" role="alert" hidden></p>
+        <div class="actions">
+          <button type="button" class="button" id="dismiss-folder">Cancel</button>
+          <button type="submit" class="button primary">Save</button>
+        </div>
+      </form>
     </dialog>
     <dialog id="rename-dialog" aria-labelledby="rename-title">
       <form class="rename-form" id="rename-form">

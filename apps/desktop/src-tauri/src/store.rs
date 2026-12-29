@@ -17,6 +17,15 @@ use std::{
 use uuid::Uuid;
 
 pub const DEFAULT_SHORTCUT: &str = "CommandOrControl+Shift+9";
+fn default_hold_keys() -> String {
+    if cfg!(target_os = "macos") {
+        "Super"
+    } else {
+        "Ctrl"
+    }
+    .into()
+}
+
 const fn default_hold_delay() -> u64 {
     1000
 }
@@ -64,7 +73,9 @@ where
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
     pub shortcut: String,
-    /// How long Cmd or Ctrl is held to capture, in milliseconds. Zero is off.
+    #[serde(default = "default_hold_keys")]
+    pub hold_keys: String,
+    /// How long the selected keys must be held, in milliseconds. Zero is off.
     #[serde(default = "default_hold_delay")]
     pub hold_delay: u64,
     /// The choice of versions before it followed the account. `synced` has the current one.
@@ -93,6 +104,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             shortcut: DEFAULT_SHORTCUT.into(),
+            hold_keys: default_hold_keys(),
             hold_delay: default_hold_delay(),
             next_capture: NextCapture::default(),
             app_icon: AppIcon::default(),
@@ -131,6 +143,8 @@ pub struct Conversation {
     pub title: String,
     #[serde(default)]
     pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<Uuid>,
     #[serde(default)]
     pub provider: Provider,
     /// Threads from before this choice only chat.
@@ -167,6 +181,83 @@ impl Conversation {
 pub struct Data {
     pub settings: Settings,
     pub conversations: Vec<Conversation>,
+    pub folders: Vec<Folder>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Folder {
+    id: Uuid,
+    name: String,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum FolderChange {
+    Create { name: String, thread: Option<Uuid> },
+    Rename { id: Uuid, name: String },
+    Delete { id: Uuid },
+    Move { thread: Uuid, folder: Option<Uuid> },
+}
+
+impl Data {
+    fn folder_name(&self, name: &str, except: Option<Uuid>) -> Result<String, String> {
+        let name = name.trim();
+        if name.is_empty() || name.chars().count() > 60 {
+            return Err("Enter a folder name of 1–60 characters.".into());
+        }
+        let key = name.to_lowercase();
+        if self
+            .folders
+            .iter()
+            .any(|folder| Some(folder.id) != except && folder.name.to_lowercase() == key)
+        {
+            return Err("A folder with this name already exists.".into());
+        }
+        Ok(name.to_owned())
+    }
+
+    fn move_thread(&mut self, thread: Uuid, folder: Option<Uuid>) -> Result<(), String> {
+        if folder.is_some_and(|id| !self.folders.iter().any(|item| item.id == id)) {
+            return Err("Folder not found.".into());
+        }
+        self.conversations
+            .iter_mut()
+            .find(|item| item.id == thread)
+            .ok_or("Conversation not found.")?
+            .folder_id = folder;
+        Ok(())
+    }
+
+    pub fn organize(&mut self, change: FolderChange) -> Result<(), String> {
+        match change {
+            FolderChange::Create { name, thread } => {
+                let name = self.folder_name(&name, None)?;
+                let id = Uuid::new_v4();
+                self.folders.push(Folder { id, name });
+                if let Some(thread) = thread {
+                    self.move_thread(thread, Some(id))?;
+                }
+            }
+            FolderChange::Rename { id, name } => {
+                let name = self.folder_name(&name, Some(id))?;
+                self.folders
+                    .iter_mut()
+                    .find(|item| item.id == id)
+                    .ok_or("Folder not found.")?
+                    .name = name;
+            }
+            FolderChange::Delete { id } => {
+                self.folders.retain(|folder| folder.id != id);
+                for thread in &mut self.conversations {
+                    if thread.folder_id == Some(id) {
+                        thread.folder_id = None;
+                    }
+                }
+            }
+            FolderChange::Move { thread, folder } => self.move_thread(thread, folder)?,
+        }
+        Ok(())
+    }
 }
 
 const MAX_SNOOZE_HOURS: u64 = 7 * 24;
@@ -413,8 +504,30 @@ mod tests {
         let settings = Store::load(root.into()).unwrap().settings().unwrap();
         assert_eq!(settings.app_icon, AppIcon::Glacier);
         assert_eq!(settings.shortcut, "Ctrl+Shift+7");
+        assert_eq!(settings.hold_keys, default_hold_keys());
         assert_eq!(settings.hold_delay, 1000);
         assert_eq!(settings.next_capture, NextCapture::Add);
+    }
+
+    #[test]
+    fn changing_the_hold_keeps_the_shortcut_and_existing_delay() {
+        let mut settings: Settings =
+            serde_json::from_str(r#"{"shortcut":"Ctrl+Shift+7","holdDelay":300}"#).unwrap();
+        assert_eq!(
+            settings.hold_keys,
+            if cfg!(target_os = "macos") {
+                "Super"
+            } else {
+                "Ctrl"
+            }
+        );
+        settings.hold_keys = "Alt+Shift".into();
+        let saved = serde_json::to_value(&settings).unwrap();
+        assert_eq!(saved["holdKeys"], "Alt+Shift");
+        let reopened: Settings = serde_json::from_value(saved).unwrap();
+        assert_eq!(reopened.hold_keys, "Alt+Shift");
+        assert_eq!(reopened.hold_delay, 300);
+        assert_eq!(reopened.shortcut, "Ctrl+Shift+7");
     }
 
     #[test]
@@ -489,6 +602,69 @@ mod tests {
         assert_eq!(item.codex_thread.as_deref(), Some("existing"));
         assert!(item.pinned);
         assert_eq!(item.title, "New");
+    }
+
+    #[test]
+    fn folders_survive_reopening_and_removing_one_keeps_its_threads() {
+        use FolderChange::*;
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::load(directory.path().into()).unwrap();
+        let thread = Uuid::new_v4();
+        store
+            .update(|data| {
+                data.conversations.push(Conversation {
+                    id: thread,
+                    pinned: true,
+                    ..Default::default()
+                });
+                data.organize(Create {
+                    name: "  Work  ".into(),
+                    thread: Some(thread),
+                })
+            })
+            .unwrap();
+        let store = Store::load(directory.path().into()).unwrap();
+        let data = store.read().unwrap();
+        let id = data.folders[0].id;
+        assert_eq!(data.folders[0].name, "Work");
+        assert_eq!(data.conversations[0].folder_id, Some(id));
+        let change = |action| store.update(|data| data.organize(action));
+        assert!(change(Create {
+            name: "work".into(),
+            thread: None
+        })
+        .is_err());
+        assert!(change(Create {
+            name: "Unused".into(),
+            thread: Some(Uuid::new_v4())
+        })
+        .is_err());
+        change(Rename {
+            id,
+            name: "Personal".into(),
+        })
+        .unwrap();
+        change(Move {
+            thread,
+            folder: None,
+        })
+        .unwrap();
+        assert_eq!(store.read().unwrap().conversations[0].folder_id, None);
+        change(Move {
+            thread,
+            folder: Some(id),
+        })
+        .unwrap();
+        change(Delete { id }).unwrap();
+        assert!(change(Move {
+            thread,
+            folder: Some(id)
+        })
+        .is_err());
+        let data = store.read().unwrap();
+        assert!(data.folders.is_empty());
+        assert_eq!(data.conversations[0].folder_id, None);
+        assert!(data.conversations[0].pinned);
     }
 
     #[test]

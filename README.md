@@ -33,7 +33,7 @@
 
 ## How it works
 
-Hold <kbd>Cmd</kbd> on macOS or <kbd>Ctrl</kbd> on Windows for a second. <kbd>Cmd/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>9</kbd> does the same, also on Linux with X11.
+Hold <kbd>Cmd</kbd> on macOS or <kbd>Ctrl</kbd> on Windows or Linux (X11) for a second. To change it, click **Settings → Capture → Hold to capture**, then press and release a modifier or a combination such as <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>7</kbd>. You can set the hold duration separately. <kbd>Cmd/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>9</kbd> starts a capture immediately.
 
 <table>
   <tr>
