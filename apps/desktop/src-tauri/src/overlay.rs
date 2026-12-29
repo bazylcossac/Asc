@@ -485,6 +485,8 @@ struct Card {
     threads: HashSet<Uuid>,
     /// Grows with each use, so the largest number is the card used last.
     used: u64,
+    /// The new thread that the desktop window opened this card for.
+    start: Option<Value>,
 }
 
 #[derive(Default)]
@@ -1136,12 +1138,43 @@ pub async fn open_in_app(window: WebviewWindow, handoff: Value) -> Result<(), St
         .map_err(|error| error.to_string())
 }
 
+/// Opens a free card next to the desktop window for a new thread in the same folder.
+// Asynchronous for the same reason.
+#[tauri::command]
+pub async fn open_beside(window: WebviewWindow, start: Value) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("This window cannot do that.".into());
+    }
+    let app = window.app_handle();
+    let open: Vec<_> = open_cards(app)
+        .iter()
+        .map(|window| window.label().to_owned())
+        .collect();
+    let label = free_label(&open);
+    app.state::<Overlay>()
+        .card(&label, |card| card.start = Some(start));
+    match window.current_monitor().ok().flatten() {
+        Some(monitor) => {
+            let scale = monitor.scale_factor();
+            let place = window
+                .outer_position()
+                .and_then(|corner| Ok(units(corner, window.outer_size()?, scale)));
+            aim(app, &label, &monitor, place.ok(), false);
+        }
+        None => aim_corner(app, &label),
+    }
+    request(app, &label)
+}
+
+/// What this window should show: a thread from a card, or the start of a new one.
 #[tauri::command]
 pub fn take_handoff(window: WebviewWindow) -> Option<Value> {
-    if window.label() != "main" {
-        return None;
+    let state = window.state::<Overlay>();
+    match window.label() {
+        "main" => state.handoff.lock().ok()?.take(),
+        label if is_card(label) => state.card(label, |card| card.start.take())?,
+        _ => None,
     }
-    window.state::<Overlay>().handoff.lock().ok()?.take()
 }
 
 #[cfg(test)]

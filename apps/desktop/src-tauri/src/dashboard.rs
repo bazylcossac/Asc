@@ -11,9 +11,10 @@ use crate::{
     bridge::{read_frame, write_frame, MAX_REPLY},
     capture,
     chat::{self, RunState},
+    project::Project,
     questions::Answers,
     state_for,
-    store::Provider,
+    store::{Data, Provider, Store},
     suggestions::{self, Suggesting},
     synced::{self, Values},
 };
@@ -172,6 +173,11 @@ fn value(result: Result<impl Serialize, String>) -> Result<Value, String> {
     serde_json::to_value(result?).map_err(|error| error.to_string())
 }
 
+fn has_worktree(data: &Data, id: Uuid) -> bool {
+    let mut threads = data.conversations.iter().filter(|it| it.id == id);
+    threads.any(|it| it.project.as_ref().is_some_and(Project::has_worktree))
+}
+
 async fn run(app: &AppHandle, label: &str, command: Command) -> Result<Value, String> {
     match command {
         Command::Snapshot { thread } => value(state_for(app, label, thread)),
@@ -185,7 +191,13 @@ async fn run(app: &AppHandle, label: &str, command: Command) -> Result<Value, St
             snooze_hours,
         } => value(chat::change(app, id, title, pinned, snooze_hours)),
         Command::MarkRead { id } => value(chat::read(app, id)),
-        Command::DeleteThread { id } => value(chat::remove(app, id)),
+        Command::DeleteThread { id } => {
+            // The page cannot say where the worktree of the thread stays.
+            if app.state::<Store>().view(|data| has_worktree(data, id))? {
+                return Err(APP_ONLY.into());
+            }
+            value(chat::remove(app, id))
+        }
         Command::ProviderStatus { provider } => value(chat::check(app, provider).await),
         Command::SignIn { provider } => value(chat::log_in(app, provider).await),
         Command::SendMessage {
@@ -407,6 +419,12 @@ mod tests {
             "continue_at_reset",
             "cancel_continue",
             "snooze_until_reset",
+            // The page never learns or chooses a folder.
+            "pick_folder",
+            "refresh_folder",
+            "pull_request",
+            "thread_worktrees",
+            "open_beside",
         ] {
             let args = json!({"provider": "claude", "text": "", "url": "https://asc.example", "conversationId": Uuid::nil(), "id": Uuid::nil(), "ids": [], "name": "a", "data": "", "place": {"index": 0, "id": null, "count": 1, "imageIds": [], "files": []}, "reset": 1});
             assert!(command(json!({"id": 7, "command": name, "args": args})).is_none());

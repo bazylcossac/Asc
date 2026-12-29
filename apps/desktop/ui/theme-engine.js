@@ -228,7 +228,8 @@ globalThis.ascThemes = (() => {
   let current = null;
   let paint;
   let styled = { css: "", sheet: null };
-  let guarded = false;
+  /** The parts of the page that ask the user to decide something now. */
+  const guards = new Set();
   function show(theme) {
     if (!canStyle) {
       // An old browser gets the colors only.
@@ -240,7 +241,7 @@ globalThis.ascThemes = (() => {
     const list = theme ? Object.entries(colors(theme)).filter(([, value]) => color(value)).map(([name, value]) => `--${name}: ${value};`) : [];
     const css = theme?.css ?? "";
     if (css !== styled.css) styled = { css, sheet: sheetOf(css) };
-    if (styled.sheet) styled.sheet.disabled = guarded;
+    if (styled.sheet) styled.sheet.disabled = guards.size > 0;
     const next = theme ? new CSSStyleSheet() : null;
     next?.replaceSync(`:root { ${list.join(" ")} }`);
     const others = document.adoptedStyleSheets.filter((sheet) => sheet !== paint && !sheet.ascCustom);
@@ -265,9 +266,10 @@ globalThis.ascThemes = (() => {
     /** The landscape that goes with the custom theme. */
     get scene() { return current && (current.scene || current.appearance); },
     /** While the user decides about an action or a private value, custom CSS is off everywhere. */
-    guard(on) {
-      guarded = on;
-      if (styled.sheet) styled.sheet.disabled = on;
+    guard(on, who = "question") {
+      if (on) guards.add(who);
+      else guards.delete(who);
+      if (styled.sheet) styled.sheet.disabled = guards.size > 0;
     },
     /** Shows the theme that Rust left for this window. The dashboard has none. */
     start() {

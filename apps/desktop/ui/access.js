@@ -1,3 +1,4 @@
+import { lastAccess } from "./folders.js";
 import { t } from "./i18n.js";
 import { icon, node } from "./providers.js";
 
@@ -22,10 +23,7 @@ let host;
 export const autoNotice = (reason) => Object.hasOwn(autoOff, reason) ? autoOff[reason] : t("Asc asks before every action, because Auto is not available right now. An update of the CLI can help.");
 
 /** The last pick, which every new thread starts with. The windows share it, and it stays on this computer. */
-export function newAccess() {
-  const saved = localStorage.getItem("access");
-  return Object.hasOwn(modes, saved) ? saved : "chat";
-}
+export const newAccess = () => lastAccess(localStorage.getItem("access"));
 
 /** `host` gives the current choice, tells if the thread already has one, and takes a new one. */
 export function setupAccess(options) {

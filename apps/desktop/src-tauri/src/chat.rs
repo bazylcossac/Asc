@@ -1,5 +1,5 @@
 use crate::{
-    access::{resolve, Access, AutoOff, Origin, Outcome, Step},
+    access::{resolve, Access, AutoOff, Origin, Outcome, Step, APP_ONLY},
     branch::{self, Start},
     capture, claude, codex,
     edit::{self, Edit, Place},
@@ -7,6 +7,7 @@ use crate::{
     followup::{self, Followups},
     limits::{Limits, Reached},
     overlay,
+    project::{self, Project},
     questions::{is_complete, Answered, Answers, Pending, Question},
     queue::{Outgoing, Queues},
     store::{now, one_or_many, Conversation, Message, Provider, Store},
@@ -146,6 +147,14 @@ impl RunState {
         self.with(thread, |run| run.access.acts()) == Some(true)
     }
 
+    /// What the model may do now. When Auto does not work, Asc asks about everything.
+    pub fn access(&self, thread: Uuid) -> Option<Access> {
+        self.with(thread, |run| match run.access {
+            Access::Auto if run.notice.is_some() => Access::Ask,
+            access => access,
+        })
+    }
+
     /// What the pages show. A page in the browser may not answer a model that can act.
     pub fn list(&self, in_browser: bool) -> Vec<Running> {
         let Ok(runs) = self.0.lock() else {
@@ -274,6 +283,15 @@ impl RunState {
         runs.find(|(_, run)| is_it(run)).map(|(thread, _)| *thread)
     }
 
+    /// True while this question waits for a folder.
+    pub fn asks_for_folder(&self, id: Uuid) -> bool {
+        let Ok(runs) = self.0.lock() else {
+            return false;
+        };
+        let mut asked = runs.active.values().filter_map(|run| run.question.as_ref());
+        asked.any(|(asked, _)| asked.id == id && asked.questions.iter().any(|it| it.folder))
+    }
+
     pub fn answer(&self, id: Uuid, answers: Answers) -> Result<(), String> {
         let thread = self.asked_in(id).ok_or("This question has expired.")?;
         self.with(thread, |run| run.answer(id, answers))
@@ -368,6 +386,8 @@ impl Run {
             self.answered.push(Answered {
                 answer: match answer {
                     Some(_) if question.secret => Some("Saved privately".into()),
+                    // A page in the browser can read the thread, so it keeps no path.
+                    Some(answer) if question.folder => Some(project::name(&answer.join(", "))),
                     Some(answer) => Some(answer.join(", ")),
                     None => None,
                 },
@@ -532,11 +552,14 @@ pub struct Request {
     /// The choice for a new thread. A saved thread keeps its own.
     #[serde(default)]
     access: Access,
+    /// The folder of a new thread. Only the buttons for it send one.
+    #[serde(default)]
+    project: Option<project::Start>,
 }
 
 impl Request {
     /// `attached` says that the message already has pictures or files.
-    fn check(self, drafts: &Drafts, attached: bool) -> Result<Outgoing, String> {
+    fn check(self, root: &Path, drafts: &Drafts, attached: bool) -> Result<Outgoing, String> {
         let text = self.text.trim().to_owned();
         if [&self.model, &self.effort]
             .into_iter()
@@ -557,6 +580,7 @@ impl Request {
         }
         let files = drafts.find(&self.files)?;
         files::check(self.provider, &files)?;
+        let project = self.project.map(|start| Project::begin(root, start));
         Ok(Outgoing {
             id: Uuid::new_v4(),
             provider: self.provider,
@@ -568,6 +592,7 @@ impl Request {
             effort: self.effort,
             access: self.access,
             replaces: None,
+            project: project.transpose()?,
         })
     }
 }
@@ -585,6 +610,17 @@ pub struct Turn<'a> {
     pub workspace: &'a Path,
     pub access: Access,
     pub start: Start,
+    /// What the model has to know about the folder of the thread.
+    pub folder: Option<String>,
+}
+
+impl Turn<'_> {
+    pub fn with_folder(&self, instructions: String) -> String {
+        match &self.folder {
+            Some(folder) => format!("{instructions} {folder}"),
+            None => instructions,
+        }
+    }
 }
 
 pub struct Reply {
@@ -731,10 +767,20 @@ pub fn read(app: &AppHandle, id: Uuid) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command(async)]
-pub fn delete_thread(window: WebviewWindow, id: Uuid) -> Result<(), String> {
+/// `clean_worktrees` also removes the worktrees that have nothing to lose.
+#[tauri::command]
+pub async fn delete_thread(
+    window: WebviewWindow,
+    id: Uuid,
+    clean_worktrees: Option<bool>,
+) -> Result<(), String> {
     require_chat(&window)?;
-    remove(window.app_handle(), id)
+    let worktrees = match clean_worktrees {
+        Some(true) => project::left_behind(&window.state::<Store>(), id)?,
+        _ => Vec::new(),
+    };
+    remove(window.app_handle(), id)?;
+    project::clean_up(worktrees).await
 }
 
 pub fn remove(app: &AppHandle, id: Uuid) -> Result<(), String> {
@@ -765,7 +811,7 @@ pub async fn send_message(
 /// Sends a message from a window of Asc, or queues it while the thread answers.
 async fn send(app: &AppHandle, conversation_id: Uuid, request: Request) -> Result<(), String> {
     let drafts = app.state::<Drafts>();
-    let mut message = request.check(&drafts, false)?;
+    let mut message = request.check(app.state::<Store>().root(), &drafts, false)?;
     let (run, queues, store) = (
         app.state::<RunState>(),
         app.state::<Queues>(),
@@ -823,9 +869,14 @@ pub async fn ask_again(
         model,
         effort,
         access: Access::default(),
+        project: None,
     };
     let attached = !place.image_ids.is_empty() || !place.files.is_empty();
-    let mut message = request.check(&app.state::<Drafts>(), attached)?;
+    let mut message = request.check(
+        app.state::<Store>().root(),
+        &app.state::<Drafts>(),
+        attached,
+    )?;
     message.image_ids = place.image_ids.clone();
     message.replaces = Some(place);
     let begun = app
@@ -878,7 +929,10 @@ pub async fn ask(
     if !request.files.is_empty() {
         return Err("Attach files in Asc Desktop.".into());
     }
-    let message = request.check(&app.state::<Drafts>(), false)?;
+    if request.project.is_some() {
+        return Err(APP_ONLY.into());
+    }
+    let message = request.check(app.state::<Store>().root(), &app.state::<Drafts>(), false)?;
     let begun = app.state::<RunState>().begin(conversation_id)?;
     take_turn(app.clone(), conversation_id, message, origin, begun).await
 }
@@ -1000,14 +1054,18 @@ async fn process_message(
         effort,
         access,
         replaces,
+        project,
     } = message;
     let store = app.state::<Store>();
     let existing = store.view(|data| {
         let mut threads = data.conversations.iter();
         let thread = threads.find(|thread| thread.id == conversation_id)?;
-        Some((thread.provider, thread.session(), thread.access))
+        let known = (thread.provider, thread.session(), thread.access);
+        Some((known, thread.project.clone()))
     })?;
+    let (existing, used) = existing.unzip();
     let access = resolve(existing.as_ref().map(|it| it.2), access, origin)?;
+    let project = project::of_turn(used, project, access);
     app.state::<RunState>().set_access(conversation_id, access);
     let workspace = match access {
         Access::Chat => store.workspace(),
@@ -1021,6 +1079,7 @@ async fn process_message(
     if existing.as_ref().is_some_and(|it| it.0 != provider) {
         return Err("Start a new thread to change providers.".into());
     }
+    let is_new = existing.is_none();
     let session = existing.and_then(|(_, session, _)| session);
     let read = |place| edit::read(&store, conversation_id, place);
     let earlier = replaces.as_ref().map(read).transpose()?;
@@ -1071,6 +1130,13 @@ async fn process_message(
     };
     // Before the thread gets the message, so a missing file leaves it in the draft or the queue.
     let (prompt, documents) = files::compose(store.root(), provider, &files, question)?;
+    // The worktree of a new thread is made now, when the user really starts it. Stop waits until
+    // Git is done, so no half of a worktree stays behind.
+    let begins = is_new || project.as_ref().is_some_and(Project::is_waiting);
+    let project = match project {
+        Some(project) if begins => Some(project.ready(store.root()).await?),
+        project => project,
+    };
     // A queued message has its pictures on the disk, and keeps them for another try.
     let new_images = !images.is_empty();
     let saved = write_images(images, &image_paths).await;
@@ -1099,6 +1165,9 @@ async fn process_message(
             conversation.updated_at = Some(now());
             conversation.snoozed_until = None;
             conversation.unread = false;
+            if begins {
+                conversation.project = project.clone();
+            }
             // A question sent again after a limit takes the place of the failed one.
             conversation.messages.retain(|item| item.id != Some(id));
             conversation.messages.push(asked);
@@ -1128,6 +1197,7 @@ async fn process_message(
         workspace: &workspace,
         access,
         start: start.clone().unwrap_or_default(),
+        folder: project.as_ref().map(Project::note),
     };
     let state = app.state::<RunState>();
     let turn = async {

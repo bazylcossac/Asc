@@ -582,9 +582,9 @@ async fn initialize(client: &mut Client) -> Result<Option<String>, String> {
     Ok(version)
 }
 
-fn tools() -> Value {
-    let mut tools = questions::tools();
-    for tool in tools.as_array_mut().into_iter().flatten() {
+fn tools(access: Access) -> Vec<Value> {
+    let mut tools = questions::tools(access);
+    for tool in &mut tools {
         tool["type"] = "function".into();
     }
     tools
@@ -717,6 +717,7 @@ impl Client {
         workspace: &Path,
         access: Access,
         config: Value,
+        instructions: String,
         start: &Start,
     ) -> Result<Value, String> {
         let mut params = json!({
@@ -725,11 +726,11 @@ impl Client {
             "approvalsReviewer": access.approvals_reviewer(),
             "sandbox": access.sandbox(),
             "config": config,
-            "developerInstructions": access.developer_instructions()
+            "developerInstructions": instructions
         });
         let method = match start {
             Start::New => {
-                params["dynamicTools"] = tools();
+                params["dynamicTools"] = json!(tools(access));
                 "thread/start"
             }
             Start::Resume(session) => {
@@ -858,7 +859,8 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
         }
     }
     let config = client.config(workspace, access).await?;
-    let opened = client.open_thread(workspace, access, config, &turn.start);
+    let instructions = turn.with_folder(access.developer_instructions());
+    let opened = client.open_thread(workspace, access, config, instructions, &turn.start);
     let thread = opened.await?;
     let thread_id = thread["thread"]["id"]
         .as_str()
@@ -1206,7 +1208,7 @@ mod tests {
             ("Why?", 0)
         );
         assert!(unanswered(&json!({"questions": null})).is_empty());
-        assert_eq!(tools()[1]["type"], "function");
+        assert_eq!(tools(Access::Chat)[1]["type"], "function");
     }
 
     #[test]
@@ -1366,7 +1368,7 @@ mod tests {
             "approvalPolicy": "never",
             "sandbox": Access::Full.sandbox(),
             "developerInstructions": Access::Full.instructions(),
-            "dynamicTools": tools()
+            "dynamicTools": tools(access)
         });
         let thread = client.request(4, "thread/start", thread).await.unwrap();
         let prompt = "Run exactly this command: echo $$ > started; sleep 600; true";

@@ -24,7 +24,7 @@ Skrót otwiera nakładkę, czyli mały czat nad innymi aplikacjami. Okno Asc Des
 
 Zainstalowana aplikacja przy pierwszym uruchomieniu raz włącza start z systemem. Uruchamia się wtedy tylko w pasku menu i od razu wczytuje nakładkę, więc pierwszy skrót działa tak szybko jak kolejne. Autostart wyłączysz w **Settings → General**. Wersja deweloperska go nie włącza.
 
-W oknie Asc Desktop po lewej stronie rozmowy jest po jednej kresce na każde pytanie. Najechanie pokazuje początek pytania i jego zrzut, a kliknięcie przewija do wiadomości. Panel po prawej zbiera zrzuty z otwartego wątku. Kliknięcie zrzutu przewija do pytania, a ikona w jego rogu otwiera pełny rozmiar. Panel chowa ikona obrazu na górnym pasku. Kod obu elementów jest w `ui/timeline.js`.
+W oknie Asc Desktop po lewej stronie rozmowy jest po jednej kresce na każde pytanie. Najechanie pokazuje początek pytania i jego zrzut, a kliknięcie przewija do wiadomości. Panel po prawej zbiera zrzuty z otwartego wątku. Kliknięcie zrzutu przewija do pytania, a ikona w jego rogu otwiera pełny rozmiar. Nad zrzutami jest [pasek Git](#foldery-i-git), jeśli wątek pracuje w repozytorium. Panel chowa ikona na górnym pasku. Kod obu elementów jest w `ui/timeline.js`.
 
 Nakładka to `ui/index.html` w oknie o etykiecie `overlay`, a kolejne mają etykiety `overlay-2`, `overlay-3` i dalej. Położeniem i rozmiarem zajmuje się `src-tauri/src/overlay.rs`, a zachowaniem karty `ui/overlay.js`. Po zamknięciu okno zostaje ukryte w pamięci, żeby kolejne otwarcie było natychmiastowe. Na macOS okno nakładki jest panelem `NSPanel`, który dostaje klawiaturę bez aktywowania Asc, dlatego okno aplikacji nie wychodzi na wierzch. Przezroczystość na macOS wymaga `macOSPrivateApi`, czego nie dopuszcza Mac App Store.
 
@@ -54,7 +54,7 @@ Wątek na liście mówi, co się w nim dzieje: **Working**, gdy powstaje odpowie
 
 Prawy przycisk myszy na wątku otwiera menu, w oknie aplikacji i w nakładce. Można tam przypiąć wątek, zmienić jego nazwę, uśpić go na 3, 6, 12 lub 24 godziny albo 7 dni i go usunąć. Gdy limit jest wyczerpany, można go też uśpić [do odnowienia limitu](#wyczerpany-limit). Uśpiony wątek czeka w zwiniętej sekcji **Snoozed** na dole listy, a o wybranej porze wraca na górę z ikoną zegara. Wysłanie w nim wiadomości kończy drzemkę. Usunięcie kasuje wątek, jego zrzuty i kopie plików z dysku, bez możliwości cofnięcia. Historia sesji, którą prowadzi CLI dostawcy, zostaje. Menu jest w `ui/menu.js`.
 
-Historia jest w pliku `conversations.json`. Okna dostają krótki opis każdego wątku i wiadomości tylko z otwartego, a szukanie w treści robi Rust (`src-tauri/src/threads.rs`). **Settings → Account and data → Delete old threads** usuwa razem ze zrzutami i plikami wątki bez wiadomości od 7, 30, 90 lub 365 dni (`src-tauri/src/retention.rs`). Domyślnie jest wyłączone. Przypięte, uśpione i odpowiadające wątki oraz te z wiadomością w kolejce zostają, podobnie jak te ze starych wersji bez daty. Historia, zrzuty i pliki nie są szyfrowane. Codex i Claude Code mają własne kopie rozmów w swoich katalogach i tych Asc nie usuwa. Uszkodzonego pliku Asc nie kasuje. Zmienia mu nazwę na `conversations-damaged-*.json`, zaczyna z pustą historią i mówi o tym w oknie.
+Historia jest w pliku `conversations.json`. Okna dostają krótki opis każdego wątku i wiadomości tylko z otwartego, a szukanie w treści robi Rust (`src-tauri/src/threads.rs`). **Settings → Account and data → Delete old threads** usuwa razem ze zrzutami i plikami wątki bez wiadomości od 7, 30, 90 lub 365 dni (`src-tauri/src/retention.rs`). Domyślnie jest wyłączone. Przypięte, uśpione i odpowiadające wątki oraz te z wiadomością w kolejce zostają, podobnie jak te ze starych wersji bez daty i te, których worktree jest jeszcze na dysku. Historia, zrzuty i pliki nie są szyfrowane. Codex i Claude Code mają własne kopie rozmów w swoich katalogach i tych Asc nie usuwa. Uszkodzonego pliku Asc nie kasuje. Zmienia mu nazwę na `conversations-damaged-*.json`, zaczyna z pustą historią i mówi o tym w oknie.
 
 **Ctrl/Cmd+N** wraca do szkicu nowego wątku, a **Ctrl/Cmd+,** otwiera ustawienia.
 
@@ -116,7 +116,7 @@ Rozszerzenie i dashboard nie mają kolejki. Można w nich wysłać następną wi
 
 Najechanie na swoje pytanie albo przejście do niego klawiaturą pokazuje **Copy question** i **Edit question**. Edycja otwiera tekst w tym samym miejscu, razem z cytatem, obrazami i plikami, które można usunąć. **Enter** wysyła, a **Esc** rezygnuje. Działa to w oknie Asc Desktop i w nakładce, także bez żadnej zmiany w tekście, żeby zapytać jeszcze raz. Nowe pytanie dostaje model wybrany obecnie w polu wiadomości.
 
-Wysłane pytanie zastępuje stare i usuwa wszystko, co było po nim. Gdy zniknie więcej niż ostatnia odpowiedź, Asc mówi o tym przed wysłaniem. Pliki zmienione przez model i wykonane polecenia zostają, jak były. Edytować można dopiero po zakończeniu odpowiedzi i przy pustej kolejce. Edycja odwołuje kontynuację po [odnowieniu limitu](#wyczerpany-limit).
+Wysłane pytanie zastępuje stare i usuwa wszystko, co było po nim. Gdy zniknie więcej niż ostatnia odpowiedź, Asc mówi o tym przed wysłaniem. Pliki zmienione przez model i wykonane polecenia zostają, jak były, a wątek zachowuje swój folder i worktree. Edytować można dopiero po zakończeniu odpowiedzi i przy pustej kolejce. Edycja odwołuje kontynuację po [odnowieniu limitu](#wyczerpany-limit).
 
 Stare wiadomości znikają dopiero, gdy model zacznie odpowiadać. Jeśli wcześniej coś się nie uda (brak logowania, wyczerpany limit, błąd obrazu), wątek zostaje bez zmian, a poprawiony tekst wraca do edycji. Obrazy i pliki Asc kasuje wtedy, gdy używały ich tylko usunięte wiadomości.
 
@@ -215,9 +215,31 @@ Wzory w LaTeX-u Asc rysuje w odpowiedzi: `$...$`, `$$...$$`, `\(...\)`, `\[...\]
 
 Tryby i opis działań są w `src-tauri/src/access.rs`, a ustawienia obu CLI w `codex.rs` i `claude.rs`. Testy z prawdziwymi programami wysyłają po jednym krótkim zapytaniu: `cargo test --locked asking_runs -- --ignored`, `cargo test --locked auto_reviews -- --ignored`, `cargo test --locked full_access -- --ignored` oraz bez zapytania `cargo test --locked a_chat_starts_none -- --ignored` i `cargo test --locked auto_needs_the_windows -- --ignored`.
 
+## Foldery i Git
+
+O pracę w projekcie, commit, push, pull request albo osobny worktree prosisz zwykłym zdaniem w wątku z dostępem do komputera. Kto nie potrzebuje Gita, nic nowego nie widzi.
+
+- **Folder.** Gdy nie wiadomo, gdzie pracować, model pokazuje kartę **Which folder should I work in?** z folderami z innych wątków i swoimi propozycjami. **Choose another folder…** otwiera okno systemu. Kartę można pominąć. Nie pojawia się, gdy folder jest wymieniony z nazwy w Twojej wiadomości. Wątek pamięta wybór także po restarcie.
+- **Nowy wątek nigdy nie przejmuje folderu.** Dotyczy to też zrzutu, szybkiego czatu i nowej nakładki. Zaczynają z ostatnio wybranym dostępem i bez folderu.
+- **Worktree** powstaje tylko na prośbę lub po kliknięciu w pasku Git. Leży w `worktrees` w danych Asc i zaczyna od ostatniego commita, więc zmiany bez commita zostają w folderze repozytorium.
+- **Commit, push i pull request** robi model poleceniami `git` i `gh`, z Twoim logowaniem. Bez `gh` wysyła gałąź i podaje link do strony porównania na GitHubie. Asc nie przechowuje tokenu GitHuba.
+
+**Pasek Git** jest na górze prawego panelu, gdy folder wątku jest repozytorium. Pokazuje folder i gałąź oraz ikony: nowy czat w tym folderze, nowy czat w nowym worktree, drugi agent w osobnej nakładce obok okna i otwarcie pull requesta, jeśli gałąź go ma. Nowe wątki biorą dostawcę, model i dostęp z bieżącego. Worktree powstaje dopiero z pierwszą wiadomością, a jego gałąź dostaje nazwę z jej pierwszych słów. Drugi agent to osobny wątek i nie melduje się w pierwszym. Asc czyta gałąź i pull request po otwarciu wątku, po odpowiedzi i po powrocie do okna.
+
+**Grupy na liście wątków** zbierają wątki z tego samego folderu, a te z worktree są przy swoim repozytorium. Grupę można zwinąć lub usunąć. Usunięcie nie kasuje niczego: wątki wracają na listę według daty i zachowują folder. Grupa wraca, gdy wybierzesz ten folder w kolejnym wątku.
+
+### Co chroni pracę
+
+- W **Ask every time** widzisz każde polecenie, także `git push`, zanim się wykona. W **Full access** i **Auto** zasady dla modelu (`src-tauri/src/git_guide.md`) każą mu robić commit, push i pull request tylko na prośbę, przed wysłaniem pokazać gałąź, zdalne repozytorium i tytuł, nie używać `--force` i nie wysyłać na gałąź główną. **To wskazówka dla modelu, a nie blokada techniczna.**
+- Usunięcie wątku domyślnie zostawia jego worktree. Okno potwierdzenia proponuje usunąć ten, w którym nie ma nic do stracenia. Worktree z niezapisanymi zmianami albo z commitami, których nie ma w innej gałęzi ani na serwerze, zawsze zostaje, a okno podaje jego miejsce. Asc nigdy nie używa tu `--force` i nie usuwa gałęzi. Pliki ignorowane przez Git znikają razem z worktree. Automatyczne usuwanie pomija wątki, których worktree istnieje.
+- Folder może pochodzić od obcej osoby, więc gdy Asc sam czyta stan lub robi worktree, wyłącza `core.fsmonitor`, hooki i filtry zapisane w repozytorium, a Git nie łączy się z siecią. Polecenia modelu działają zwyczajnie, razem z hookami.
+- Dashboard i rozszerzenie nie dostają ścieżek folderów, grup, paska ani karty. Dashboard nie usunie wątku, którego worktree istnieje.
+
+Wątki Codexa rozpoczęte przed dodaniem tych narzędzi nie mają karty ani `new_worktree`. Kod jest w `src-tauri/src/project.rs` (folder wątku), `git.rs` (to, co Asc sam robi Gitem) oraz `ui/folders.js` i `ui/git.js`.
+
 ## Pytania modelu i prywatne wartości
 
-Model ma w czacie dwa własne narzędzia Asc z `src-tauri/src/questions.rs`. `ask_user` pokazuje pytanie z odpowiedziami w miejscu pola wiadomości. Wybierasz kliknięciem lub cyfrą 1–9, a gdy piszesz własną odpowiedź, cyfrą z Alt. Krzyżyk pomija pytanie. Czas oczekiwania na Ciebie nie wlicza się do limitu czasu odpowiedzi, czyli 240 sekund, a przy dostępie do komputera 60 minut. Pytanie widać w jego wątku, a w innym wątku nad polem wiadomości jest przycisk **View question**. Gdy okno jest zamknięte, Asc je otwiera, a gdy jest w tle, miga na pasku zadań.
+Model ma w czacie dwa własne narzędzia Asc z `src-tauri/src/questions.rs`, a w wątku z dostępem do komputera jeszcze dwa [do folderów](#foldery-i-git). `ask_user` pokazuje pytanie z odpowiedziami w miejscu pola wiadomości. Wybierasz kliknięciem lub cyfrą 1–9, a gdy piszesz własną odpowiedź, cyfrą z Alt. Krzyżyk pomija pytanie. Czas oczekiwania na Ciebie nie wlicza się do limitu czasu odpowiedzi, czyli 240 sekund, a przy dostępie do komputera 60 minut. Pytanie widać w jego wątku, a w innym wątku nad polem wiadomości jest przycisk **View question**. Gdy okno jest zamknięte, Asc je otwiera, a gdy jest w tle, miga na pasku zadań.
 
 `request_secret` prosi o hasło, token lub klucz w zasłoniętym polu. Model dostaje tylko znacznik `[[secret:nazwa-id]]`. Wartość zostaje w pamięci Asc do zakończenia programu i nie trafia do historii, logów ani dostawcy. Asc wstawia ją przy kopiowaniu bloku kodu albo po kliknięciu znacznika. Skopiowanie całej odpowiedzi zostawia znacznik. Ochrona nie obejmuje tego, co wpiszesz w zwykłej wiadomości lub pokażesz na zrzucie, ani schowka po skopiowaniu.
 

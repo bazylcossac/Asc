@@ -16,6 +16,7 @@ mod edit;
 mod escape;
 mod files;
 mod followup;
+mod git;
 mod glass;
 mod hold;
 mod install;
@@ -23,6 +24,7 @@ mod language;
 mod limits;
 mod overlay;
 mod placing;
+mod project;
 mod questions;
 mod queue;
 #[cfg(target_os = "macos")]
@@ -142,7 +144,10 @@ fn state_for(app: &AppHandle, label: &str, thread: Option<uuid::Uuid>) -> Result
             .conversations
             .iter()
             .find(|item| Some(item.id) == thread);
-        (data.into(), open.map(|item| item.messages.clone()))
+        (
+            threads::Overview::of(data, can_act),
+            open.map(|item| item.messages.clone()),
+        )
     })?;
     Ok(Snapshot {
         version: env!("CARGO_PKG_VERSION"),
@@ -353,6 +358,7 @@ fn main() {
             Some(vec!["--background"]),
         ))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .manage(capture::Selection::default())
         .manage(chat::RunState::default())
         .manage(overlay::Overlay::default())
@@ -445,6 +451,7 @@ fn main() {
             overlay::hide_overlay,
             overlay::switch_card,
             overlay::open_in_app,
+            overlay::open_beside,
             overlay::take_handoff,
             placing::start_placing,
             placing::placing_ready,
@@ -481,6 +488,10 @@ fn main() {
             account::asc_sign_out,
             questions::answer_question,
             questions::fill_secrets,
+            project::pick_folder,
+            project::refresh_folder,
+            project::pull_request,
+            project::thread_worktrees,
             files::take_drop,
             files::attach_file,
             files::discard_files,

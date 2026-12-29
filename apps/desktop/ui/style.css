@@ -238,6 +238,23 @@ button.group-label:hover { color: var(--foreground); }
 .group-label .icon { width: 12px; height: 12px; transition: transform .16s var(--ease-out); }
 .group-label[aria-expanded=true] .icon { transform: rotate(90deg); }
 .thread .returned { color: var(--accent); }
+/* The threads of one folder. */
+.folder-group { position: relative; }
+.folder-group > .group-label { padding-left: 6px; }
+.folder-group > .group-label > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-group > .group-label .icon { flex: none; }
+.folder-group > .group-label .icon:first-child { width: 14px; height: 14px; transform: none; }
+.folder-group small { display: flex; flex: none; align-items: center; gap: 4px; color: var(--accent); font-size: 11px; font-weight: 550; }
+.folder-group small::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.folder-group > .icon-button { position: absolute; top: 0; right: 24px; width: 24px; min-height: 24px; padding: 0; opacity: 0; color: var(--muted); background: var(--sidebar); }
+.folder-group > .icon-button .icon { width: 12px; height: 12px; }
+.folder-group:hover > .icon-button, .folder-group > .icon-button:focus-visible { opacity: 1; }
+:is(.thread-row, .folder-group) + .folder-group, .folder-group + div.group-label { margin-top: 8px; }
+/* A long branch gives way to the model and the time. */
+.thread-details:has(.thread-branch) > span { flex: 0 0 auto; max-width: 50%; }
+.thread-details .thread-branch { flex: 1 1 0; min-width: 0; }
+.thread-branch .icon { flex: none; }
+.thread-branch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #no-threads { padding: 4px 8px; }
 #threads { overflow-y: auto; margin-right: -6px; padding-right: 6px; }
 .thread { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 2px 10px; width: 100%; padding: 8px; text-align: left; border-radius: 9px; }
@@ -531,6 +548,11 @@ textarea:focus-visible { outline: none; }
 .choice[aria-pressed=true] .box { box-shadow: inset 0 0 0 2px var(--panel); }
 .choice kbd { align-self: start; }
 .question:has(.own-answer:focus) .choice kbd::before { content: var(--alt); }
+.other-folder > .icon { width: 15px; height: 15px; margin-top: 2px; color: var(--muted); }
+/* The end of a path says more than its start. */
+.choice .folder-path { overflow-wrap: anywhere; }
+.choice .folder-branch { display: flex; align-items: center; gap: 4px; }
+.folder-branch .icon { width: 12px; height: 12px; }
 .question-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .own-field { display: flex; flex: 1 1 210px; align-items: center; min-width: 0; min-height: 34px; padding-right: 3px; border: 1px solid var(--border); border-radius: 14px; background: var(--background); }
 .own-field:focus-within { border-color: var(--focus); }
@@ -796,6 +818,9 @@ dialog::backdrop { background: #0007; }
 .rename-form { padding: 18px; display: grid; gap: 14px; }
 .rename-form h2 { font-size: 15px; font-weight: 600; }
 .rename-form p { margin: 0; overflow-wrap: anywhere; }
+.check { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 9px; align-items: start; font-size: 12.5px; overflow-wrap: anywhere; }
+.rename-form .check input { width: auto; margin: 2px 0 0; accent-color: var(--primary); }
+#clean-worktrees span, #kept-worktrees { white-space: pre-line; }
 .rename-form input { width: 100%; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 9px; background: var(--soft); }
 
 /* One line for each question. The pointer area is taller than the line. */
@@ -832,6 +857,19 @@ dialog::backdrop { background: #0007; }
 #toggle-shots { margin-right: 10px; }
 #shots-count { padding-right: 10px; font-variant-numeric: tabular-nums; }
 .shots .section-title { padding-left: 2px; }
+.git-bar { flex: none; display: grid; gap: 2px; padding: 2px 8px 8px 0; }
+.git-place { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 28px; padding: 0 2px; border-radius: 7px; font-size: 12px; color: var(--secondary); }
+.git-place span, .folder-line span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.git-place, .folder-line) .icon { flex: none; width: 13px; height: 13px; color: var(--muted); }
+.git-buttons { display: flex; gap: 2px; margin-left: -5px; }
+.git-buttons .icon-button { width: 28px; min-height: 28px; color: var(--muted); }
+.git-buttons .icon-button:hover { color: var(--foreground); }
+.git-buttons .icon { width: 15px; height: 15px; }
+.git-bar:not([hidden]) + .section-title:not([hidden]) { border-top: 1px solid var(--border); }
+.folder-line { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0 12px 5px; font-size: 11.5px; color: var(--muted); }
+.hint { width: max-content; max-width: 250px; padding: 7px 9px; font-size: 12px; }
+.hint strong { font-weight: 600; }
+.hint p { display: block; margin: 0; padding: 0; color: var(--secondary); }
 #shots-list { display: grid; align-content: start; gap: 10px; min-height: 0; overflow-y: auto; padding: 2px 8px 8px 0; }
 .shot-item { position: relative; min-width: 0; }
 .shot { display: grid; gap: 5px; width: 100%; padding: 4px 4px 6px; border: 1px solid transparent; border-radius: 11px; text-align: left; font-size: 12px; line-height: 1.4; color: var(--secondary); }
