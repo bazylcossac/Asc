@@ -247,16 +247,41 @@ pub async fn free_branch(folder: &Path, name: &str) -> Result<String, String> {
     Err("Choose another branch name.".into())
 }
 
+async fn has_commit(folder: &Path) -> bool {
+    let head = ["rev-parse", "--verify", "--quiet", "HEAD"];
+    run(folder, &[], &head, READ).await.is_ok()
+}
+
+/// A worktree begins at a commit, and a repository fresh from `git init` has none. This gives it
+/// an empty one. Files and what is staged stay as they are, so the user still decides about them.
+pub async fn ensure_commit(folder: &Path) -> Result<(), String> {
+    if has_commit(folder).await || branch(folder).await.is_none() {
+        return Ok(());
+    }
+    let tree = ["hash-object", "-t", "tree", "-w", "--stdin"];
+    let tree = run(folder, &[], &tree, WRITE).await?;
+    let commit = ["commit-tree", tree.trim(), "-m", "Initial commit"];
+    let made = match run(folder, &[], &commit, WRITE).await {
+        Ok(made) => made,
+        // Nobody has told Git their name on this computer yet.
+        Err(_) => {
+            let author = ["user.name=Asc", "user.email=asc@localhost"].map(str::to_owned);
+            run(folder, &author, &commit, WRITE).await?
+        }
+    };
+    // The empty value refuses when another program has made a commit in the meantime.
+    let update = ["update-ref", "HEAD", made.trim(), ""];
+    match run(folder, &[], &update, WRITE).await {
+        Err(error) if !has_commit(folder).await => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// Checks what `add_worktree` needs, before the user is asked about it.
 pub async fn can_add(folder: &Path, branch: &str) -> Result<(), String> {
-    run(
-        folder,
-        &[],
-        &["rev-parse", "--verify", "--quiet", "HEAD"],
-        READ,
-    )
-    .await
-    .map_err(|_| "This folder is not a Git repository with a commit.")?;
+    if !has_commit(folder).await {
+        return Err("This folder is not a Git repository with a commit.".into());
+    }
     check_branch(folder, branch).await
 }
 
@@ -448,6 +473,35 @@ pub mod tests {
         assert_eq!(state(&folder).await.unwrap().unwrap().branch, None);
         let commit = git(&folder, &["rev-parse", "HEAD"]);
         assert!(commit.starts_with(&branch(&folder).await.unwrap()));
+    }
+
+    #[tokio::test]
+    async fn a_repository_without_a_commit_gets_an_empty_one() {
+        let root = tempfile::tempdir().unwrap();
+        // Outside a repository there is nothing to begin.
+        ensure_commit(root.path()).await.unwrap();
+        assert!(!root.path().join(".git").exists());
+
+        let folder = root.path().join("new");
+        fs::create_dir(&folder).unwrap();
+        git(&folder, &["init", "--quiet"]);
+        fs::write(folder.join("staged.txt"), "a").unwrap();
+        fs::write(folder.join("other.txt"), "b").unwrap();
+        git(&folder, &["add", "staged.txt"]);
+        let before = git(&folder, &["status", "--porcelain"]);
+        assert!(can_add(&folder, "topic").await.is_err());
+
+        ensure_commit(&folder).await.unwrap();
+        assert_eq!(git(&folder, &["ls-tree", "-r", "HEAD"]), "");
+        assert_eq!(git(&folder, &["status", "--porcelain"]), before);
+        let place = root.path().join("topic");
+        add_worktree(&folder, "topic", &place).await.unwrap();
+        assert_eq!(branch(&place).await.as_deref(), Some("topic"));
+
+        // With a commit it changes nothing.
+        let commit = git(&folder, &["rev-parse", "HEAD"]);
+        ensure_commit(&folder).await.unwrap();
+        assert_eq!(git(&folder, &["rev-parse", "HEAD"]), commit);
     }
 
     #[tokio::test]

@@ -137,6 +137,7 @@ impl Project {
     /// Makes the worktree that a new thread begins in.
     pub async fn ready(mut self, root: &Path) -> Result<Self, String> {
         if let Some(name) = self.wanted.clone() {
+            git::ensure_commit(&self.folder).await?;
             let branch = git::free_branch(&self.folder, &name).await?;
             let path = new_worktree_path(root, &self.folder)?;
             git::add_worktree(&self.folder, &branch, &path).await?;

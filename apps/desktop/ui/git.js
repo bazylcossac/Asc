@@ -1,9 +1,8 @@
-/** The folder of the open thread: a small bar over the screenshots, and one line in an overlay card. */
+/** The folder of the open thread: a small bar next to its title, and one line in an overlay card. */
 import { folderName } from "./folders.js";
 import { t } from "./i18n.js";
 import { overlay } from "./overlay.js";
 import { icon, node } from "./providers.js";
-import { showBar } from "./timeline.js";
 
 const { core } = window.__TAURI__;
 const find = (selector) => document.querySelector(selector);
@@ -23,7 +22,6 @@ function showHint(anchor, title, text) {
   hint.hidden = false;
   anchor.setAttribute("aria-describedby", "hint");
   const box = anchor.getBoundingClientRect();
-  // The column is narrow, so the hint may lie over the chat.
   hint.style.left = Math.max(8, Math.min(box.left, innerWidth - hint.offsetWidth - 8)) + "px";
   hint.style.top = box.bottom + 6 + "px";
 }
@@ -59,12 +57,12 @@ function draw({ project }, url) {
   const fresh = { folder, path: folder, fresh: true };
   const buttons = node("div", "git-buttons",
     action("new", t("New chat in this folder"), t("Starts another thread that works in the same place."), () => host.start(same)),
-    action("worktree", t("New chat in a new worktree"), t("Starts a thread with its own copy of {folder} and its own branch. It begins at the last commit, so changes without a commit do not come along.", { folder: name }), () => host.start(fresh)),
+    action("worktree", t("New chat in a new worktree"), t("Starts a thread with its own copy of {folder} and its own branch. It begins at the last commit, so changes without a commit do not come along. In a repository without any commit, Asc makes an empty one first.", { folder: name }), () => host.start(fresh)),
     action("beside", t("Second agent in its own window"), t("Opens a small chat next to this window. It gets its own worktree and works on its own, without reporting back here."), () => host.beside(fresh)),
     ...(url ? [action("pull", t("Open pull request"), t("Shows the pull request of this branch on GitHub."), () => core.invoke("open_link", { url }).catch(host.error))] : []));
   buttons.setAttribute("role", "group");
   buttons.setAttribute("aria-label", t("Git"));
-  bar.replaceChildren(withHint(place, worktree ? t("Worktree of {folder}", { folder: name }) : name, path), buttons);
+  bar.replaceChildren(buttons, withHint(place, worktree ? t("Worktree of {folder}", { folder: name }) : name, path));
 }
 
 /** Git and GitHub answer later, and nothing waits for them. */
@@ -108,7 +106,7 @@ export function renderGit() {
     // A new branch must not take the focus away from a button.
     if (focused >= 0) bar.querySelectorAll("button")[focused]?.focus();
   }
-  showBar(thread?.id, visible);
+  bar.hidden = !visible;
 }
 
 /** `host` gives the open thread, starts new ones and shows errors. */
