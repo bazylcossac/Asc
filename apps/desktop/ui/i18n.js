@@ -16,6 +16,7 @@ const english = {
   "{count} pages": { one: "{count} page" },
   "{count} places": { one: "{count} place" },
   "{count} replies": { one: "{count} reply" },
+  "The {count} messages after this question will be removed.": { one: "The message after this question will be removed." },
   "“{title}” and its {count} screenshots will be removed from this computer. You cannot undo this.":
     { one: "“{title}” and its screenshot will be removed from this computer. You cannot undo this." },
 };

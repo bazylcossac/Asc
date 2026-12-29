@@ -6,6 +6,7 @@ import { newChoice, pickHolds, rememberChoice, threadChoice } from "./defaults.j
 import { explains, limitOf, renderLimit, resetItem, setupLimits, takeLimits } from "./limits.js";
 import { copyButton, growingMarkdown, markdown } from "./markdown.js";
 import { dictating, finishDictation, leaveDictation, setupDictation, toggleDictation } from "./dictation.js";
+import { editorOf, isEditing, questionActions, reopen, setupEditing, stopEditing, updateEditor } from "./edit.js";
 import { setupFollowup, updateFollowup } from "./followup.js";
 import { language, locale, t, told } from "./i18n.js";
 import { closeMenu, openMenu } from "./menu.js";
@@ -19,7 +20,7 @@ import { canSend, formatCost, formatTokens, icon, info, logo, modelName, node, o
 import { answeredList, showQuestion } from "./questions.js";
 import { canQueue, queueOf, renderQueue, setupQueue, startingMessage, takeQueues } from "./queue.js";
 import { readButton, setupReading, stopReading } from "./reading.js";
-import { takeReplies } from "./replies.js";
+import { takeReplies, withEdit } from "./replies.js";
 import { stepList } from "./steps.js";
 import "./custom-themes.js";
 import "./gallery.js";
@@ -71,6 +72,8 @@ const apple = navigator.platform.startsWith("Mac");
 const shell = find(".shell");
 const currentThread = () => conversations.find(({ id }) => id === active);
 const reply = (id = active) => replies.get(id);
+/** Nothing earlier in the open thread can change now. */
+const isBusy = () => !!reply() || !!queueOf(active)?.messages.length;
 const currentProvider = () => currentThread()?.provider || draft().provider;
 const nativeWindow = window.__TAURI__.window.getCurrentWindow();
 document.body.classList.toggle("apple", apple);
@@ -152,7 +155,7 @@ function keepMessages(read, id, messages) {
   saved = { id, messages };
 }
 function savedMessages() {
-  return saved.id === active ? saved.messages : [];
+  return saved.id === active ? withEdit(saved.messages, reply()?.edit) : [];
 }
 /** The open thread exists, but its messages have not been read yet. */
 const unread = () => !!currentThread() && saved.id !== active;
@@ -286,6 +289,22 @@ setupQueue({
   error: showError,
 });
 
+setupEditing({
+  send: askAgain,
+  changed() {
+    updateSend();
+    renderMessages();
+  },
+});
+
+/** What the editor of a question has to know about the open thread. */
+const updateEditing = () => updateEditor(active, (index) => ({
+  busy: isBusy(),
+  ready: ready(currentProvider()),
+  later: savedMessages().slice(index + 1),
+  acts: accessOf() !== "chat",
+}));
+
 setupFollowup({
   thread: () => active,
   provider: currentProvider,
@@ -410,7 +429,7 @@ function updateSend() {
   const key = currentProvider();
   const here = reply();
   setAnswering(replies.size > 0);
-  noteDraft([...drafts.values()].some(({ text, images, files }) => text.trim() || images.length || files.length));
+  noteDraft([...drafts.values()].some(({ text, images, files }) => text.trim() || images.length || files.length) || isEditing());
   showStatus({ running: !!here, asking: !!here?.question, name: providerName(key), title: currentThread()?.title || t("New thread") });
   renderTriggers();
   renderAccess();
@@ -429,6 +448,7 @@ function updateSend() {
     folder: (id) => ask("pick_folder", { id }),
   });
   updateFollowup();
+  updateEditing();
   renderGit();
 }
 
@@ -967,6 +987,7 @@ function bubble(message, index) {
     const { quote, text } = splitQuote(message.text);
     if (quote) item.append(node("blockquote", "quoted", quote));
     if (text) item.append(node("div", "message-text", text));
+    item.append(questionActions(active, index, message, canAct));
   } else {
     if (message.notice) item.append(node("p", "muted small", autoNotice(message.notice)));
     if (message.answers?.length) item.append(answeredList(message.answers));
@@ -1031,6 +1052,8 @@ function renderMessages() {
   const had = same ? drawn.items.filter((item) => !item.live).length : Infinity;
   const items = [...stored, ...startingMessage(active, stored), ...(live ? [growingReply] : [])].map((message, index) => {
     // The text of a live reply arrives through drawStream.
+    const editor = message.role === "user" && !live && editorOf(active, index, message);
+    if (editor) return { key: editor, node: editor.node };
     const key = message.live ? JSON.stringify([message.answers, message.question, message.notice]) : index + JSON.stringify(message);
     const old = same && drawn.items.find((item) => item.key === key && (!message.live || item.live === live));
     if (old) return old;
@@ -1053,6 +1076,8 @@ function renderMessages() {
   while (transcript.children.length > items.length) transcript.lastChild.remove();
   if (!same && canMove()) transcript.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: "ease" });
   drawn = { id: active, items };
+  transcript.classList.toggle("busy", isBusy());
+  updateEditing();
   drawSteps();
   renderQueue(active, !!live?.question);
   renderLimit(conversation, { running: !!live, resends: stored.at(-1)?.role === "user", queued: !!queueOf(active) });
@@ -1102,6 +1127,8 @@ async function refresh() {
   single = !state.running;
   const before = [...replies.values()].filter(({ sending }) => sending === undefined);
   takeReplies(replies, state);
+  // A reply that is about to go away must not be read on.
+  for (const { id, edit } of replies.values()) if (edit) stopReading(id, edit.index);
   takeQueues(state);
   takeLimits(state);
   // `send` does this for a reply that it waits for.
@@ -1118,6 +1145,7 @@ async function refresh() {
   known = [...currentIds()];
   for (const id of deleted) {
     dropDraft(id);
+    stopEditing(id);
     stopReading(id);
   }
   const closed = deleted.includes(active);
@@ -1275,17 +1303,52 @@ async function send(event) {
     }
     if ((active === id && !explains(id)) || !thread) showError(error);
   } finally {
-    // The next message of the queue may already have a reply, so the snapshot decides.
-    if (live) {
-      live.sending = false;
-      refreshProviders([key]);
-    }
-    asked.add(id);
-    if (active === id) updateComposer();
-    await refresh().catch((error) => {
-      if (live && reply(id) === live) replies.delete(id);
-      showError(error);
-    });
+    await sent(id, live, key);
+  }
+}
+
+/** A message was answered, joined the queue or failed. */
+async function sent(id, live, key) {
+  // The next message of the queue may already have a reply, so the snapshot decides.
+  if (live) {
+    live.sending = false;
+    refreshProviders([key]);
+  }
+  asked.add(id);
+  if (active === id) updateComposer();
+  await refresh().catch((error) => {
+    if (live && reply(id) === live) replies.delete(id);
+    showError(error);
+  });
+}
+
+/** Sends an edited question. Asc keeps the old messages until the model answers it. */
+async function askAgain(id, editor, { text, imageIds, files }) {
+  const { index, message } = editor;
+  const place = { index, id: message.id ?? null, count: saved.messages.length, imageIds, files: files.map((file) => file.id) };
+  const { model, effort } = draft(id);
+  const key = currentProvider();
+  const live = { id, text: "", answered: [], steps: [], sending: true, edit: { index, question: { role: "user", text, imageIds, files } } };
+  showError();
+  asked.add(id);
+  replies.set(id, live);
+  stopReading(id, index);
+  updateSend();
+  renderThreads();
+  renderMessages();
+  toBottom();
+  prompt.focus();
+  try {
+    await ask("edit_message", { conversationId: id, place, text, model, effort });
+  } catch (error) {
+    const now = await ask("read_thread", { id }).catch(() => []);
+    const accepted = now[index]?.role === "user" && now[index].id && now[index].id !== message.id;
+    live.edit = accepted ? live.edit : undefined;
+    await refresh().catch(() => {});
+    if (!accepted) reopen(id, editor);
+    if (active === id && !(accepted && explains(id))) showError(error);
+  } finally {
+    await sent(id, live, key);
   }
 }
 
@@ -1352,7 +1415,7 @@ prompt.addEventListener("keydown", (event) => {
   }
 });
 document.addEventListener("paste", (event) => {
-  if (document.querySelector("dialog[open]") || settingsOpen() || event.target === search) return;
+  if (document.querySelector("dialog[open]") || settingsOpen() || event.target === search || event.target.closest?.(".editing")) return;
   const image = [...(event.clipboardData?.items || [])].find((item) => item.type.startsWith("image/"))?.getAsFile();
   const files = canAttach() ? [...(event.clipboardData?.files || [])] : [];
   if (!files.length && image) files.push(image);

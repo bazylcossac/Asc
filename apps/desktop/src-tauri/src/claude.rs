@@ -1,7 +1,9 @@
 use crate::{
     access::{Access, Approval, AutoOff, Outcome, Step},
+    branch::{Start, LOST},
     chat::{
-        auto_is_off, note, path_dirs, refuse, settle, stream, Connection, Reply, RunState, Turn,
+        accept, auto_is_off, note, path_dirs, refuse, settle, stream, Connection, Reply, RunState,
+        Turn,
     },
     files,
     limits::{waits_in_claude, Watch, USED_UP},
@@ -837,12 +839,7 @@ fn own_tools(access: Access) -> String {
 }
 
 /// Starts Claude Code for one reply. It gets the question later.
-fn open(
-    turn: &Turn<'_>,
-    access: Access,
-    own: &OwnRules,
-    session: Option<Uuid>,
-) -> Result<(Session, Output), String> {
+fn open(turn: &Turn<'_>, access: Access, own: &OwnRules) -> Result<(Session, Output), String> {
     let mut command = match access {
         Access::Chat | Access::Ask | Access::Auto => command(turn.workspace)?,
         Access::Full => own_command(turn.workspace)?,
@@ -870,9 +867,7 @@ fn open(
     if let Some(effort) = turn.effort {
         command.args(["--effort", effort]);
     }
-    if let Some(id) = session {
-        command.arg("--resume").arg(id.to_string());
-    }
+    command.args(start_arguments(&turn.start));
     let mut child = command
         .stdin(Stdio::piped())
         .spawn()
@@ -927,11 +922,34 @@ async fn turn_auto_on(
     }
 }
 
-pub async fn run_turn(
-    app: &AppHandle,
-    turn: Turn<'_>,
-    session: Option<Uuid>,
-) -> Result<Reply, String> {
+/// The place in the session that this message brings. `question` is the one of the question,
+/// which stays until there is a part of the reply.
+fn position<'a>(message: &'a Value, question: &'a str) -> Option<&'a str> {
+    if !message["parent_tool_use_id"].is_null() {
+        return None;
+    }
+    match message["type"].as_str()? {
+        "assistant" | "user" => message["uuid"].as_str(),
+        "stream_event" if message["event"]["type"] == "message_start" => Some(question),
+        _ => None,
+    }
+}
+
+fn start_arguments(start: &Start) -> Vec<&str> {
+    match start {
+        Start::New => Vec::new(),
+        Start::Resume(session) => vec!["--resume", session],
+        Start::Branch { session, at } => {
+            let mut arguments = vec!["--resume", session, "--fork-session"];
+            if let Some(at) = at {
+                arguments.extend(["--resume-session-at", at]);
+            }
+            arguments
+        }
+    }
+}
+
+pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> {
     let pngs = read_images(turn.image_paths)?;
     let start = json!({"type":"control_request","request_id":"start","request":{
         "subtype":"initialize","sdkMcpServers":["asc"]
@@ -939,6 +957,12 @@ pub async fn run_turn(
     let mut start = format!("{start}\n");
     let mut question = user_message(turn.prompt, &pngs);
     files::add_documents(&mut question, turn.documents)?;
+    // A place in the session, like the names that Claude Code gives to its own messages. A
+    // question sent again needs a new one.
+    let place = Uuid::new_v4().to_string();
+    question["uuid"] = json!(place);
+    // Claude Code refuses a branch before anything else.
+    let mut may_be_lost = turn.start.is_branch();
     let mut access = turn.access;
     let mut own = OwnRules::default();
     let mut started = None;
@@ -946,7 +970,7 @@ pub async fn run_turn(
         own = OwnRules::load(&app.path().home_dir().map_err(|error| error.to_string())?);
         let mut off = own.off;
         if off.is_none() {
-            let (mut running, mut lines) = open(&turn, access, &own, session)?;
+            let (mut running, mut lines) = open(&turn, access, &own)?;
             let tools = Some((app, &turn));
             match turn_auto_on(&mut running, &mut lines, &start, tools).await {
                 Ok(()) => started = Some((running, lines)),
@@ -963,16 +987,15 @@ pub async fn run_turn(
             start.clear();
             started
         }
-        None => open(&turn, access, &own, session)?,
+        None => open(&turn, access, &own)?,
     };
     let input = format!("{start}{question}\n");
-    running
-        .write(&input)
-        .await
-        .map_err(|_| "Claude Code rejected the input. Check your CLI version.")?;
+    running.write(&input).await.map_err(|_| match may_be_lost {
+        true => LOST,
+        false => "Claude Code rejected the input. Check your CLI version.",
+    })?;
     let mut response = Response {
-        resumed: session.is_some(),
-        session,
+        resumed: turn.start != Start::New,
         ..Default::default()
     };
     let mut watch = Watch::default();
@@ -1009,12 +1032,25 @@ pub async fn run_turn(
             let reason = reason.or(message["message"].as_str());
             refuse(app, turn.conversation_id, id, reason);
         }
+        match message["type"].as_str() {
+            Some("result") if may_be_lost => return Err(LOST.into()),
+            Some("system" | "stream_event" | "assistant") => may_be_lost = false,
+            _ => {}
+        }
         note_steps(app, turn.conversation_id, &message);
         let answer = response.accept(&message, |text| {
             stream(app, turn.conversation_id, text);
         });
-        app.state::<RunState>()
-            .opened(turn.conversation_id, response.session);
+        let state = app.state::<RunState>();
+        let session = response.session.map(|id| id.to_string());
+        state.opened(turn.conversation_id, session);
+        // The model answers. A limit or another refusal comes without this event.
+        if message["event"]["type"] == "message_start" && message["parent_tool_use_id"].is_null() {
+            accept(app, turn.conversation_id)?;
+        }
+        if let Some(position) = position(&message, &place) {
+            state.reached(turn.conversation_id, position);
+        }
         watch.note(&message);
         if let Some(limit) = waits_in_claude(&message) {
             app.state::<RunState>()
@@ -1063,7 +1099,11 @@ pub async fn run_turn(
             });
         }
     }
-    Err("Claude Code exited early. Update the CLI and check your sign-in.".into())
+    Err(match may_be_lost {
+        true => LOST,
+        false => "Claude Code exited early. Update the CLI and check your sign-in.",
+    }
+    .into())
 }
 
 #[cfg(test)]
@@ -1085,6 +1125,42 @@ mod tests {
             assert!(matches!(&ended[..], [Report::Ended(id, how)] if id == "1" && *how == outcome));
         }
         assert!(reports(&json!({"message": {"content": "text"}})).is_empty());
+    }
+
+    #[test]
+    fn a_branch_copies_the_session_up_to_a_place() {
+        let branch = |at: Option<&str>| Start::Branch {
+            session: "s".into(),
+            at: at.map(str::to_owned),
+        };
+        assert!(start_arguments(&Start::New).is_empty());
+        assert_eq!(
+            start_arguments(&Start::Resume("s".into())),
+            ["--resume", "s"]
+        );
+        assert_eq!(
+            start_arguments(&branch(None)),
+            ["--resume", "s", "--fork-session"]
+        );
+        assert_eq!(
+            start_arguments(&branch(Some("m")))[3..],
+            ["--resume-session-at", "m"]
+        );
+    }
+
+    #[test]
+    fn a_place_is_the_last_message_of_the_reply_itself() {
+        let read = |message: Value| position(&message, "question").map(str::to_owned);
+        let start =
+            json!({"type": "stream_event", "event": {"type": "message_start"}, "uuid": "x"});
+        assert_eq!(read(start).as_deref(), Some("question"));
+        for kind in ["assistant", "user"] {
+            let message = json!({"type": kind, "uuid": "a", "parent_tool_use_id": null});
+            assert_eq!(read(message).as_deref(), Some("a"));
+            let message = json!({"type": kind, "uuid": "a", "parent_tool_use_id": "agent"});
+            assert_eq!(read(message), None);
+        }
+        assert_eq!(read(json!({"type": "result", "uuid": "r"})), None);
     }
 
     #[test]

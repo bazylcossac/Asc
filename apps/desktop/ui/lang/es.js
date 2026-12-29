@@ -871,4 +871,12 @@ export default (globalThis.ascWords ??= {}).es = {
   "Git took too long.": "Git ha tardado demasiado.",
   "This folder is not a Git repository with a commit.": "Esta carpeta no es un repositorio de Git con un commit.",
   "The thread is deleted, but its worktree stayed in {path}: {error}": "El hilo se ha eliminado, pero su worktree sigue en {path}: {error}",
+  "Edit question": "Editar pregunta",
+  "Copy question": "Copiar pregunta",
+  "The {count} messages after this question will be removed.": { one: "Se eliminará el mensaje posterior a esta pregunta.", many: "Se eliminarán los {count} mensajes posteriores a esta pregunta.", other: "Se eliminarán los {count} mensajes posteriores a esta pregunta." },
+  "Files that were already changed and commands that already ran stay as they are.": "Los archivos ya modificados y los comandos ya ejecutados se quedan como están.",
+  "Wait until the reply ends and the queue is empty.": "Espera a que termine la respuesta y la cola esté vacía.",
+  "This thread has changed. Look at it again before you edit the question.": "Este hilo ha cambiado. Vuelve a mirarlo antes de editar la pregunta.",
+  "Send or remove the queued messages before you edit a question.": "Envía o quita los mensajes en cola antes de editar una pregunta.",
+  "The question was not sent.": "La pregunta no se envió.",
 };

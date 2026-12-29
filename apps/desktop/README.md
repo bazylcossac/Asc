@@ -112,6 +112,23 @@ Kolejkę trzyma Rust (`src-tauri/src/queue.rs`), więc zamknięcie okna jej nie 
 
 Rozszerzenie i dashboard nie mają kolejki. Można w nich wysłać następną wiadomość dopiero po odpowiedzi, tak jak wcześniej.
 
+## Edycja wcześniejszego pytania
+
+Najechanie na swoje pytanie albo przejście do niego klawiaturą pokazuje **Copy question** i **Edit question**. Edycja otwiera tekst w tym samym miejscu, razem z cytatem, obrazami i plikami, które można usunąć. **Enter** wysyła, a **Esc** rezygnuje. Działa to w oknie Asc Desktop i w nakładce, także bez żadnej zmiany w tekście, żeby zapytać jeszcze raz. Nowe pytanie dostaje model wybrany obecnie w polu wiadomości.
+
+Wysłane pytanie zastępuje stare i usuwa wszystko, co było po nim. Gdy zniknie więcej niż ostatnia odpowiedź, Asc mówi o tym przed wysłaniem. Pliki zmienione przez model i wykonane polecenia zostają, jak były, a wątek zachowuje swój folder i worktree. Edytować można dopiero po zakończeniu odpowiedzi i przy pustej kolejce. Edycja odwołuje kontynuację po [odnowieniu limitu](#wyczerpany-limit).
+
+Stare wiadomości znikają dopiero, gdy model zacznie odpowiadać. Jeśli wcześniej coś się nie uda (brak logowania, wyczerpany limit, błąd obrazu), wątek zostaje bez zmian, a poprawiony tekst wraca do edycji. Obrazy i pliki Asc kasuje wtedy, gdy używały ich tylko usunięte wiadomości.
+
+Model naprawdę nie zna usuniętej części. Asc zapisuje przy wiadomościach ich miejsce w sesji CLI, a po edycji tworzy z niej odgałęzienie, które kończy się przed zmienionym pytaniem:
+
+- **Codex:** `thread/fork` z `lastTurnId`.
+- **Claude Code:** `--resume`, `--fork-session` i `--resume-session-at`.
+
+Przy zmianie pierwszego pytania zaczyna się zupełnie nowa sesja. Gdy miejsca nie ma, na przykład w wątkach sprzed tej wersji, albo CLI go nie znajdzie, Asc też zaczyna nową sesję i podaje jej zachowane wiadomości jako tekst: najnowsze do 256 KB i do 8 obrazów. Z działań modelu trafia tam tylko ich lista. Stara sesja zostaje w plikach samego CLI, tak jak po usunięciu wątku, ale wątek już z niej nie korzysta.
+
+Edycji nie ma w rozszerzeniu i dashboardzie, a Asc odrzuca stamtąd takie polecenie. Kod jest w `src-tauri/src/edit.rs` i `ui/edit.js`. Odgałęzienia opisuje `src-tauri/src/branch.rs`, niezależnie od edycji. Test z prawdziwymi programami wysyła kilka krótkich zapytań: `cargo test --locked local_models_forget -- --ignored`.
+
 ## Wyczerpany limit
 
 Gdy odpowiedź kończy się przez wyczerpany limit, wątek pokazuje, który to limit i o której się odnowi, oraz dwa przyciski. **Snooze until reset** usypia wątek do odnowienia. **Continue at reset** sprawia, że Asc sam wróci wtedy do pracy. Ten wybór dotyczy tylko jednego wątku i nigdy nie jest domyślny. W menu wątku **Snooze → Until the limit resets** pojawia się, gdy wyczerpany jest limit, z którego korzysta model wątku. Przy kilku takich limitach liczy się ten, który odnowi się najpóźniej. Asc dolicza minutę zapasu.

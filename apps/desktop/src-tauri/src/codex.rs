@@ -1,6 +1,9 @@
 use crate::{
     access::{Access, Approval, AutoOff, Step},
-    chat::{auto_is_off, note, path_dirs, refuse, stream, Connection, Reply, RunState, Turn},
+    branch::{Start, LOST},
+    chat::{
+        accept, auto_is_off, note, path_dirs, refuse, stream, Connection, Reply, RunState, Turn,
+    },
     limits::{from_codex, may_be_codex},
     questions::{self, Choice, Question},
     store::{now, Store},
@@ -606,6 +609,15 @@ fn unanswered(item: &Value) -> Vec<Question> {
         .collect()
 }
 
+/// The model has begun. A limit or another refusal ends the turn without such an item.
+fn is_answer(item: &Value) -> bool {
+    let kind = item["type"].as_str().unwrap_or_default();
+    !matches!(
+        kind,
+        "" | "userMessage" | "hookPrompt" | "contextCompaction"
+    )
+}
+
 fn input(prompt: &str, images: &[PathBuf]) -> Vec<Value> {
     let mut input = vec![json!({"type": "text", "text": prompt})];
     input.extend(
@@ -699,6 +711,46 @@ pub async fn close_ready() {
 }
 
 impl Client {
+    /// Opens the thread for a turn: a new one, the same or a branch.
+    async fn open_thread(
+        &mut self,
+        workspace: &Path,
+        access: Access,
+        config: Value,
+        instructions: String,
+        start: &Start,
+    ) -> Result<Value, String> {
+        let mut params = json!({
+            "cwd": workspace,
+            "approvalPolicy": access.approval_policy(),
+            "approvalsReviewer": access.approvals_reviewer(),
+            "sandbox": access.sandbox(),
+            "config": config,
+            "developerInstructions": instructions
+        });
+        let method = match start {
+            Start::New => {
+                params["dynamicTools"] = json!(tools(access));
+                "thread/start"
+            }
+            Start::Resume(session) => {
+                params["threadId"] = json!(session);
+                "thread/resume"
+            }
+            Start::Branch { session, at } => {
+                params["threadId"] = json!(session);
+                params["lastTurnId"] = json!(at);
+                params["excludeTurns"] = json!(true);
+                "thread/fork"
+            }
+        };
+        let opened = self.request(3, method, params).await;
+        opened.map_err(|error| match start.is_branch() {
+            true => LOST.into(),
+            false => error,
+        })
+    }
+
     /// The model, its effort and the settings of a thread for a short question.
     async fn settings(&mut self, workspace: &Path) -> Result<(Value, Value, Value), String> {
         let account = account(self).await?;
@@ -800,12 +852,6 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
     if !matches!(connection(&account), Connection::Connected { .. }) {
         return Err("Sign in to the official Codex CLI with your ChatGPT account (codex login). Asc’s Codex connection uses that login.".into());
     }
-    let store = app.state::<Store>();
-    let existing = store.view(|data| {
-        let mut threads = data.conversations.iter();
-        let thread = threads.find(|item| item.id == conversation)?;
-        thread.codex_thread.clone()
-    })?;
     if access == Access::Auto {
         if let Some(off) = client.auto_off(workspace).await {
             access = Access::Ask;
@@ -813,39 +859,9 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
         }
     }
     let config = client.config(workspace, access).await?;
-    let thread = if let Some(existing) = existing {
-        client
-            .request(
-                3,
-                "thread/resume",
-                json!({
-                    "threadId": existing,
-                    "cwd": workspace,
-                    "approvalPolicy": access.approval_policy(),
-                    "approvalsReviewer": access.approvals_reviewer(),
-                    "sandbox": access.sandbox(),
-                    "config": config,
-                    "developerInstructions": turn.with_folder(access.developer_instructions())
-                }),
-            )
-            .await?
-    } else {
-        client
-            .request(
-                3,
-                "thread/start",
-                json!({
-                    "cwd": workspace,
-                    "approvalPolicy": access.approval_policy(),
-                    "approvalsReviewer": access.approvals_reviewer(),
-                    "sandbox": access.sandbox(),
-                    "config": config,
-                    "developerInstructions": turn.with_folder(access.developer_instructions()),
-                    "dynamicTools": tools(access)
-                }),
-            )
-            .await?
-    };
+    let instructions = turn.with_folder(access.developer_instructions());
+    let opened = client.open_thread(workspace, access, config, instructions, &turn.start);
+    let thread = opened.await?;
     let thread_id = thread["thread"]["id"]
         .as_str()
         .ok_or("Codex did not open a conversation.")?
@@ -854,15 +870,20 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
         access = Access::Ask;
         auto_is_off(app, conversation, AutoOff::Settings);
     }
-    store.update(|data| {
-        let item = data
-            .conversations
-            .iter_mut()
-            .find(|item| item.id == conversation)
-            .ok_or("Conversation was removed.")?;
-        item.codex_thread = Some(thread_id.clone());
-        Ok(())
-    })?;
+    let state = app.state::<RunState>();
+    state.opened(conversation, Some(thread_id.clone()));
+    // An edited question brings its session along when the thread gets it.
+    if !state.is_edit_waiting(conversation) {
+        app.state::<Store>().update(|data| {
+            let item = data
+                .conversations
+                .iter_mut()
+                .find(|item| item.id == conversation)
+                .ok_or("Conversation was removed.")?;
+            item.codex_thread = Some(thread_id.clone());
+            Ok(())
+        })?;
+    }
     let input = input(turn.prompt, turn.image_paths);
     let start = |id: u64, input: Value| {
         json!({
@@ -897,11 +918,17 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
                 return Err(error.into());
             }
             turn_id = message["result"]["turn"]["id"].clone();
+            if let Some(id) = turn_id.as_str() {
+                state.reached(conversation, id);
+            }
         }
         let params = &message["params"];
         let method = message["method"].as_str();
         if let Some("item/started" | "item/completed") = method {
             let completed = method == Some("item/completed");
+            if is_answer(&params["item"]) {
+                accept(app, conversation)?;
+            }
             if let Some(step) = Step::from_codex(&params["item"], completed) {
                 note(app, conversation, step);
             }
@@ -1154,6 +1181,20 @@ mod tests {
         ] {
             assert!(!permits_auto(&rules), "{rules}");
         }
+    }
+
+    #[test]
+    fn only_work_of_the_model_accepts_a_question() {
+        for (kind, answers) in [
+            ("userMessage", false),
+            ("contextCompaction", false),
+            ("reasoning", true),
+            ("agentMessage", true),
+            ("commandExecution", true),
+        ] {
+            assert_eq!(is_answer(&json!({"type": kind})), answers, "{kind}");
+        }
+        assert!(!is_answer(&Value::Null));
     }
 
     #[test]

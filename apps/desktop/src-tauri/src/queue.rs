@@ -7,6 +7,7 @@
 use crate::{
     access::Access,
     chat::{self, Begun, RunGuard, RunState},
+    edit::Place,
     files::{self, Drafts, File},
     overlay::Overlay,
     project::Project,
@@ -48,6 +49,9 @@ pub struct Outgoing {
     /// The choice for a new thread. A saved thread keeps its own.
     #[serde(flatten, with = "crate::access::saved")]
     pub access: Access,
+    /// The earlier question that this one replaces. Such a message never waits in a queue.
+    #[serde(skip)]
+    pub replaces: Option<Place>,
     /// The folder for a new thread. A saved thread keeps its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<Project>,
@@ -258,6 +262,16 @@ impl Queues {
             return Ok(None);
         }
         run.begin(thread).map(Some)
+    }
+
+    /// Begins the turn of an edited question. A message that waits was written for the thread as
+    /// it is, so nothing may wait in it.
+    pub fn begin_edit(&self, run: &RunState, thread: Uuid) -> Result<Begun, String> {
+        let threads = self.lock();
+        if threads.contains_key(&thread) {
+            return Err("Send or remove the queued messages before you edit a question.".into());
+        }
+        run.begin(thread)
     }
 
     /// Adds a message after `begin`, or gives up its place when it could not be saved. Returns
@@ -920,6 +934,24 @@ mod tests {
         desk.send(message("four"));
         assert!(!desk.paused());
         assert_eq!(desk.finish(begun, true).unwrap().0.text, "four");
+    }
+
+    #[test]
+    fn a_question_is_edited_only_when_nothing_runs_or_waits() {
+        let desk = desk();
+        let edit = || desk.queues.begin_edit(&desk.run, desk.thread);
+        let begun = desk.send(message("one")).unwrap();
+        assert!(edit().is_err());
+        let two = message("two");
+        desk.send(two.clone());
+        desk.finish(begun, false);
+        // The reply has ended, but a message still waits.
+        assert!(edit().is_err());
+        desk.queues.remove(desk.thread, two.id).unwrap();
+        let begun = edit().unwrap();
+        // A new message waits for the edited question like for any other.
+        assert!(desk.send(message("three")).is_none());
+        assert_eq!(desk.finish(begun, true).unwrap().0.text, "three");
     }
 
     #[test]

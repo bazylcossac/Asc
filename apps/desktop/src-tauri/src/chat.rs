@@ -1,6 +1,8 @@
 use crate::{
     access::{resolve, Access, AutoOff, Origin, Outcome, Step, APP_ONLY},
+    branch::{self, Start},
     capture, claude, codex,
+    edit::{self, Edit, Place},
     files::{self, Document, Drafts},
     followup::{self, Followups},
     limits::{Limits, Reached},
@@ -50,8 +52,12 @@ struct Run {
     steps: Vec<Step>,
     notice: Option<String>,
     text: String,
-    /// The session of Claude Code, known before the reply ends.
-    session: Option<Uuid>,
+    /// The session of the CLI, known before the reply ends.
+    session: Option<String>,
+    /// The last place in that session that belongs to this turn. See `branch.rs`.
+    position: Option<String>,
+    /// The question of this turn, when it takes the place of an earlier one.
+    edit: Option<Edit>,
     /// The limit that ended the reply.
     limit: Option<Reached>,
 }
@@ -79,6 +85,8 @@ pub struct Running {
     steps: Vec<Step>,
     /// Why Auto asks about every action.
     notice: Option<String>,
+    /// The thread looks like this while its edited question is answered.
+    edit: Option<Edit>,
 }
 
 #[derive(Default)]
@@ -161,6 +169,7 @@ impl RunState {
                 text: run.text.clone(),
                 question: question.filter(|_| !hidden).cloned(),
                 answered: run.answered.clone(),
+                edit: run.edit.clone(),
                 steps: if hidden {
                     Vec::new()
                 } else {
@@ -205,8 +214,23 @@ impl RunState {
         self.with(thread, |run| run.question.is_some()) == Some(true)
     }
 
-    pub fn opened(&self, thread: Uuid, session: Option<Uuid>) {
+    pub fn opened(&self, thread: Uuid, session: Option<String>) {
         self.with(thread, |run| run.session = session);
+    }
+
+    pub fn reached(&self, thread: Uuid, position: &str) {
+        self.with(thread, |run| run.position = Some(position.to_owned()));
+    }
+
+    /// The question of this turn waits until the provider answers it.
+    pub fn is_edit_waiting(&self, thread: Uuid) -> bool {
+        let waits = |run: &mut Run| run.edit.as_ref().is_some_and(|edit| !edit.accepted);
+        self.with(thread, waits) == Some(true)
+    }
+
+    fn has_edited(&self, thread: Uuid) -> bool {
+        let accepted = |run: &mut Run| run.edit.as_ref().is_some_and(|edit| edit.accepted);
+        self.with(thread, accepted) == Some(true)
     }
 
     pub fn limited(&self, thread: Uuid, limit: Option<Reached>) {
@@ -227,6 +251,7 @@ impl RunState {
                 text: run.text.clone(),
                 answers: run.answered.clone(),
                 steps,
+                position: run.position.clone(),
                 notice: run.notice.clone(),
                 ..Default::default()
             }
@@ -309,6 +334,8 @@ impl Run {
             notice: None,
             text: String::new(),
             session: None,
+            position: None,
+            edit: None,
             limit: None,
         };
         (run, receiver)
@@ -531,7 +558,8 @@ pub struct Request {
 }
 
 impl Request {
-    fn check(self, root: &Path, drafts: &Drafts) -> Result<Outgoing, String> {
+    /// `attached` says that the message already has pictures or files.
+    fn check(self, root: &Path, drafts: &Drafts, attached: bool) -> Result<Outgoing, String> {
         let text = self.text.trim().to_owned();
         if [&self.model, &self.effort]
             .into_iter()
@@ -541,7 +569,7 @@ impl Request {
             return Err("Choose a model from the list.".into());
         }
         let nothing = text.is_empty() && self.images.is_empty() && self.files.is_empty();
-        if nothing || text.len() > MAX_PROMPT {
+        if (nothing && !attached) || text.len() > MAX_PROMPT {
             return Err(
                 "Enter a question or attach an image. Questions can contain up to 32 KB of text."
                     .into(),
@@ -563,12 +591,14 @@ impl Request {
             model: self.model,
             effort: self.effort,
             access: self.access,
+            replaces: None,
             project: project.transpose()?,
         })
     }
 }
 
 /// One question for a provider, with its choices already validated.
+#[derive(Clone)]
 pub struct Turn<'a> {
     pub conversation_id: Uuid,
     pub prompt: &'a str,
@@ -579,6 +609,7 @@ pub struct Turn<'a> {
     pub effort: Option<&'a str>,
     pub workspace: &'a Path,
     pub access: Access,
+    pub start: Start,
     /// What the model has to know about the folder of the thread.
     pub folder: Option<String>,
 }
@@ -780,7 +811,7 @@ pub async fn send_message(
 /// Sends a message from a window of Asc, or queues it while the thread answers.
 async fn send(app: &AppHandle, conversation_id: Uuid, request: Request) -> Result<(), String> {
     let drafts = app.state::<Drafts>();
-    let mut message = request.check(app.state::<Store>().root(), &drafts)?;
+    let mut message = request.check(app.state::<Store>().root(), &drafts, false)?;
     let (run, queues, store) = (
         app.state::<RunState>(),
         app.state::<Queues>(),
@@ -816,6 +847,78 @@ async fn send(app: &AppHandle, conversation_id: Uuid, request: Request) -> Resul
     Ok(())
 }
 
+/// Asks an earlier question of a thread again. Unlike a new message it never waits in a queue.
+pub async fn ask_again(
+    app: &AppHandle,
+    conversation_id: Uuid,
+    place: Place,
+    text: String,
+    model: Option<String>,
+    effort: Option<String>,
+) -> Result<(), String> {
+    let provider = app.state::<Store>().view(|data| {
+        let mut threads = data.conversations.iter();
+        let thread = threads.find(|thread| thread.id == conversation_id);
+        thread.map(|thread| thread.provider)
+    })?;
+    let request = Request {
+        provider: provider.ok_or("Conversation not found.")?,
+        text,
+        images: Vec::new(),
+        files: Vec::new(),
+        model,
+        effort,
+        access: Access::default(),
+        project: None,
+    };
+    let attached = !place.image_ids.is_empty() || !place.files.is_empty();
+    let mut message = request.check(
+        app.state::<Store>().root(),
+        &app.state::<Drafts>(),
+        attached,
+    )?;
+    message.image_ids = place.image_ids.clone();
+    message.replaces = Some(place);
+    let begun = app
+        .state::<Queues>()
+        .begin_edit(&app.state::<RunState>(), conversation_id)?;
+    take_turn(app.clone(), conversation_id, message, Origin::App, begun)
+        .await
+        .map(|_| ())
+}
+
+/// The provider answers, so an edited question takes its place in the thread. Does nothing for
+/// other turns.
+pub fn accept(app: &AppHandle, conversation_id: Uuid) -> Result<(), String> {
+    let state = app.state::<RunState>();
+    if !state.is_edit_waiting(conversation_id) {
+        return Ok(());
+    }
+    let run = state.with(conversation_id, |run| {
+        Some((run.edit.clone()?, run.session.clone()))
+    });
+    let Some((edit, session)) = run.flatten() else {
+        return Ok(());
+    };
+    let store = app.state::<Store>();
+    let messages = store.update(|data| edit.apply(data, conversation_id, session))?;
+    state.with(conversation_id, |run| {
+        if let Some(edit) = &mut run.edit {
+            edit.accepted = true;
+        }
+    });
+    let removed = Conversation {
+        messages,
+        ..Default::default()
+    };
+    if let Err(error) = store.remove_attachments(&[removed]) {
+        eprintln!("Asc could not delete everything of the removed messages: {error}");
+    }
+    app.state::<Limits>().forget(conversation_id);
+    let _ = app.emit("asc:conversations-changed", ());
+    Ok(())
+}
+
 /// Answers one question from the browser extension or the dashboard. It never waits in a queue.
 pub async fn ask(
     app: &AppHandle,
@@ -829,7 +932,7 @@ pub async fn ask(
     if request.project.is_some() {
         return Err(APP_ONLY.into());
     }
-    let message = request.check(app.state::<Store>().root(), &app.state::<Drafts>())?;
+    let message = request.check(app.state::<Store>().root(), &app.state::<Drafts>(), false)?;
     let begun = app.state::<RunState>().begin(conversation_id)?;
     take_turn(app.clone(), conversation_id, message, origin, begun).await
 }
@@ -845,20 +948,24 @@ fn take_turn(
 ) -> Pin<Box<dyn Future<Output = Result<Conversation, String>> + Send>> {
     Box::pin(async move {
         app.state::<Followups>().stop(conversation_id);
+        let edits = message.replaces.is_some();
         let result = process_message(&app, conversation_id, message, origin, &mut cancelled).await;
         let stopped = app.state::<RunState>().is_stopped(conversation_id);
+        // Nothing changed in the thread, so it goes on waiting for a limit as before.
+        let refused = edits && !app.state::<RunState>().has_edited(conversation_id);
         let limit = app
             .state::<RunState>()
             .with(conversation_id, |run| run.limit.take())
             .flatten()
             .filter(|_| result.is_err() && !stopped && origin == Origin::App);
-        let waits = app.state::<Limits>().ended(
-            &app.state::<Store>(),
-            conversation_id,
-            limit,
-            stopped,
-            now(),
-        );
+        let waits = !refused
+            && app.state::<Limits>().ended(
+                &app.state::<Store>(),
+                conversation_id,
+                limit,
+                stopped,
+                now(),
+            );
         if waits {
             // Nothing for the user to look at: Asc tries again by itself.
             let _ = app.state::<Store>().mark_read(conversation_id);
@@ -918,6 +1025,17 @@ fn remove_images(paths: &[PathBuf]) {
     }
 }
 
+async fn answer(app: &AppHandle, provider: Provider, turn: Turn<'_>) -> Result<Reply, String> {
+    match provider {
+        Provider::Codex => codex::run_turn(app, turn).await,
+        Provider::Claude => claude::run_turn(app, turn).await,
+    }
+}
+
+fn is_lost(reply: &Result<Reply, String>) -> bool {
+    matches!(reply, Err(error) if error == branch::LOST)
+}
+
 async fn process_message(
     app: &AppHandle,
     conversation_id: Uuid,
@@ -931,21 +1049,22 @@ async fn process_message(
         text,
         image_ids,
         images,
-        files,
+        mut files,
         model,
         effort,
         access,
+        replaces,
         project,
     } = message;
     let store = app.state::<Store>();
     let existing = store.view(|data| {
         let mut threads = data.conversations.iter();
         let thread = threads.find(|thread| thread.id == conversation_id)?;
-        let known = (thread.provider, thread.claude_session, thread.access);
+        let known = (thread.provider, thread.session(), thread.access);
         Some((known, thread.project.clone()))
     })?;
     let (existing, used) = existing.unzip();
-    let access = resolve(existing.map(|(_, _, access)| access), access, origin)?;
+    let access = resolve(existing.as_ref().map(|it| it.2), access, origin)?;
     let project = project::of_turn(used, project, access);
     app.state::<RunState>().set_access(conversation_id, access);
     let workspace = match access {
@@ -957,10 +1076,42 @@ async fn process_message(
     if program(provider).is_none() {
         return Err("Install the selected CLI and sign in first.".into());
     }
-    if existing.is_some_and(|(used, ..)| used != provider) {
+    if existing.as_ref().is_some_and(|it| it.0 != provider) {
         return Err("Start a new thread to change providers.".into());
     }
+    let is_new = existing.is_none();
     let session = existing.and_then(|(_, session, _)| session);
+    let read = |place| edit::read(&store, conversation_id, place);
+    let earlier = replaces.as_ref().map(read).transpose()?;
+    let start = match &earlier {
+        Some(earlier) => Start::after(session, &earlier.kept),
+        None => Some(session.map_or(Start::New, Start::Resume)),
+    };
+    if let Some(earlier) = &earlier {
+        files.clone_from(&earlier.files);
+    }
+    let asked = Message {
+        id: Some(id),
+        role: "user".into(),
+        text: text.clone(),
+        image_ids,
+        files: files.clone(),
+        ..Default::default()
+    };
+    if let Some(earlier) = &earlier {
+        // Every window shows it from now on, also during the checks below.
+        let edit = Edit {
+            index: earlier.kept.len(),
+            question: asked.clone(),
+            model: model.clone(),
+            effort: effort.clone(),
+            retold: false,
+            accepted: false,
+        };
+        let state = app.state::<RunState>();
+        state.with(conversation_id, |run| run.edit = Some(edit));
+        let _ = app.emit("asc:conversations-changed", ());
+    }
     if provider == Provider::Claude {
         tokio::select! {
             _ = &mut cancelled => return Err("Response cancelled.".into()),
@@ -971,7 +1122,8 @@ async fn process_message(
             }
         }
     }
-    let image_paths: Vec<_> = image_ids.iter().map(|id| store.image_path(*id)).collect();
+    let pictures = asked.image_ids.iter();
+    let image_paths: Vec<_> = pictures.map(|id| store.image_path(*id)).collect();
     let question = match text.as_str() {
         "" => files::request(image_paths.len(), files.len()),
         text => text,
@@ -980,7 +1132,7 @@ async fn process_message(
     let (prompt, documents) = files::compose(store.root(), provider, &files, question)?;
     // The worktree of a new thread is made now, when the user really starts it. Stop waits until
     // Git is done, so no half of a worktree stays behind.
-    let begins = existing.is_none() || project.as_ref().is_some_and(Project::is_waiting);
+    let begins = is_new || project.as_ref().is_some_and(Project::is_waiting);
     let project = match project {
         Some(project) if begins => Some(project.ready(store.root()).await?),
         project => project,
@@ -989,6 +1141,10 @@ async fn process_message(
     let new_images = !images.is_empty();
     let saved = write_images(images, &image_paths).await;
     let written = saved.and_then(|()| {
+        // The thread gets an edited question in `accept`.
+        if earlier.is_some() {
+            return Ok(());
+        }
         store.update(|data| {
             let index = data
                 .conversations
@@ -1014,14 +1170,7 @@ async fn process_message(
             }
             // A question sent again after a limit takes the place of the failed one.
             conversation.messages.retain(|item| item.id != Some(id));
-            conversation.messages.push(Message {
-                id: Some(id),
-                role: "user".into(),
-                text: text.clone(),
-                image_ids,
-                files: files.clone(),
-                ..Default::default()
-            });
+            conversation.messages.push(asked);
             data.conversations.insert(0, conversation);
             Ok(())
         })
@@ -1034,7 +1183,9 @@ async fn process_message(
     }
     app.state::<Drafts>().sent(&files);
     app.state::<Queues>().sent(conversation_id, id);
-    app.state::<Limits>().forget(conversation_id);
+    if earlier.is_none() {
+        app.state::<Limits>().forget(conversation_id);
+    }
     let _ = app.emit("asc:conversations-changed", ());
     let turn = Turn {
         conversation_id,
@@ -1045,15 +1196,34 @@ async fn process_message(
         effort: effort.as_deref(),
         workspace: &workspace,
         access,
+        start: start.clone().unwrap_or_default(),
         folder: project.as_ref().map(Project::note),
     };
-    let turn = async {
-        match provider {
-            Provider::Codex => codex::run_turn(app, turn).await,
-            Provider::Claude => claude::run_turn(app, turn, session).await,
-        }
-    };
     let state = app.state::<RunState>();
+    let turn = async {
+        let reply = match start {
+            Some(_) => answer(app, provider, turn.clone()).await,
+            None => Err(branch::LOST.into()),
+        };
+        let Some(earlier) = earlier.as_ref().filter(|_| is_lost(&reply)) else {
+            return reply;
+        };
+        // The model may not keep the removed part, so it gets the rest in a new session.
+        state.with(conversation_id, |run| {
+            (run.session, run.position, run.notice) = (None, None, None);
+            if let Some(edit) = &mut run.edit {
+                edit.retold = true;
+            }
+        });
+        let (prompt, image_paths) = edit::retell(&store, &earlier.kept, &prompt, &image_paths);
+        let turn = Turn {
+            prompt: &prompt,
+            image_paths: &image_paths,
+            start: Start::New,
+            ..turn
+        };
+        answer(app, provider, turn).await
+    };
     let started = Instant::now();
     let mut waited = Duration::ZERO;
     // Time the user takes to answer a question counts neither as a timeout nor as reply time.
@@ -1077,10 +1247,15 @@ async fn process_message(
         _ = deadline => Err("The response timed out.".into()),
         result = turn => result,
     };
+    let response = response.and_then(|reply| accept(app, conversation_id).map(|()| reply));
     let duration = started.elapsed().saturating_sub(waited);
     if provider == Provider::Claude && response.is_err() {
         // The account may be the reason.
         claude::forget_account();
+    }
+    if state.is_edit_waiting(conversation_id) {
+        let error = response.err();
+        return Err(error.unwrap_or_else(|| "The question was not sent.".into()));
     }
     let kept = state.kept(conversation_id);
     // The user already knows how a reply that they stopped has ended.
@@ -1108,8 +1283,10 @@ async fn process_message(
             // What the model already did stays done, so the thread has to show it.
             Err(_) if !kept.steps.is_empty() || !kept.text.trim().is_empty() => {
                 // The model has to know it too when the thread goes on.
-                let session = state.with(conversation_id, |run| run.session).flatten();
-                item.claude_session = session.or(item.claude_session);
+                let session = state.with(conversation_id, |run| run.session.clone());
+                if let Some(session) = session.flatten() {
+                    item.set_session(Some(session));
+                }
                 item.messages.push(Message {
                     failed: true,
                     ..kept
@@ -1118,6 +1295,7 @@ async fn process_message(
             Err(_) => {
                 if let Some(last) = item.messages.last_mut() {
                     last.failed = true;
+                    last.position = kept.position;
                 }
             }
         }
