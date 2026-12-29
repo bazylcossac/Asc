@@ -4,8 +4,9 @@ use crate::{
     chat::{
         accept, auto_is_off, note, path_dirs, refuse, stream, Connection, Reply, RunState, Turn,
     },
-    limits::{from_codex, may_be_codex},
+    limits::{from_codex, may_be_codex, USED_UP},
     questions::{self, Choice, Question},
+    side::Pick,
     store::{now, Store},
     usage::{strings, text, Limit, Model, Status, Usage},
 };
@@ -635,7 +636,7 @@ pub async fn complete(
     prompt: &str,
 ) -> Result<String, String> {
     let mut client = Client::open(workspace, Access::Chat).await?;
-    let answer = client.answer(workspace, instructions, prompt, None, |_| {});
+    let answer = client.answer(workspace, instructions, prompt, &[], |_| {});
     answer.await.map(|(text, _)| text)
 }
 
@@ -677,7 +678,8 @@ pub async fn complete_ready(
         None => Client::open(workspace, Access::Chat).await?,
     };
     // After an error or a stopped question the next one gets a new Codex.
-    let answer = client.answer(workspace, instructions, prompt, Some(image), emit);
+    let image = [image.to_owned()];
+    let answer = client.answer(workspace, instructions, prompt, &image, emit);
     let (text, thread) = answer.await?;
     tauri::async_runtime::spawn(async move {
         // Otherwise Codex would keep the thread in memory.
@@ -771,35 +773,23 @@ impl Client {
         workspace: &Path,
         instructions: &str,
         prompt: &str,
-        image: Option<&Path>,
-        mut emit: impl FnMut(&str),
+        images: &[PathBuf],
+        emit: impl FnMut(&str),
     ) -> Result<(String, Value), String> {
-        let images: Vec<_> = image.map(Path::to_owned).into_iter().collect();
         let (model, effort, config) = self.settings(workspace).await?;
-        let started = self
-            .request(
-                4,
-                "thread/start",
-                json!({
-                    "cwd": workspace,
-                    "ephemeral": true,
-                    "approvalPolicy": "never",
-                    "sandbox": Access::Chat.sandbox(),
-                    "config": config,
-                    "developerInstructions": instructions
-                }),
-            )
-            .await?;
+        let mut params = unsaved(workspace, config);
+        params["developerInstructions"] = json!(instructions);
+        let started = self.request(4, "thread/start", params).await?;
         let thread = started["thread"]["id"].clone();
-        self.write(json!({"id": 5, "method": "turn/start", "params": {
-            "threadId": thread,
-            "approvalPolicy": "never",
-            "sandboxPolicy": Access::Chat.sandbox_policy(),
-            "model": model,
-            "effort": effort,
-            "input": input(prompt, &images)
-        }}))
-        .await?;
+        let turn = chat_turn(&thread, &model, &effort, input(prompt, images));
+        let text = self.follow(turn, emit).await?;
+        Ok((text, thread))
+    }
+
+    /// Runs a turn that can only talk and returns its text.
+    async fn follow(&mut self, turn: Value, mut emit: impl FnMut(&str)) -> Result<String, String> {
+        self.write(json!({"id": 5, "method": "turn/start", "params": turn}))
+            .await?;
         let mut text = String::new();
         let mut item = Value::Null;
         loop {
@@ -826,16 +816,104 @@ impl Client {
                         .to_owned();
                 }
                 Some("turn/completed") if params["turn"]["status"] == "completed" => {
-                    return Ok((text, thread));
+                    return Ok(text);
                 }
                 Some("turn/completed") => {
-                    let error = params["turn"]["error"]["message"].as_str();
+                    let error = &params["turn"]["error"];
+                    if error["codexErrorInfo"] == "usageLimitExceeded" {
+                        return Err(USED_UP.into());
+                    }
+                    let error = error["message"].as_str();
                     return Err(readable(
                         error.unwrap_or("Codex did not complete this response."),
                     ));
                 }
+                // A branch of a thread that can act still lists the tools of Asc. They end here.
                 _ => self.reject_request(&message).await?,
             }
+        }
+    }
+}
+
+/// A thread that only talks and that Codex keeps in memory.
+fn unsaved(workspace: &Path, config: Value) -> Value {
+    json!({
+        "cwd": workspace,
+        "ephemeral": true,
+        "approvalPolicy": Access::Chat.approval_policy(),
+        "approvalsReviewer": Access::Chat.approvals_reviewer(),
+        "sandbox": Access::Chat.sandbox(),
+        "config": config
+    })
+}
+
+fn chat_turn(thread: &Value, model: &Value, effort: &Value, input: Vec<Value>) -> Value {
+    json!({
+        "threadId": thread,
+        "approvalPolicy": Access::Chat.approval_policy(),
+        "approvalsReviewer": Access::Chat.approvals_reviewer(),
+        "sandboxPolicy": Access::Chat.sandbox_policy(),
+        "model": model,
+        "effort": effort,
+        "input": input
+    })
+}
+
+/// Codex for the side questions of one panel. See `side.rs`.
+pub struct Aside {
+    client: Client,
+    thread: Value,
+    model: Value,
+    effort: Value,
+}
+
+impl Aside {
+    /// A branch keeps the developer instructions of its thread, so new ones have to come with
+    /// the question.
+    pub async fn open(workspace: &Path, pick: &Pick, start: &Start) -> Result<Self, String> {
+        let mut client = Client::open(workspace, Access::Chat).await?;
+        let account = account(&mut client).await?;
+        if !matches!(connection(&account), Connection::Connected { .. }) {
+            return Err("Sign in to Codex first.".into());
+        }
+        let config = client.config(workspace, Access::Chat).await?;
+        let mut params = unsaved(workspace, config);
+        let method = match start {
+            Start::Branch { session, at } => {
+                params["threadId"] = json!(session);
+                params["lastTurnId"] = json!(at);
+                params["excludeTurns"] = json!(true);
+                "thread/fork"
+            }
+            // Going on in the session itself would change it.
+            Start::New | Start::Resume(_) => "thread/start",
+        };
+        let opened = client.request(3, method, params).await;
+        let opened = opened.map_err(|error| match start.is_branch() {
+            true => LOST.into(),
+            false => error,
+        })?;
+        Ok(Self {
+            thread: opened["thread"]["id"].clone(),
+            client,
+            model: json!(pick.model),
+            effort: json!(pick.effort),
+        })
+    }
+
+    /// Answers one question. The next one goes on with the same conversation.
+    pub async fn answer(
+        &mut self,
+        prompt: &str,
+        images: &[PathBuf],
+        emit: impl FnMut(&str),
+    ) -> Result<String, String> {
+        let input = input(prompt, images);
+        let turn = chat_turn(&self.thread, &self.model, &self.effort, input);
+        let text = self.client.follow(turn, emit).await?;
+        match text.trim().is_empty() {
+            true => Err("Codex returned an empty response.".into()),
+            false => Ok(text),
         }
     }
 }
