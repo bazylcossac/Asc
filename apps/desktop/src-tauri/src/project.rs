@@ -28,7 +28,7 @@ const MAX_OFFERED: usize = 6;
 const ASK: &str = "Which folder should I work in?";
 const GUIDE: &str = include_str!("git_guide.md");
 const EVERY_COMMAND: &str = "- Asc shows the user every command before it runs. Put the branch, the remote and the title into the command, so they see what they allow, and do not ask them again.\n";
-const ASK_FIRST: &str = "- Nothing stops your commands here, so before a push or a pull request show the branch, the remote, the target branch, the title and the description with `ask_user`, and go on only after a clear yes. One question can cover both.\n";
+const ASK_FIRST: &str = "- The user does not see every command before it runs, so before a push or a pull request show the branch, the remote, the target branch, the title and the description with `ask_user`, and go on only after a clear yes. One question can cover both.\n";
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -92,6 +92,11 @@ impl Project {
     /// The automatic deletion leaves such a thread alone, so nobody loses sight of the worktree.
     pub fn has_worktree(&self) -> bool {
         self.worktrees.iter().any(|path| path.exists())
+    }
+
+    /// Asc still has to make the worktree.
+    pub fn is_waiting(&self) -> bool {
+        self.wanted.is_some()
     }
 
     /// Moves the thread to a folder that the user chose.
@@ -175,7 +180,12 @@ fn plain(real: PathBuf, before: &Path) -> PathBuf {
     match prefix.kind() {
         Prefix::VerbatimDisk(disk) => {
             let disk = PathBuf::from(format!("{}:\\", char::from(disk)));
-            disk.join(parts.as_path().strip_prefix("\\").unwrap_or(parts.as_path()))
+            disk.join(
+                parts
+                    .as_path()
+                    .strip_prefix("\\")
+                    .unwrap_or(parts.as_path()),
+            )
         }
         Prefix::Verbatim(_) | Prefix::VerbatimUNC(..) => before.to_owned(),
         _ => real,
@@ -239,7 +249,9 @@ fn own_worktree(worktrees: &Path, path: &Path) -> Option<PathBuf> {
 fn new_worktree_path(root: &Path, folder: &Path) -> Result<PathBuf, String> {
     std::fs::create_dir_all(root.join(WORKTREES)).map_err(|error| error.to_string())?;
     let name = name(&folder.to_string_lossy());
-    let letters = name.chars().filter(|it| it.is_ascii_alphanumeric() || "-_".contains(*it));
+    let letters = name
+        .chars()
+        .filter(|it| it.is_ascii_alphanumeric() || "-_".contains(*it));
     let name: String = letters.take(24).collect();
     let id = &Uuid::new_v4().simple().to_string()[..8];
     let name = format!("{}-{id}", name.trim_start_matches('-'));
@@ -248,7 +260,10 @@ fn new_worktree_path(root: &Path, folder: &Path) -> Result<PathBuf, String> {
 
 /// The folders of all threads, the last used first.
 fn recent(data: &Data) -> Vec<PathBuf> {
-    let projects = data.conversations.iter().filter_map(|it| it.project.as_ref());
+    let projects = data
+        .conversations
+        .iter()
+        .filter_map(|it| it.project.as_ref());
     projects.map(|project| project.folder.clone()).collect()
 }
 
@@ -364,7 +379,10 @@ async fn choose_folder(
     }
 
     let suggested = input["suggestions"].as_array().into_iter().flatten();
-    let suggested = input["path"].as_str().into_iter().chain(suggested.filter_map(Value::as_str));
+    let suggested = input["path"]
+        .as_str()
+        .into_iter()
+        .chain(suggested.filter_map(Value::as_str));
     let suggested: Vec<_> = suggested.map(str::to_owned).collect();
     let folders = {
         let home = home.clone();
@@ -398,13 +416,10 @@ async fn choose_folder(
 }
 
 /// Remembers the folder and tells the model what it is.
-async fn enter(
-    app: &AppHandle,
-    id: Uuid,
-    access: Access,
-    path: PathBuf,
-) -> Result<String, String> {
-    let main = git::main_folder(&path).await.map(|main| plain(main.clone(), &main));
+async fn enter(app: &AppHandle, id: Uuid, access: Access, path: PathBuf) -> Result<String, String> {
+    let main = git::main_folder(&path)
+        .await
+        .map(|main| plain(main.clone(), &main));
     let branch = git::branch(&path).await;
     let worktrees = worktrees_in(app.state::<Store>().root());
     let project = change(app, id, |project| {
@@ -420,7 +435,9 @@ async fn enter(
 
 async fn describe(project: &Project, access: Access) -> String {
     let path = project.path().display();
-    let start = format!("The thread works in this folder now: {path}\nAsc remembers it for the next messages.");
+    let start = format!(
+        "The thread works in this folder now: {path}\nAsc remembers it for the next messages."
+    );
     let git = match git::state(project.path()).await {
         Ok(Some(state)) => {
             let place = match state.branch {
@@ -462,6 +479,7 @@ async fn new_worktree(
         detail: format!("{detail} \"{}\"", path.display()),
         folder: Some(from.display().to_string()),
         reason: None,
+        review: None,
     };
     if access == Access::Ask && !questions::approve(app, id, &step, approval).await? {
         return Ok("The user did not allow this.".into());
@@ -480,7 +498,10 @@ async fn new_worktree(
     let left = git::state(&from).await.ok().flatten();
     let left = match left.map_or(0, |state| state.changes) {
         0 => String::new(),
-        count => format!("\n{count} changed files that are in no commit stayed in {}. Tell the user.", from.display()),
+        count => format!(
+            "\n{count} changed files that are in no commit stayed in {}. Tell the user.",
+            from.display()
+        ),
     };
     Ok(format!("Made the worktree {} with the new branch {branch}. The thread works there now, so use this folder in your commands. Files that Git ignores, such as installed packages, are not in it.{left}", path.display()))
 }
@@ -560,7 +581,9 @@ fn only_here(data: &Data, id: Uuid, worktrees: &Path) -> Vec<PathBuf> {
     };
     let own = project.into_iter().flat_map(|it| &it.worktrees);
     let own = own.filter(|path| own_worktree(worktrees, path).as_ref() == Some(*path));
-    own.filter(|path| path.is_dir() && !used(path)).cloned().collect()
+    own.filter(|path| path.is_dir() && !used(path))
+        .cloned()
+        .collect()
 }
 
 pub fn left_behind(store: &Store, id: Uuid) -> Result<Vec<PathBuf>, String> {
@@ -591,7 +614,10 @@ pub async fn clean_up(worktrees: Vec<PathBuf>) -> Result<(), String> {
             continue;
         }
         if let Err(error) = git::remove_worktree(&path).await {
-            result = Err(format!("The thread is deleted, but its worktree stayed in {}: {error}", path.display()));
+            result = Err(format!(
+                "The thread is deleted, but its worktree stayed in {}: {error}",
+                path.display()
+            ));
         }
     }
     result
@@ -625,10 +651,13 @@ mod tests {
             folder: "/other".into(),
             ..Default::default()
         };
-        for access in [Access::Ask, Access::Full] {
+        for access in [Access::Ask, Access::Auto, Access::Full] {
             // Without a folder of its own a new thread gets none, whatever other threads use.
             assert_eq!(of_turn(None, None, access), None);
-            assert_eq!(of_turn(None, Some(used.clone()), access), Some(used.clone()));
+            assert_eq!(
+                of_turn(None, Some(used.clone()), access),
+                Some(used.clone())
+            );
             // A saved thread keeps its own folder, or stays without one.
             assert_eq!(of_turn(Some(None), Some(used.clone()), access), None);
             let kept = of_turn(Some(Some(other.clone())), Some(used.clone()), access);
@@ -647,7 +676,11 @@ mod tests {
         fs::create_dir_all(shop.join("docs")).unwrap();
         fs::write(home.join("file.txt"), "a").unwrap();
         let text = |path: PathBuf| path.to_string_lossy().into_owned();
-        for path in [text(shop.clone()), text(shop.join("docs/..")), "~/shop".into()] {
+        for path in [
+            text(shop.clone()),
+            text(shop.join("docs/..")),
+            "~/shop".into(),
+        ] {
             assert_eq!(resolve(&path, &home).as_ref(), Some(&shop), "{path}");
         }
         for path in ["shop", "", "~shop", "~/missing", "~/file.txt"] {
@@ -721,11 +754,20 @@ mod tests {
         assert_ne!(first.path(), second.path());
         assert_eq!((&first.folder, &second.folder), (&folder, &folder));
         assert!(first.has_worktree() && first.note().contains("worktree of the repository"));
-        assert_eq!(fs::read_to_string(first.path().join("a.txt")).unwrap().trim(), "one");
+        assert_eq!(
+            fs::read_to_string(first.path().join("a.txt"))
+                .unwrap()
+                .trim(),
+            "one"
+        );
 
         // Another thread in the same worktree belongs to the same repository.
         let shared = start(&folder, Some(first.path()), None);
-        let shared = Project::begin(&data, shared).unwrap().ready(&data).await.unwrap();
+        let shared = Project::begin(&data, shared)
+            .unwrap()
+            .ready(&data)
+            .await
+            .unwrap();
         assert_eq!(shared.path(), first.path());
         assert_eq!(shared.folder, folder);
         let main = git::main_folder(first.path()).await.unwrap();

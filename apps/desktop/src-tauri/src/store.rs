@@ -3,6 +3,7 @@ use crate::{
     app_icon::AppIcon,
     files::{self, File},
     language::Language,
+    project::Project,
     questions::Answered,
     synced::Synced,
     usage::Usage,
@@ -166,14 +167,19 @@ pub struct Conversation {
     pub messages: Vec<Message>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codex_thread: Option<String>,
+    /// The folder that the user chose for the work. Most threads have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<Project>,
 }
 
 impl Conversation {
-    /// Nothing happened in it since `before`. A thread of an old version has no time, so it stays.
+    /// Nothing happened in it since `before`. A thread of an old version has no time, so it stays,
+    /// and so does one with a worktree that can have work in it.
     pub fn is_old(&self, before: u64) -> bool {
         !self.pinned
             && self.updated_at.is_some_and(|time| time < before)
             && self.snoozed_until.is_none_or(|time| time < before)
+            && !self.project.as_ref().is_some_and(Project::has_worktree)
     }
 }
 

@@ -79,7 +79,10 @@ async fn run(
         .arg("--no-pager")
         .arg("-C")
         .arg(folder);
-    for setting in SETTINGS.into_iter().chain(settings.iter().map(String::as_str)) {
+    for setting in SETTINGS
+        .into_iter()
+        .chain(settings.iter().map(String::as_str))
+    {
         command.args(["-c", setting]);
     }
     let output = command.args(arguments).output();
@@ -100,7 +103,14 @@ async fn run(
 /// Settings that turn off the filters and hooks which the repository itself brings. Those of the
 /// user, such as Git LFS, stay.
 async fn own_programs_off(folder: &Path) -> Result<Vec<String>, String> {
-    let list = ["config", "--list", "--includes", "--show-scope", "--name-only", "-z"];
+    let list = [
+        "config",
+        "--list",
+        "--includes",
+        "--show-scope",
+        "--name-only",
+        "-z",
+    ];
     let list = run(folder, &[], &list, READ).await?;
     let mut words = list.split('\0');
     let mut off = Vec::new();
@@ -239,9 +249,14 @@ pub async fn free_branch(folder: &Path, name: &str) -> Result<String, String> {
 
 /// Checks what `add_worktree` needs, before the user is asked about it.
 pub async fn can_add(folder: &Path, branch: &str) -> Result<(), String> {
-    run(folder, &[], &["rev-parse", "--verify", "--quiet", "HEAD"], READ)
-        .await
-        .map_err(|_| "This folder is not a Git repository with a commit.")?;
+    run(
+        folder,
+        &[],
+        &["rev-parse", "--verify", "--quiet", "HEAD"],
+        READ,
+    )
+    .await
+    .map_err(|_| "This folder is not a Git repository with a commit.")?;
     check_branch(folder, branch).await
 }
 
@@ -253,7 +268,16 @@ pub async fn add_worktree(folder: &Path, branch: &str, path: &Path) -> Result<()
     }
     let path = path.to_str().ok_or("Asc cannot use this folder.")?;
     let off = own_programs_off(folder).await?;
-    let add = ["worktree", "add", "--no-track", "-b", branch, "--", path, "HEAD"];
+    let add = [
+        "worktree",
+        "add",
+        "--no-track",
+        "-b",
+        branch,
+        "--",
+        path,
+        "HEAD",
+    ];
     run(folder, &off, &add, WRITE).await.map(|_| ())
 }
 
@@ -369,7 +393,12 @@ pub mod tests {
         }
         let output = command
             .args(["-c", "user.name=Test", "-c", "user.email=test@example.com"])
-            .args(["-c", "commit.gpgSign=false", "-c", "init.defaultBranch=main"])
+            .args([
+                "-c",
+                "commit.gpgSign=false",
+                "-c",
+                "init.defaultBranch=main",
+            ])
             .args(arguments)
             .current_dir(folder)
             .output()
@@ -388,7 +417,10 @@ pub mod tests {
         fs::write(folder.join("a.txt"), "one\n").unwrap();
         git(&folder, &["add", "a.txt"]);
         git(&folder, &["commit", "--quiet", "-m", "First"]);
-        git(&folder, &["remote", "add", "origin", remote.to_str().unwrap()]);
+        git(
+            &folder,
+            &["remote", "add", "origin", remote.to_str().unwrap()],
+        );
         git(&folder, &["push", "--quiet", "-u", "origin", "main"]);
         folder
     }
@@ -425,7 +457,11 @@ pub mod tests {
         let marker = root.path().join("ran");
         let path = marker.to_str().unwrap().replace('\\', "/");
         let evil = |name: &str| format!("echo {name} >> '{path}'; cat; true ");
-        fs::write(folder.join(".gitattributes"), "*.txt filter=evil diff=evil\n").unwrap();
+        fs::write(
+            folder.join(".gitattributes"),
+            "*.txt filter=evil diff=evil\n",
+        )
+        .unwrap();
         for (key, value) in [
             ("core.fsmonitor", evil("fsmonitor")),
             ("core.sshCommand", evil("ssh")),
@@ -461,7 +497,10 @@ pub mod tests {
 
         // Plain Git runs them, so the test looks at the right things.
         git(&folder, &["status"]);
-        git(&folder, &["worktree", "add", "-b", "other", tree.to_str().unwrap()]);
+        git(
+            &folder,
+            &["worktree", "add", "-b", "other", tree.to_str().unwrap()],
+        );
         let ran = fs::read_to_string(&marker).unwrap();
         for name in ["fsmonitor", "clean", "smudge", "file"] {
             assert!(ran.contains(name), "{name}: {ran}");
@@ -498,7 +537,10 @@ pub mod tests {
 
         // A commit without a branch is easy to lose.
         git(&tree, &["checkout", "--quiet", "--detach"]);
-        git(&tree, &["commit", "--quiet", "--allow-empty", "-m", "Loose"]);
+        git(
+            &tree,
+            &["commit", "--quiet", "--allow-empty", "-m", "Loose"],
+        );
         assert!(!is_saved(&tree).await.unwrap());
         git(&tree, &["checkout", "--quiet", "fix/login"]);
 
@@ -512,7 +554,17 @@ pub mod tests {
         let root = tempfile::tempdir().unwrap();
         let folder = repository(root.path());
         for name in [
-            "", "-f", "--force", "a b", "a..b", "a:b", "@{-1}", "HEAD", "a\nb", "a\u{202e}b", "x.lock",
+            "",
+            "-f",
+            "--force",
+            "a b",
+            "a..b",
+            "a:b",
+            "@{-1}",
+            "HEAD",
+            "a\nb",
+            "a\u{202e}b",
+            "x.lock",
         ] {
             let path = root.path().join("tree");
             assert!(add_worktree(&folder, name, &path).await.is_err(), "{name}");
@@ -579,7 +631,10 @@ pub mod tests {
             Some("https://github.com/me/shop/pull/7")
         );
         assert_eq!(read_pull_request(&answer("me/shop/../../evil")), None);
-        assert_eq!(read_pull_request(r#"{"data": {"repository": {"ref": null}}}"#), None);
+        assert_eq!(
+            read_pull_request(r#"{"data": {"repository": {"ref": null}}}"#),
+            None
+        );
     }
 
     #[test]

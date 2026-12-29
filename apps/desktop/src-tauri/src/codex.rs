@@ -579,9 +579,9 @@ async fn initialize(client: &mut Client) -> Result<Option<String>, String> {
     Ok(version)
 }
 
-fn tools() -> Value {
-    let mut tools = questions::tools();
-    for tool in tools.as_array_mut().into_iter().flatten() {
+fn tools(access: Access) -> Vec<Value> {
+    let mut tools = questions::tools(access);
+    for tool in &mut tools {
         tool["type"] = "function".into();
     }
     tools
@@ -825,7 +825,7 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
                     "approvalsReviewer": access.approvals_reviewer(),
                     "sandbox": access.sandbox(),
                     "config": config,
-                    "developerInstructions": access.developer_instructions()
+                    "developerInstructions": turn.with_folder(access.developer_instructions())
                 }),
             )
             .await?
@@ -840,8 +840,8 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
                     "approvalsReviewer": access.approvals_reviewer(),
                     "sandbox": access.sandbox(),
                     "config": config,
-                    "developerInstructions": access.developer_instructions(),
-                    "dynamicTools": tools()
+                    "developerInstructions": turn.with_folder(access.developer_instructions()),
+                    "dynamicTools": tools(access)
                 }),
             )
             .await?
@@ -1167,7 +1167,7 @@ mod tests {
             ("Why?", 0)
         );
         assert!(unanswered(&json!({"questions": null})).is_empty());
-        assert_eq!(tools()[1]["type"], "function");
+        assert_eq!(tools(Access::Chat)[1]["type"], "function");
     }
 
     #[test]
@@ -1327,7 +1327,7 @@ mod tests {
             "approvalPolicy": "never",
             "sandbox": Access::Full.sandbox(),
             "developerInstructions": Access::Full.instructions(),
-            "dynamicTools": tools()
+            "dynamicTools": tools(access)
         });
         let thread = client.request(4, "thread/start", thread).await.unwrap();
         let prompt = "Run exactly this command: echo $$ > started; sleep 600; true";
