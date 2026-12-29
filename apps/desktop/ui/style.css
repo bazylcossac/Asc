@@ -88,7 +88,7 @@ button:disabled { opacity: .46; cursor: default; }
 button:not(:disabled):hover, .picker:hover { background-color: var(--hover); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 input::placeholder, textarea::placeholder, .muted { color: var(--muted); }
-input[type=search]::-webkit-search-cancel-button { display: none; }
+:is(#search, #model-search)::-webkit-search-cancel-button { display: none; }
 .small { font-size: 12px; }
 .icon { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .logo.claude { color: #d97757; }
@@ -109,6 +109,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); font-weight: 4
 h1 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 550; margin-right: 6px; }
 .drag-space { flex: 1; min-width: 14px; align-self: stretch; }
 #thread-actions, .window-buttons { display: flex; }
+#thread-actions { flex: none; align-items: center; }
 #restart-update { font-size: 12px; min-height: 28px; margin-right: 6px; padding: 3px 9px; color: var(--accent); border-color: color-mix(in srgb, var(--accent) 40%, transparent); }
 .window-buttons { align-self: stretch; }
 .window-buttons button:active { transform: none !important; }
@@ -225,7 +226,7 @@ html:not(.overlay) #threads { padding-bottom: 62px; scroll-padding-bottom: 62px;
 .search:hover { background: var(--hover); }
 .search:focus-within { box-shadow: inset 0 0 0 1px var(--focus); }
 .search:has(input:not(:placeholder-shown)) kbd { display: none; }
-.history { display: flex; flex-direction: column; min-height: 0; flex: 1; margin: 10px 0 6px; }
+.history { position: relative; display: flex; flex-direction: column; min-height: 0; flex: 1; margin: 10px 0 6px; }
 .section-title, .group-label { display: flex; align-items: center; justify-content: space-between; padding: 0 2px 0 8px; font-size: 12px; color: var(--muted); font-weight: 500; min-height: 28px; }
 .section-title .icon { width: 15px; height: 15px; }
 .group-label { font-size: 11px; min-height: 24px; }
@@ -233,13 +234,56 @@ html:not(.overlay) #threads { padding-bottom: 62px; scroll-padding-bottom: 62px;
 .group-label { gap: 8px; padding-right: 8px; }
 .group-label::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .thread-row + .group-label { margin-top: 8px; }
+.list-line { height: 1px; margin: 8px; background: var(--border); }
 button.group-label { width: 100%; border-radius: 8px; text-align: left; }
 button.group-label:hover { color: var(--foreground); }
 .group-label .icon { width: 12px; height: 12px; transition: transform .16s var(--ease-out); }
 .group-label[aria-expanded=true] .icon { transform: rotate(90deg); }
 .thread .returned { color: var(--accent); }
+/* The threads of one folder. */
+.folder-group { position: relative; }
+.folder-group > .group-label { padding-left: 6px; }
+.folder-group > .group-label > span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-group > .group-label .icon { flex: none; }
+.folder-group > .group-label .icon:first-child { width: 14px; height: 14px; transform: none; }
+.folder-group small { display: flex; flex: none; align-items: center; gap: 4px; color: var(--accent); font-size: 11px; font-weight: 550; }
+.folder-group small::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
+.folder-group > .icon-button { position: absolute; top: 0; right: 24px; width: 24px; min-height: 24px; padding: 0; opacity: 0; color: var(--muted); background: var(--sidebar); }
+.folder-group > .icon-button .icon { width: 12px; height: 12px; }
+.folder-group:hover > .icon-button, .folder-group > .icon-button:focus-visible { opacity: 1; }
+:is(.thread-row, .folder-group) + .folder-group, .folder-group + div.group-label { margin-top: 8px; }
+/* A long branch gives way to the model and the time. */
+.thread-details:has(.thread-branch) > span { flex: 0 0 auto; max-width: 50%; }
+.thread-details .thread-branch { flex: 1 1 0; min-width: 0; }
+.thread-branch .icon { flex: none; }
+.thread-branch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #no-threads { padding: 4px 8px; }
-#threads { overflow-y: auto; margin-right: -6px; padding-right: 6px; }
+#new-folder { margin-left: auto; }
+#results-label { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#folder-error { color: var(--error); }
+.folder-row, .folder-toggle { display: flex; align-items: center; border-radius: 8px; }
+.folder-row { position: relative; min-height: 34px; }
+.folder-toggle { flex: 1; gap: 8px; padding: 7px 5px 7px 6px; font-size: 13px; font-weight: 500; text-align: left; }
+.folder-toggle .icon:first-child { width: 12px; height: 12px; color: var(--muted); }
+.folder-toggle[aria-expanded=true] .icon:first-child { transform: rotate(90deg); }
+.folder-toggle .icon + .icon { color: var(--accent); }
+.folder-toggle span, .drag-thread span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.folder-toggle small { color: var(--muted); font-variant-numeric: tabular-nums; }
+.folder-toggle .running { color: var(--accent); font-size: 11px; font-weight: 550; }
+.folder-options { opacity: 0; }
+.folder-row:is(:hover, :focus-within) .folder-options { opacity: 1; }
+.folder-row + .group-label, .thread-row + .folder-row { margin-top: 6px; }
+.thread-row[data-folder] { margin-left: 16px; }
+.thread-row[data-folder]::before { content: ""; position: absolute; inset: -1px auto -1px -5px; width: 1px; background: var(--border); }
+.thread-row[data-folder]:has([aria-pressed=true]):not(:has(.running)) .thread-pin { opacity: 1; }
+.thread-row[data-folder]:has([aria-pressed=true]):not(:has(.running)) .thread-time { visibility: hidden; }
+.history .thread-exit { position: absolute; left: 0; margin-top: 0; pointer-events: none; }
+.drag-source { opacity: .35; }
+.drag-thread { position: fixed; z-index: 100; display: flex; gap: 8px; align-items: center; max-width: min(230px, 70vw); padding: 9px 12px; border: 1px solid var(--edge); border-radius: 10px; background: var(--panel); box-shadow: var(--shadow); pointer-events: none; font-size: 13px; }
+#results-label.drop-out { flex: 1; font-size: 0; padding: 5px; text-align: center; border-radius: 7px; }
+#results-label.drop-out::before { content: attr(data-drop); font-size: 12px; }
+.history .drop-target { border-radius: 8px; color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, transparent); box-shadow: inset 0 0 0 1px var(--accent); }
+#threads { overflow-anchor: none; overflow-y: auto; margin-right: -6px; padding-right: 6px; }
 .thread { display: grid; grid-template-columns: 38px minmax(0, 1fr); gap: 2px 10px; width: 100%; padding: 8px; text-align: left; border-radius: 9px; }
 .thread-title, .thread-details > span, .thread-snippet { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .thread-title { align-self: end; font-weight: 500; line-height: 18px; }
@@ -259,8 +303,8 @@ button.group-label:hover { color: var(--foreground); }
 .thread[aria-current=true] { background: var(--active); }
 .thread .running { color: var(--accent); font-weight: 550; }
 .thread .running::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
-.thread-row { position: relative; }
-.thread-row + .thread-row { margin-top: 2px; }
+.thread-row { position: relative; border-radius: 9px; }
+#threads .thread-row + .thread-row { margin-top: 2px; }
 .thread-pin { position: absolute; top: 25px; right: 4px; width: 24px; min-height: 24px; padding: 0; opacity: 0; color: var(--muted); }
 .thread-pin .icon { width: 14px; height: 14px; }
 .thread-pin[aria-pressed=true] { color: var(--accent); }
@@ -347,20 +391,69 @@ button.group-label:hover { color: var(--foreground); }
 .message-images img { display: block; max-width: 100%; max-height: 260px; border-radius: 9px; object-fit: contain; }
 .message-images img:not(:only-child) { max-height: 150px; }
 .message-images + .message-text { margin-top: 8px; }
+/* A file has a name instead of a picture. */
+.message-files { display: flex; flex-wrap: wrap; gap: 6px; margin: 3px 0; }
+.message-images + .message-files { margin-top: 6px; }
+.message-files + :is(.message-text, .quoted) { margin-top: 8px; }
+.file { display: flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; padding: 5px 9px 5px 7px; border: 1px solid var(--border); border-radius: 9px; background: var(--soft); font-size: 12.5px; line-height: 18px; text-align: left; }
+.file .icon { flex: none; width: 15px; height: 15px; color: var(--muted); }
+.file-name { overflow: hidden; max-width: 220px; white-space: nowrap; text-overflow: ellipsis; }
+.file small { flex: none; color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+button.file:not(:disabled):hover { border-color: var(--edge); background: var(--hover); }
+.file.adding { color: var(--muted); }
 .quoted { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; margin: 0; padding-left: 10px; overflow: hidden; overflow-wrap: anywhere; white-space: pre-line; border-left: 2px solid var(--accent); font-size: 13px; line-height: 1.5; color: var(--secondary); }
 .message.user .quoted { margin: 2px 0; }
 .quoted + .message-text { margin-top: 7px; }
 .message-images + .quoted { margin-top: 8px; }
+/* Next to the question, where the row has room anyway. */
+.message.user:not(.queued) { position: relative; }
+.question-actions { position: absolute; right: 100%; bottom: 3px; display: flex; padding-right: 4px; opacity: 0; transition: opacity .12s ease; }
+.message:hover > .question-actions, .question-actions:focus-within { opacity: 1; }
+.busy .edit-question { display: none; }
+@media (hover: none) { .question-actions { opacity: 1; } }
+.message.editing { width: 100%; outline: 1px solid var(--edge); outline-offset: -1px; }
+.message.editing textarea { min-height: 27px; max-height: 40vh; padding: 3px 0; overflow-y: auto; }
+.message.editing :is(.message-images, .message-files) + textarea { margin-top: 6px; }
+.message.editing .message-images img { max-height: 84px; }
+.message.editing .message-files { margin: 0; }
+.edit-note { margin: 4px 0 0; color: var(--secondary); }
+.message.editing .actions { margin-top: 8px; }
+.message.editing .button { min-height: 28px; }
 /* It lies in the scrolled area, so it moves with the text it belongs to. */
-.reply-button { position: absolute; z-index: 1; gap: 5px; min-height: 28px; padding: 3px 10px 3px 8px; font-size: 12px; box-shadow: 0 2px 8px #0005; animation: rise .14s var(--ease-out); --rise: 3px; }
+.reply-bar { position: absolute; z-index: 1; display: flex; gap: 4px; animation: rise .14s var(--ease-out); --rise: 3px; }
+.reply-button { gap: 5px; min-height: 28px; padding: 3px 10px 3px 8px; font-size: 12px; box-shadow: 0 2px 8px #0005; }
 button.reply-button:not(:disabled):hover { background: color-mix(in srgb, var(--panel), var(--foreground) 8%); }
 .reply-button .icon { width: 14px; height: 14px; }
 .message.found { outline: 2px solid var(--focus); outline-offset: 6px; border-radius: 8px; }
 .message .failed { color: var(--error); }
 .message-details { display: flex; flex-wrap: wrap; align-items: center; margin: 4px 0 0 -6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .message-details span + span::before { content: "·"; margin-inline: 6px; }
-.message-details .copy { margin-right: 4px; }
-.copy .icon { width: 14px; height: 14px; }
+.message-details :is(.copy, .read-aloud) { margin-right: 4px; }
+:is(.copy, .read-aloud) .icon { width: 14px; height: 14px; }
+/* Messages that wait for the reply above them. */
+.queue { padding-top: 0; gap: 12px; }
+.transcript:not(:empty):has(~ :is(.queue, .limit):not([hidden])) { padding-bottom: 20px; }
+.queued-item { display: grid; justify-items: end; gap: 3px; min-width: 0; }
+.queued-item.enter { animation: rise .24s var(--ease-out) backwards; }
+.message.queued { padding: 8px 13px; border: 1px dashed var(--edge); background: transparent; color: var(--secondary); }
+.message.queued .message-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.message.queued .message-images img { max-height: 64px; }
+.queued-details { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; color: var(--muted); font-size: 12px; line-height: 20px; }
+.queued-details .icon { width: 13px; height: 13px; margin-right: 5px; }
+.queued-details span + span::before { content: "·"; margin-inline: 6px; }
+.queued-action { margin-left: 4px; padding: 0 6px; border-radius: 6px; color: var(--secondary); font-weight: 500; }
+.queued-action:not(:disabled):hover { color: var(--foreground); background: var(--hover); }
+.queue-paused { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-block: 5px; padding-right: 5px; }
+.queue-paused .button { min-height: 26px; color: var(--foreground); }
+/* A limit ended the last reply. The line says more than the note under the question. */
+.limit { padding-top: 0; }
+#transcript:has(+ .limit:not([hidden])) > .user:last-child > .failed { display: none; }
+.limit .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; max-height: none; padding: 7px 7px 7px 12px; }
+.limit .notice .icon { width: 14px; height: 14px; }
+.limit-text { display: grid; flex: 1 1 200px; min-width: 0; line-height: 1.5; }
+.limit-text span + span { color: var(--foreground); }
+.limit-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.limit-actions .button { min-height: 26px; color: var(--foreground); }
 .waiting { display: flex; gap: 5px; padding: 8px 0; }
 .waiting i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: pulse 1.2s infinite; }
 .waiting i:nth-child(2) { animation-delay: .15s; }
@@ -370,7 +463,7 @@ button.reply-button:not(:disabled):hover { background: color-mix(in srgb, var(--
 .markdown { overflow-wrap: anywhere; }
 .markdown > :first-child { margin-top: 0; }
 .markdown > :last-child { margin-bottom: 0; }
-.markdown :is(p, ul, ol, blockquote, .code-block, .table-wrap) { margin: 0 0 12px; }
+.markdown :is(p, ul, ol, blockquote, .code-block, .table-wrap, .math-block) { margin: 0 0 12px; }
 .markdown :is(h3, h4, h5, h6) { margin: 20px 0 8px; font-size: 15px; font-weight: 620; line-height: 1.4; }
 .markdown h3 { font-size: 17px; }
 .markdown :is(ul, ol) { padding-left: 22px; }
@@ -400,6 +493,16 @@ code { font-family: var(--mono); font-size: .88em; }
 .table-wrap :is(th, td) { padding: 7px 12px; text-align: left; border-bottom: 1px solid var(--border); }
 .table-wrap tr:last-child td { border-bottom: 0; }
 .table-wrap th { font-weight: 600; background: var(--soft); }
+.katex { font-size: 1.12em; }
+.math-open { color: var(--muted); white-space: pre-wrap; }
+/* A long formula scrolls on its own, so the rest of the reply stays in place. */
+.math-block { display: block; padding: 3px 0; overflow: auto hidden; }
+.math-block .katex-display { margin: 0; }
+.markdown p > .math-block { margin: 6px 0; }
+/* The number of a formula keeps its own place when the formula is wide. */
+.math-block .katex-html:has(> .katex-tag) { box-sizing: border-box; width: max-content; min-width: 100%; padding-inline: 3em; }
+.markdown :is(p, h3, h4, h5, h6):has(> .math) { overflow: auto hidden; }
+.table-wrap .math-block { overflow: visible; }
 
 #preview { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100%; padding: 18px 24px; }
 #preview-images { display: contents; }
@@ -426,15 +529,53 @@ code { font-family: var(--mono); font-size: .88em; }
 :is(#connection, #asking) .button { min-height: 26px; color: var(--foreground); }
 .error { color: var(--error); border-color: color-mix(in srgb, var(--error-bar) 40%, transparent); background: color-mix(in srgb, var(--error-bar) 9%, var(--background)); }
 .composer { padding: 10px; border: 1px solid var(--edge); border-radius: 20px; background: var(--panel); box-shadow: 0 2px 12px #0000000a; transition: border-color .16s ease; }
+/* Where dragged files go. A row of the list takes them as well. */
+.drop { position: absolute; z-index: 3; inset: 8px; display: grid; place-items: center; border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--background) 82%, transparent); font-weight: 550; pointer-events: none; }
+.drop span { display: flex; align-items: center; gap: 8px; }
+.thread-row.drop-here .thread { background: var(--active); box-shadow: inset 0 0 0 2px var(--accent); }
+.pill.drop-here { outline: 2px dashed var(--accent); outline-offset: -3px; }
 .composer:focus-within { border-color: color-mix(in srgb, var(--edge), var(--foreground) 18%); }
 textarea { display: block; width: 100%; min-height: 48px; max-height: 120px; padding: 3px 6px; outline: none; resize: none; font-size: 14px; }
 textarea:focus-visible { outline: none; }
+.prompt-field { display: grid; }
+.prompt-field > * { grid-area: 1 / 1; min-width: 0; }
+/* The next question lies over the empty field, and the button follows its last word. */
+.followup { padding: 3px 6px; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; pointer-events: none; user-select: none; animation: rise .2s ease backwards; --rise: 0; }
+.composer:not(.dictating) .prompt-field:has(.followup:not([hidden])) textarea { min-height: 100%; }
+.composer:not(.dictating) .prompt-field:has(.followup:not([hidden])) textarea::placeholder { color: transparent; }
+.dictating .followup { display: none; }
+.followup button { display: inline-flex; align-items: center; gap: 5px; min-height: 0; margin-left: 4px; padding: 1px 6px; border: 1px solid var(--border); border-radius: 7px; font-size: 11px; line-height: 1.4; vertical-align: 1px; white-space: nowrap; color: var(--secondary); pointer-events: auto; }
+.followup button:hover { background: var(--hover); color: var(--foreground); }
 .composer-controls { display: flex; align-items: center; gap: 2px; margin-top: 6px; }
-/* Glass over the landscape of a new thread. A conversation has nothing behind the box, so it gets a tint. */
-.glass-input .composer { --muted: color-mix(in srgb, var(--foreground) 74%, transparent); --secondary: color-mix(in srgb, var(--foreground) 90%, transparent); --border: color-mix(in srgb, var(--foreground) 16%, transparent); --edge: color-mix(in srgb, var(--foreground) 19%, transparent); background: linear-gradient(color-mix(in srgb, var(--accent) 11%, var(--panel)), color-mix(in srgb, var(--accent) 5%, var(--panel))); box-shadow: inset 0 1px 0 #ffffff24, inset 0 -1px 0 #ffffff0d, 0 8px 24px #0000002e; }
+.composer:where(#composer) { border-radius: 17px; padding-block: 9px; }
+.composer :where(#prompt) { min-height: 40px; }
+:where(#composer) .composer-controls { margin-top: 0; }
+#composer .composer-controls .icon-button { width: 32px; min-height: 32px; }
+.composer-settings { container-type: inline-size; display: flex; align-items: center; gap: 2px; margin-top: -3px; }
+#composer:is([hidden], .dictating) + .composer-settings, .composer-settings:has(#effort-trigger[hidden]) .divider { display: none; }
+.composer-settings .picker { font-size: 12.5px; min-height: 32px; padding-inline: 9px; }
+.composer-settings #model-trigger { color: var(--foreground); }
+.composer-settings #access-trigger { margin-left: auto; flex: none; }
+.composer-settings .picker .icon:last-child { color: inherit; }
+.composer-settings .picker .icon:last-child:not(:first-child) { opacity: .72; }
+.effort-bars { display: flex; align-items: end; gap: 2px; flex: none; }
+.effort-bars i { width: 2px; border-radius: 1px; background: currentColor; }
+@container (max-width: 470px) {
+  .composer-settings #access-trigger span { display: none; }
+  .composer-settings .picker { padding-inline: 6px; gap: 5px; }
+}
+@container (max-width: 390px) {
+  .composer-settings :is(.divider, .effort-bars) { display: none; }
+}
+/* Glass over the landscape of a new thread. A conversation has nothing behind the box, so the glass takes the color of the theme and some light from above. The accent would make it a foreign green on the black of Dark and the blue of Fireflies. */
+.glass-input .composer { --muted: color-mix(in srgb, var(--foreground) 74%, transparent); --secondary: color-mix(in srgb, var(--foreground) 90%, transparent); --border: color-mix(in srgb, var(--foreground) 16%, transparent); --edge: color-mix(in srgb, var(--foreground) 19%, transparent); background: linear-gradient(color-mix(in srgb, white 5%, var(--panel)), color-mix(in srgb, var(--panel) 65%, var(--background))); box-shadow: inset 0 1px 0 #ffffff24, inset 0 -1px 0 #ffffff0d, 0 8px 24px #0000002e; }
 .glass-input .workspace:has(> .backdrop.shown) .composer { background: linear-gradient(color-mix(in srgb, var(--panel) var(--solid, 38%), transparent), color-mix(in srgb, var(--panel) calc(var(--solid, 38%) - 14%), transparent)); backdrop-filter: blur(10px) saturate(1.4); }
 /* The landscape goes on under the glass. */
 .glass-input .backdrop { inset: 0; mask: linear-gradient(transparent, #000 38%); }
+/* Fade the landscape behind the settings below the glass. */
+.glass-input .backdrop::after { content: ""; position: absolute; inset: auto 0 0; height: 80px; background: linear-gradient(transparent, var(--background) 85%); opacity: .86; }
+.glass-input[data-theme=light] .backdrop::after { background: linear-gradient(transparent, #101018 85%); }
+.glass-input[data-scene=light] .backdrop::after { background: linear-gradient(transparent, #fff 85%); }
 @media (prefers-reduced-transparency: reduce) { .glass-input { --solid: 100%; } }
 .question { display: flex; flex-direction: column; max-height: min(440px, 62vh); padding: 6px; animation: rise .2s var(--ease-out); }
 .question-head { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 4px 2px 9px; }
@@ -459,6 +600,11 @@ textarea:focus-visible { outline: none; }
 .choice[aria-pressed=true] .box { box-shadow: inset 0 0 0 2px var(--panel); }
 .choice kbd { align-self: start; }
 .question:has(.own-answer:focus) .choice kbd::before { content: var(--alt); }
+.other-folder > .icon { width: 15px; height: 15px; margin-top: 2px; color: var(--muted); }
+/* The end of a path says more than its start. */
+.choice .folder-path { overflow-wrap: anywhere; }
+.choice .folder-branch { display: flex; align-items: center; gap: 4px; }
+.folder-branch .icon { width: 12px; height: 12px; }
 .question-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .own-field { display: flex; flex: 1 1 210px; align-items: center; min-width: 0; min-height: 34px; padding-right: 3px; border: 1px solid var(--border); border-radius: 14px; background: var(--background); }
 .own-field:focus-within { border-color: var(--focus); }
@@ -489,6 +635,7 @@ textarea:focus-visible { outline: none; }
 .steps code { padding: 0; background: none; font-size: 11.5px; }
 .steps li code { max-height: 90px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .steps small { color: var(--error); }
+.steps li p { grid-column: 2 / -1; margin: 0; color: var(--muted); overflow-wrap: anywhere; }
 .message .steps .failed { color: inherit; }
 .steps .stopped small { color: var(--muted); }
 .step-kind { color: var(--muted); line-height: 0; padding-top: 2px; }
@@ -497,6 +644,8 @@ textarea:focus-visible { outline: none; }
 .secret-value.copied::after { content: " ✓"; }
 .secret-value.missing { color: var(--muted); text-decoration: line-through; }
 .thread .running.asks { color: var(--warn); }
+.thread .running.done { color: var(--ok); }
+.thread .running.failed { color: var(--error); }
 .picker { position: relative; padding: 3px 8px; gap: 6px; min-height: 28px; font-size: 13px; color: var(--secondary); min-width: 0; }
 .picker span { overflow: hidden; text-overflow: ellipsis; }
 .picker .logo { width: 14px; height: 14px; }
@@ -511,11 +660,11 @@ textarea:focus-visible { outline: none; }
 .divider { width: 1px; height: 15px; margin-inline: 4px; background: var(--edge); flex: none; }
 .spacer { flex: 1; }
 #attach .icon { width: 17px; height: 17px; }
-#send { width: 32px; min-height: 32px; border-radius: 50%; margin-left: 6px; color: var(--primary-text); }
-#send .icon { width: 17px; height: 17px; stroke-width: 2.1; }
-#send:disabled { color: var(--muted); background: var(--active); opacity: 1; }
-#cancel { margin-left: 6px; border-radius: 16px; }
-.composer:not(.dictating) :is(#discard-dictation, .wave), .composer.dictating :is(#model-trigger, #effort-trigger, #access-trigger, .divider, #attach, #recapture, .spacer, #context-trigger) { display: none; }
+:is(#send, #side-send) { width: 32px; min-height: 32px; border-radius: 50%; margin-left: 6px; color: var(--primary-text); }
+:is(#send, #side-send) .icon { width: 17px; height: 17px; stroke-width: 2.1; }
+:is(#send, #side-send):disabled { color: var(--muted); background: var(--active); opacity: 1; }
+#cancel { flex: none; gap: 3px; min-height: 32px; margin-left: 6px; padding: 4px 13px 4px 7px; border-radius: 16px; }
+.composer:not(.dictating) :is(#discard-dictation, .wave), .composer.dictating :is(#attach, #recapture, .spacer, #context-trigger) { display: none; }
 .dictating #dictate { color: var(--error-bar); }
 .dictating #dictate .icon { width: 26px; height: 26px; }
 .wave { display: flex; flex: 1; align-items: center; justify-content: flex-end; gap: 3px; min-width: 0; height: 22px; margin-inline: 4px 8px; overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 25%); }
@@ -616,8 +765,8 @@ details[open] summary .icon { transform: rotate(180deg); }
 .setting strong + span { display: block; font-size: 12px; color: var(--muted); }
 .setting p { grid-column: 1 / -1; }
 .setting p:empty, #settings-result:empty, #icon-result:empty, #asc-account-result:empty { display: none; }
-#shortcut { width: 180px; min-height: 34px; padding: 5px 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--soft); cursor: pointer; }
-.setting select { appearance: none; width: 180px; min-height: 34px; padding: 5px 28px 5px 10px; text-overflow: ellipsis; border: 1px solid var(--edge); border-radius: 8px; background: var(--soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 10px center; text-align: left; cursor: pointer; }
+#shortcut, #hold-keys { width: 180px; min-height: 34px; padding: 5px 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--soft); cursor: pointer; }
+:is(.setting, .wish-actions) select { appearance: none; width: 180px; min-height: 34px; padding: 5px 28px 5px 10px; text-overflow: ellipsis; border: 1px solid var(--edge); border-radius: 8px; background: var(--soft) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23888' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E") no-repeat right 10px center; text-align: left; cursor: pointer; }
 .places { display: grid; gap: 12px; padding: 2px 16px 16px; }
 .places[hidden] { display: none; }
 .desk { position: relative; }
@@ -721,6 +870,9 @@ dialog::backdrop { background: #0007; }
 .rename-form { padding: 18px; display: grid; gap: 14px; }
 .rename-form h2 { font-size: 15px; font-weight: 600; }
 .rename-form p { margin: 0; overflow-wrap: anywhere; }
+.check { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 9px; align-items: start; font-size: 12.5px; overflow-wrap: anywhere; }
+.rename-form .check input { width: auto; margin: 2px 0 0; accent-color: var(--primary); }
+#clean-worktrees span, #kept-worktrees { white-space: pre-line; }
 .rename-form input { width: 100%; padding: 8px 10px; border: 1px solid var(--edge); border-radius: 9px; background: var(--soft); }
 
 /* One line for each question. The pointer area is taller than the line. */
@@ -753,10 +905,39 @@ dialog::backdrop { background: #0007; }
 .message.jumped { animation: jumped 1.3s ease; }
 @keyframes jumped { 0%, 45% { box-shadow: 0 0 0 2px var(--focus); } 100% { box-shadow: 0 0 0 2px transparent; } }
 
+/* The side question stands beside the conversation like a second chat, and shares a small window with it. */
+.workspace:has(> .side:not([hidden])) { grid-template-columns: minmax(0, 1fr) min(340px, 46%); }
+.workspace:has(> .side:not([hidden])) > :is(.messages, .compose-area) { grid-column: 1; }
+.side { grid-area: 1 / 2 / 3 / 3; z-index: 2; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; min-width: 0; min-height: 0; padding: 6px 12px 16px; border-left: 1px solid var(--border); background: var(--background); color: var(--foreground); animation: rise .2s var(--ease-out); }
+.side h2 { font-size: 13px; font-weight: 600; }
+.side-talk { flex: 1; min-height: 0; overflow: auto; overflow-wrap: anywhere; }
+.side-talk > p + p { margin-top: 6px; }
+.side-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px 0 8px; font-size: 13px; line-height: 1.6; }
+.side-list .message.user { max-width: 90%; padding: 7px 12px; }
+.side .notice { flex: none; }
+.side .composer { flex: none; padding: 7px 7px 7px 9px; border-radius: 18px; }
+.side-field { display: flex; align-items: flex-end; }
+.side-field textarea { flex: 1; min-width: 0; min-height: 32px; padding: 5px 4px; font-size: 13px; }
+#side-stop { width: 32px; min-height: 32px; margin-left: 6px; border-radius: 50%; background: var(--active); color: var(--foreground); }
+@media (max-width: 1272px) {
+  .shell:has(.side:not([hidden])) :is(.shots, #toggle-shots) { display: none; }
+}
 .shots { grid-column: 3; display: flex; flex-direction: column; width: 212px; min-height: 0; padding: 0 4px 8px 12px; border-left: 1px solid var(--border); }
 #toggle-shots { margin-right: 10px; }
 #shots-count { padding-right: 10px; font-variant-numeric: tabular-nums; }
 .shots .section-title { padding-left: 2px; }
+.git-bar { display: flex; align-items: center; gap: 6px; margin-left: 12px; padding-left: 12px; }
+.git-bar::before { content: ""; width: 1px; height: 16px; margin-left: -12px; background: var(--border); }
+.git-place { display: flex; align-items: center; gap: 6px; max-width: 190px; min-height: 28px; padding: 0 4px; border-radius: 7px; font-size: 12px; color: var(--muted); }
+.git-place span, .folder-line span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+:is(.git-place, .folder-line) .icon { flex: none; width: 13px; height: 13px; color: var(--muted); }
+.git-buttons { display: flex; }
+/* The icons say the folder too, so its name goes first when there is little room. */
+@media (max-width: 960px) { .git-place { display: none; } }
+.folder-line { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0 12px 5px; font-size: 11.5px; color: var(--muted); }
+.hint { width: max-content; max-width: 250px; padding: 7px 9px; font-size: 12px; }
+.hint strong { font-weight: 600; }
+.hint p { display: block; margin: 0; padding: 0; color: var(--secondary); }
 #shots-list { display: grid; align-content: start; gap: 10px; min-height: 0; overflow-y: auto; padding: 2px 8px 8px 0; }
 .shot-item { position: relative; min-width: 0; }
 .shot { display: grid; gap: 5px; width: 100%; padding: 4px 4px 6px; border: 1px solid transparent; border-radius: 11px; text-align: left; font-size: 12px; line-height: 1.4; color: var(--secondary); }
@@ -766,6 +947,8 @@ dialog::backdrop { background: #0007; }
 .shot-item .icon-button { position: absolute; top: 9px; right: 9px; width: 26px; min-height: 26px; color: var(--foreground); background: var(--panel); opacity: 0; }
 .shot-item:is(:hover, :focus-within) .icon-button { opacity: 1; }
 .shell:not(.in-settings) .message-images img[title] { cursor: zoom-in; }
+.gallery-search { display: flex; align-items: center; gap: 9px; padding: 7px 11px; border: 1px solid var(--border); border-radius: 9px; background: var(--soft); }
+.gallery-search .icon { color: var(--muted); }
 .gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 14px; }
 .gallery-item { display: grid; gap: 4px; min-width: 0; }
 .gallery-picture { display: grid; place-items: center; height: 124px; overflow: hidden; border: 1px solid var(--border); border-radius: 10px; background: var(--soft); cursor: zoom-in; transition: border-color .12s ease; }
@@ -777,6 +960,13 @@ dialog::backdrop { background: #0007; }
 .gallery-thread small { font-size: 11px; }
 #gallery-note:empty { display: none; }
 .viewer { width: fit-content; max-width: 94vw; max-height: 94vh; border: 0; border-radius: 12px; background: none; }
+.file-viewer { width: min(820px, calc(100vw - 40px)); max-height: calc(100vh - 40px); }
+.file-viewer[open] { display: flex; flex-direction: column; }
+.file-viewer header { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 16px; border-bottom: 1px solid var(--border); }
+.file-viewer .icon { flex: none; }
+.file-viewer h2 { overflow: hidden; min-width: 0; font-size: 14px; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.file-viewer small { flex: 1 0 auto; }
+.file-viewer pre { min-height: 0; margin: 0; padding: 14px 16px; overflow: auto; font: 12.5px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .viewer button { display: block; cursor: zoom-out; }
 .viewer img { display: block; max-width: 94vw; max-height: 94vh; border-radius: 12px; }
 
@@ -804,6 +994,9 @@ dialog::backdrop { background: #0007; }
 .overlay .transcript { width: 100%; gap: 12px; padding: 4px 16px 16px; font-size: 13.5px; line-height: 1.6; }
 .overlay .message-images img { max-height: 84px; }
 .overlay .message.user { padding: 7px 12px; }
+.overlay .file { padding: 3px 7px 3px 5px; font-size: 12px; }
+.overlay .file-name { max-width: 150px; }
+.overlay .drop { inset: 4px; border-radius: 13px; }
 .overlay .message-details span:nth-of-type(n + 3) { display: none; }
 .overlay #suggestions { margin-top: 0; }
 .overlay .suggestions { justify-content: flex-start; }
@@ -814,8 +1007,15 @@ dialog::backdrop { background: #0007; }
 .overlay textarea { min-height: 27px; }
 .overlay .composer-controls { margin-top: 4px; }
 .overlay #model-trigger { max-width: 180px; }
-.overlay #access-trigger span { display: none; }
-@media (max-width: 760px) { #access-trigger span { display: none; } }
+.overlay .message.queued .message-text { -webkit-line-clamp: 2; }
+.overlay .message.queued .message-images img { max-height: 44px; }
+/* With little room Stop is a round button, the pair of the one that sends. */
+.overlay #cancel { width: 32px; padding: 0; }
+.overlay #cancel span { display: none; }
+@media (max-width: 760px) {
+  #cancel span { display: none; }
+  #cancel { width: 32px; padding: 0; }
+}
 .overlay .question { max-height: 380px; }
 /* The list of threads takes over the card, which needs some height for it. */
 .overlay .shell:not(.collapsed) { min-height: 400px; }
@@ -863,6 +1063,7 @@ dialog::backdrop { background: #0007; }
   .shots { position: absolute; z-index: 2; inset: var(--title-height) 0 0 auto; background: var(--background); box-shadow: var(--shadow); }
   .shell { --width: 224px; }
   .transcript, .compose-area { padding-inline: 24px; }
+  .workspace:has(> .side:not([hidden])) :is(.transcript, .compose-area) { padding-inline: 12px; }
   .window-buttons button { width: 38px; }
   .settings-view { padding-inline: 16px; }
 }

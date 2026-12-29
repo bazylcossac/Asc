@@ -77,6 +77,8 @@ Minimalny docelowy web: `/login`, `/onboarding`, instrukcja instalacji, dashboar
 
 **Co jest makietą/brakiem:** wybór modeli to lokalna lista owoców/warzyw, niezwiązana z faktycznym modelem; brak trwałej historii, kontekstu rozmowy, refresh/revoke, BYOK i usage. Załączenie strony przesyła URL, nie jej DOM.
 
+Tabela opisuje stan z chwili powstania planu. Punkty P0 są naprawione: [obecne granice zaufania](web-extension-security.md#granice-zaufania).
+
 | Priorytet | Ustalenie i konsekwencja | Dowód w kodzie |
 | --- | --- | --- |
 | P0 | Content script na `<all_urls>` przyjmuje setup, ustawienia i ping od dowolnej strony. Sprawdzenie `event.source === window` nie ustala zaufania do domeny. | [manifest.json](../apps/extension/public/manifest.json#L19), [inject.ts](../apps/extension/src/inject.ts#L27) |

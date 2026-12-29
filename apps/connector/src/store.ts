@@ -22,11 +22,14 @@ export interface Thread {
   id: string;
   title: string;
   pinned: boolean;
+  folderId?: string | null;
   provider: Provider;
   model: string | null;
   effort: string | null;
   updatedAt: number;
   snoozedUntil: number | null;
+  /** The last reply ended and the user has not looked at the thread since. */
+  unread?: boolean;
   /** The session of Claude Code or Codex. */
   session?: string;
   messages: Message[];
@@ -66,9 +69,12 @@ export async function openStore(root: string) {
   const workspace = join(root, "workspace");
   for (const path of [images, workspace]) await mkdir(path, { recursive: true, mode: 0o700 });
   let threads: Thread[] = [];
+  const folders: { id: string; name: string }[] = [];
   try {
-    threads = JSON.parse(await readFile(file, "utf8")).threads;
+    const saved = JSON.parse(await readFile(file, "utf8"));
+    threads = saved.threads;
     if (!Array.isArray(threads)) throw new Error("threads.json has no threads.");
+    if (Array.isArray(saved.folders)) folders.push(...saved.folders);
   } catch (error) {
     if (!missing(error)) {
       // The next save must not replace the only copy.
@@ -84,7 +90,7 @@ export async function openStore(root: string) {
   function save(): Promise<void> {
     const turn = saving.then(async () => {
       const next = `${file}.new`;
-      await writeFile(next, JSON.stringify({ threads }), { mode: 0o600 });
+      await writeFile(next, JSON.stringify({ threads, folders }), { mode: 0o600 });
       await rename(next, file);
     });
     saving = turn.catch(() => {});
@@ -98,6 +104,7 @@ export async function openStore(root: string) {
     workspace,
     save,
     imagePath,
+    folders,
     threads: () => threads,
     find: (id: unknown) => threads.find((thread) => thread.id === id),
     /** Puts a new or just used thread on top. */

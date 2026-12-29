@@ -158,10 +158,10 @@ describe("desktop bridge", () => {
 
 describe("preferences", () => {
   const extensionId = "a".repeat(32);
-  const content: MessageSender = {
+  const overlay: MessageSender = {
     id: extensionId,
-    url: "https://page.example/",
-    frameId: 0,
+    url: `chrome-extension://${extensionId}/overlay.html`,
+    frameId: 4,
     documentId: "document",
     tab: { id: 1, windowId: 2 },
   };
@@ -189,14 +189,14 @@ describe("preferences", () => {
       { ready: Promise.resolve(), setPreferences } as unknown as RouterDependencies,
     );
     expect(
-      await router.internal(request({ desktop: true }), content),
+      await router.internal(request({ desktop: true }), overlay),
     ).toMatchObject({ ok: false, error: "FORBIDDEN" });
     expect(
-      await router.internal(request({ dashboard: true }), content),
+      await router.internal(request({ dashboard: true }), overlay),
     ).toMatchObject({ ok: false, error: "FORBIDDEN" });
     expect(setPreferences).not.toHaveBeenCalled();
     expect(
-      await router.internal(request({ provider: "codex" }), content),
+      await router.internal(request({ provider: "codex" }), overlay),
     ).toMatchObject({ ok: true });
     expect(
       await router.internal(request({ desktop: true }), privatePage),

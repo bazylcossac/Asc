@@ -33,7 +33,7 @@
 
 ## How it works
 
-Hold <kbd>Cmd</kbd> on macOS or <kbd>Ctrl</kbd> on Windows for a second. <kbd>Cmd/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>9</kbd> does the same, also on Linux with X11.
+Hold <kbd>Cmd</kbd> on macOS or <kbd>Ctrl</kbd> on Windows or Linux (X11) for a second. To change it, click **Settings → Capture → Hold to capture**, then press and release a modifier or a combination such as <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>7</kbd>. You can set the hold duration separately. <kbd>Cmd/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>9</kbd> starts a capture immediately.
 
 <table>
   <tr>
@@ -71,13 +71,14 @@ Search every message, pin a thread, or snooze it until later. The panel on the r
 
 ### Ten themes
 
-All ten themes have their own landscape and app icon. Dark pairs a full moon with a still lake, and Light opens onto a misty valley.
+All ten themes have their own landscape and app icon. Dark pairs a full moon with a still lake, and Light opens onto a misty valley. You can also make your own theme, or import one, see [docs/themes.md](docs/themes.md) (in Polish).
 
 ![Asc in the Aurora, Sunset, Coast and light themes](docs/assets/screenshots/themes.webp)
 
 ### And more
 
 - **Reply to a part of an answer.** Select some text in an answer and choose **Reply** to ask about exactly that part.
+- **The next question.** After a reply, the empty message field suggests what to ask next. <kbd>Tab</kbd> takes it over without sending it.
 - **Dictation.** Press <kbd>Cmd</kbd>+<kbd>D</kbd> and speak instead of typing. macOS only.
 - **Several chats at once.** Choose **Open another chat** in the settings, then switch between chats with <kbd>Tab</kbd>.
 - **Chats where you want them.** Drag up to five chats to their places right on your screen, or let Asc open each chat next to the region.
@@ -98,12 +99,17 @@ All ten themes have their own landscape and app icon. Dark pairs a full moon wit
 
 The packages have no Apple or Microsoft certificate yet, so your system may warn you when you first open one. On macOS, close the warning, then choose **System Settings → Privacy & Security → Open Anyway**. On Windows, choose **More info → Run anyway**.
 
+To check that a file comes from this repository, compare its SHA-256 with `SHA256SUMS.txt` of the release, or run `gh attestation verify <file> --repo bazylcossac/Asc`. Releases up to 0.9.0 have neither.
+
 ## Privacy
 
-- Your threads and screenshots are saved on your computer.
+- Your threads, screenshots and copies of attached files are saved on your computer. They are not encrypted. **Settings → Account and data → Delete old threads** removes them after a time you choose. Codex and Claude Code keep their own copies of conversations.
 - A screenshot goes to Codex or Claude Code when you attach it to a new thread, so a small model can suggest questions. Turn off **Settings → Capture → Suggest questions** to send it only with your message.
+- The files you attach in Asc Desktop go to Codex or Claude Code only with your message. Their content is part of the message, so the model can read them in every access mode, also in **Chat only**.
 - After the first reply, the beginning of your question and of the reply goes to a small model of the same provider, which writes a short title for the thread.
-- You choose what Codex or Claude Code may do when you start a thread in Asc Desktop. The thread keeps that choice, and new threads start with your last one. **Chat only** is the first default and cannot run commands or read your files. **Ask every time** shows you each command, file and change, and does it only when you allow it. **Full access** runs commands, changes files and uses the network without asking you first.
+- After a reply in a thread that is open in Asc Desktop, up to 1,000 characters of your last question and 2,500 of the reply go to the same small model, so it can suggest your next question. Screenshots, the steps of the model and private values from Asc's own field stay out. Turn off **Settings → Capture → Suggest the next question** to stop this on that computer.
+- You choose what Codex or Claude Code may do when you start a thread in Asc Desktop. The thread keeps that choice, and new threads start with your last one. **Chat only** is the first default and cannot run commands or read your files. **Ask every time** shows you each command, file and change, and does it only when you allow it. In **Auto**, a second model of the same provider decides instead of you which actions may run. It can be wrong, and reading files needs no approval. When Auto is not available, Asc asks you about every action and says so in the thread. **Full access** runs commands, changes files and uses the network without asking you first.
+- Threads that work on your computer can use Git when you ask for it: a folder, a worktree, commits, pushes and pull requests, with your own `git` and `gh`. In **Ask every time** you allow each command. In **Auto** and **Full access** the model is told to ask before it pushes, but nothing enforces that.
 - Every reply lists the commands, file changes and other actions behind it. The list stays in the thread on your computer.
 - **Stop** ends the commands that are running, but does not undo changes.
 - Questions sent from the Chrome extension or the dashboard are always **Chat only**.

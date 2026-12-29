@@ -128,12 +128,12 @@ export default function LoginForm({
       <p className="mt-6 text-xs opacity-80">
         {rich("By continuing, you agree to our {terms} and {privacy}.", {
           terms: (
-            <a href="#" className="underline underline-offset-2">
+            <a href="/terms" target="_blank" className="underline underline-offset-2">
               {t("Terms of Service")}
             </a>
           ),
           privacy: (
-            <a href="#" className="underline underline-offset-2">
+            <a href="/privacy" target="_blank" className="underline underline-offset-2">
               {t("Privacy Policy")}
             </a>
           ),

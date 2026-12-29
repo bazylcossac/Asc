@@ -1,6 +1,7 @@
 import { refreshAccount } from "./account.js";
 import { currentScene, inBrowser, lastIcon, scenes, showScene, titled } from "./appearance.js";
 import { setupLanguages } from "./dictation.js";
+import { predicting, setPredicting } from "./followup.js";
 import { language, languages, t, told } from "./i18n.js";
 import { handOff, overlay } from "./overlay.js";
 import { showPlaces } from "./places.js";
@@ -19,6 +20,9 @@ const iconOptions = find("#icon-options");
 const iconResult = find("#icon-result");
 const themeMenu = find("#theme-menu");
 const useIcon = themeMenu.querySelector("button");
+const keepChoice = find("#keep-days");
+const oldDialog = find("#old-dialog");
+let keptDays = "0";
 let selectedIcon = lastIcon();
 let iconRevision = 0;
 let iconSaving = false;
@@ -36,8 +40,8 @@ export function openSettings(panel = "general", part) {
   if (panel === "account") void refreshAccount();
   for (const item of document.querySelectorAll("[data-panel]")) item.hidden = item.dataset.panel !== panel;
   for (const link of document.querySelectorAll("[data-open]")) {
-    // The screenshots have no row of their own.
-    if (link.dataset.open === (panel === "screenshots" ? "account" : panel)) link.setAttribute("aria-current", "page");
+    // These have no row of their own.
+    if (link.dataset.open === ({ screenshots: "account", "theme-editor": "appearance" }[panel] || panel)) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   find("#settings-view").scrollTop = 0;
@@ -60,19 +64,51 @@ find("#limits").onclick = () => openSettings("models");
 find("#back").onclick = closeSettings;
 document.addEventListener("open-settings", (event) => openSettings(event.detail));
 
-const readable = (shortcut) => shortcut.replace("CommandOrControl", apple ? "Cmd" : "Ctrl").replaceAll("+", " + ");
+const names = {
+  CommandOrControl: apple ? "Cmd" : "Ctrl",
+  Super: apple ? "Cmd" : navigator.platform.startsWith("Win") ? "Win" : "Super",
+  Alt: apple ? "Option" : "Alt",
+};
+const readable = (shortcut) => shortcut.split("+").map((key) => names[key] || key).join(" + ");
+const instant = find("#shortcut");
+const holdKeys = find("#hold-keys");
+const holdDelay = find("#hold");
+const defaultHold = apple ? "Super" : "Ctrl";
+let savedHold;
+
+function showReservation(keys) {
+  const modifiersOnly = keys.split("+").every((key) => ["Ctrl", "Alt", "Super", "Shift"].includes(key));
+  find("#hold-note").hidden = modifiersOnly || holdDelay.value === "0";
+}
+
+function showHold({ holdKeys: keys, holdDelay: delay }) {
+  savedHold = { holdKeys: keys || defaultHold, holdDelay: delay };
+  holdKeys.value = readable(savedHold.holdKeys);
+  holdDelay.value = String(delay);
+  showReservation(savedHold.holdKeys);
+}
 
 export function showSettings(state) {
-  const { shortcut, holdDelay, nextCapture, appIcon, plainIcon, synced } = state.data.settings;
+  const { shortcut, keepDays, nextCapture, appIcon, plainIcon, synced } = state.data.settings;
   startSettings(synced, { nextCapture });
   showNextCapture();
   showPlaces(state.screens);
   find("#binding").textContent = readable(shortcut).replaceAll(" ", "");
   find("#binding").hidden = !!state.shortcutError;
-  find("#shortcut").value = readable(shortcut);
-  find("#shortcut-status").textContent = told(state.shortcutError || "");
+  if (document.activeElement !== instant) {
+    instant.value = readable(shortcut);
+    find("#shortcut-status").textContent = told(state.shortcutError || "");
+  }
   find("#hold-setting").hidden = !state.canHold;
-  find("#hold").value = String(holdDelay);
+  find("#hold-keys-setting").hidden = !state.canHold;
+  if (state.canHold && !holdKeys.disabled && document.activeElement !== holdKeys) {
+    showHold(state.data.settings);
+    find("#hold-status").textContent = told(state.holdError || "");
+  }
+  // Only the app deletes threads by itself.
+  find("#keep-setting").hidden = inBrowser;
+  keptDays = String(keepDays ?? 0);
+  if (!oldDialog.open) keepChoice.value = keptDays;
   find("#dictation-setting").hidden = !state.canDictate;
   if (state.canDictate) setupLanguages(find("#dictation-language")).catch(console.error);
   find("#autostart").checked = state.autostart;
@@ -106,7 +142,8 @@ window.__TAURI__.event.listen("asc:app-icon", ({ payload }) => {
 
 async function setAppIcon(icon, useLandscape = inBrowser) {
   if (iconSaving || iconPicker.disabled) return;
-  const theme = document.documentElement.dataset.theme;
+  // A custom theme brings its own landscape.
+  const theme = document.documentElement.dataset.custom || document.documentElement.dataset.theme;
   iconSaving = true;
   iconRevision++;
   iconPicker.setAttribute("aria-busy", "true");
@@ -140,7 +177,8 @@ themeMenu.onkeydown = (event) => {
 find("#settings-view").addEventListener("scroll", () => themeMenu.hidePopover());
 find("#theme-options").addEventListener("contextmenu", (event) => {
   const tile = event.target.closest(".theme-option");
-  if (!tile) return;
+  // An own theme has a menu of its own, see custom-themes.js.
+  if (!scenes.includes(tile?.value)) return;
   event.preventDefault();
   themeMenu.hidePopover();
   tile.focus({ preventScroll: true });
@@ -172,19 +210,85 @@ for (const icon of scenes) {
 }
 showAppIcon(selectedIcon);
 
-find("#shortcut").addEventListener("keydown", async (event) => {
-  if (event.key === "Tab" || event.key === "Escape") return;
-  event.preventDefault();
+function modifiers(event) {
   const parts = [];
   if (event.ctrlKey) parts.push("Ctrl");
   if (event.metaKey) parts.push("Super");
   if (event.altKey) parts.push("Alt");
   if (event.shiftKey) parts.push("Shift");
-  if (!parts.length || event.repeat || ["Control", "Meta", "Alt", "Shift"].includes(event.key)) return;
-  const key = event.code.replace(/^Key|^Digit/g, "");
-  if (!/^(?:[A-Z0-9]|F\d{1,2}|Arrow(?:Up|Down|Left|Right)|Space|Enter)$/.test(key)) return;
-  if (parts[0] === (apple ? "Super" : "Ctrl")) parts[0] = "CommandOrControl";
-  const shortcut = [...parts, key].join("+");
+  return parts;
+}
+
+// Wait for release so a leading Ctrl can become Ctrl + Shift or Ctrl + K.
+function record(field, status, save) {
+  let original;
+  let pending;
+  let mainKey;
+  field.addEventListener("focus", () => {
+    original = field.value;
+    status.textContent = "";
+    ask("record_shortcut", { recording: true }).catch(console.error);
+  });
+  field.addEventListener("blur", () => {
+    pending = null;
+    mainKey = null;
+    field.value = original;
+    if (field === holdKeys) showReservation(savedHold.holdKeys);
+    ask("record_shortcut", { recording: false }).catch(console.error);
+  });
+  field.addEventListener("keydown", (event) => {
+    if (event.key === "Tab") return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.key === "Escape") return field.blur();
+    if (event.repeat) return;
+    const parts = modifiers(event);
+    const modifier = ["Control", "Meta", "Alt", "Shift"].includes(event.key);
+    const key = event.code.replace(/^(Key|Digit)/, "");
+    if (!parts.length || event.key === "AltGraph" || event.isComposing || (!modifier && !key)) {
+      field.blur();
+      status.textContent = t("Choose a key combination with at least one modifier.");
+      return;
+    }
+    if (field === instant && parts[0] === (apple ? "Super" : "Ctrl")) parts[0] = "CommandOrControl";
+    if (!modifier && mainKey) {
+      field.blur();
+      status.textContent = t("Invalid keyboard shortcut.");
+      return;
+    }
+    if (!modifier) mainKey = key;
+    if (mainKey) parts.push(mainKey);
+    pending = !mainKey && field === instant ? null : parts.join("+");
+    field.value = readable(parts.join("+"));
+    if (field === holdKeys) showReservation(pending);
+  });
+  field.addEventListener("keyup", (event) => {
+    if (event.key === "Tab") return;
+    event.preventDefault();
+    event.stopPropagation();
+    const keys = pending;
+    if (!keys) {
+      field.value = original;
+      return;
+    }
+    field.blur();
+    save(keys);
+  });
+  window.addEventListener("blur", () => field.blur());
+}
+
+// An already registered global shortcut may never reach the webview.
+window.__TAURI__.event.listen("asc:shortcut-in-use", ({ payload }) => {
+  const field = document.activeElement;
+  if (field !== instant && field !== holdKeys) return;
+  field.blur();
+  if ((field === holdKeys) !== payload) {
+    find(field === instant ? "#shortcut-status" : "#hold-status").textContent =
+      t("Choose different shortcuts for instant capture and hold to capture.");
+  }
+}).catch(console.error);
+
+record(instant, find("#shortcut-status"), async (shortcut) => {
   const status = find("#shortcut-status");
   try {
     await ask("set_shortcut", { shortcut });
@@ -208,16 +312,53 @@ languageChoice.addEventListener("change", () => {
 // The menu of the Asc icon and the other windows follow this page.
 ask("set_language", { language: language() }).catch(console.error);
 
-find("#hold-key").textContent = apple ? "Cmd" : "Ctrl";
-find("#hold").addEventListener("change", async (event) => {
+async function saveHold(keys, changedKeys = true) {
   const status = find("#hold-status");
   status.textContent = "";
+  const delay = Number(holdDelay.value);
+  holdKeys.disabled = holdDelay.disabled = true;
   try {
-    await ask("set_hold", { delay: Number(event.target.value) });
+    await ask("set_hold", { keys, delay });
+    showHold({ holdKeys: keys, holdDelay: delay });
+    if (changedKeys) status.textContent = t("Shortcut saved.");
   } catch (error) {
+    showHold(savedHold);
     status.textContent = told(error);
+  } finally {
+    holdKeys.disabled = holdDelay.disabled = false;
+  }
+}
+record(holdKeys, find("#hold-status"), saveHold);
+holdDelay.addEventListener("change", () => saveHold(savedHold.holdKeys, false));
+
+async function keepFor(days) {
+  try {
+    await ask("set_keep_days", { days: Number(days) });
+    keptDays = days;
+  } catch (error) {
+    find("#keep-status").textContent = told(error);
+  }
+  keepChoice.value = keptDays;
+}
+keepChoice.addEventListener("change", async () => {
+  const days = keepChoice.value;
+  find("#keep-status").textContent = "";
+  try {
+    const count = await ask("count_old_threads", { days: Number(days) });
+    if (!count) return void keepFor(days);
+    find("#old-note").textContent = t("{count} threads will be removed from this computer now, and others when they get as old. You cannot undo this.", { count });
+    find("#delete-old").onclick = () => {
+      oldDialog.close();
+      void keepFor(days);
+    };
+    oldDialog.showModal();
+  } catch (error) {
+    find("#keep-status").textContent = told(error);
+    keepChoice.value = keptDays;
   }
 });
+find("#keep-old").onclick = () => oldDialog.close();
+oldDialog.addEventListener("close", () => { keepChoice.value = keptDays; });
 
 const showNextCapture = () => { find("#next-capture").value = localStorage.getItem("nextCapture") || "add"; };
 showNextCapture();
@@ -246,3 +387,8 @@ const showSuggesting = () => { find("#suggest").checked = suggesting(); };
 showSuggesting();
 onSynced(["suggestions"], showSuggesting);
 find("#suggest").addEventListener("change", (event) => setSuggesting(event.target.checked));
+
+// Replies to questions from the browser get no next question.
+find("#predict-setting").hidden = inBrowser;
+find("#predict").checked = predicting();
+find("#predict").addEventListener("change", (event) => setPredicting(event.target.checked));

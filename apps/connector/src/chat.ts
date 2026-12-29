@@ -142,7 +142,7 @@ export function createChat(store: Store, version: string, emit: Emit, run: Clis 
         snoozedUntil: null,
         messages: [],
       };
-      Object.assign(item, { model, effort, updatedAt: now(), snoozedUntil: null });
+      Object.assign(item, { model, effort, updatedAt: now(), snoozedUntil: null, unread: false });
       const question: Message = { role: "user", text, images, failed: false };
       item.messages.push(question);
       store.use(item);
@@ -184,6 +184,8 @@ export function createChat(store: Store, version: string, emit: Emit, run: Clis 
         if (signal.aborted) throw new Error("The response timed out.");
         throw error;
       } finally {
+        // The user already knows how a reply that they stopped has ended.
+        item.unread = !stop.signal.aborted;
         await store.save();
       }
       return null;
@@ -210,12 +212,46 @@ export function createChat(store: Store, version: string, emit: Emit, run: Clis 
     return null;
   }
 
+  async function organize({ change }: Args): Promise<null> {
+    const { kind, id, name, thread: target, folder } = (change ?? {}) as Args;
+    const folders = store.folders;
+    const findFolder = (key: unknown) => {
+      const item = folders.find((item) => item.id === key);
+      if (!item) throw new Error("Folder not found.");
+      return item;
+    };
+    if (kind === "create" || kind === "rename") {
+      const title = typeof name === "string" ? name.trim() : "";
+      if (!title || [...title].length > 60)
+        throw new Error("Enter a folder name of 1–60 characters.");
+      const current = kind === "rename" ? findFolder(id) : null;
+      if (folders.some((item) => item !== current && item.name.toLowerCase() === title.toLowerCase()))
+        throw new Error("A folder with this name already exists.");
+      if (current) current.name = title;
+      else {
+        const item = target == null ? null : thread(target);
+        const created = { id: crypto.randomUUID(), name: title };
+        folders.push(created);
+        if (item) item.folderId = created.id;
+      }
+    } else if (kind === "move") {
+      thread(target).folderId = folder == null ? null : findFolder(folder).id;
+    } else if (kind === "delete") {
+      folders.splice(folders.indexOf(findFolder(id)), 1);
+      for (const item of store.threads()) if (item.folderId === id) item.folderId = null;
+    } else throw new Error("Unknown folder action.");
+    await store.save();
+    changed();
+    return null;
+  }
+
   const commands: Record<string, (args: Args) => unknown> = {
     snapshot: ({ thread: open }) => ({
       version,
       data: {
         // The page keeps the settings in the website account itself, so `accountSyncs` is set.
         settings: { shortcut: "", holdDelay: 0, nextCapture: "add", synced: { values: {}, pending: [] } },
+        folders: store.folders,
         conversations: store.threads().map(entry),
         usage: {
           codex: totals(store.threads(), "codex"),
@@ -236,6 +272,15 @@ export function createChat(store: Store, version: string, emit: Emit, run: Clis 
     search_threads: ({ query }) => findText(store.threads(), String(query ?? "")),
     read_image: ({ id }) => store.readImage(id),
     edit_thread: edit,
+    edit_folder: organize,
+    async mark_read({ id }) {
+      const item = thread(id);
+      if (!item.unread) return null;
+      item.unread = false;
+      await store.save();
+      changed();
+      return null;
+    },
     async delete_thread({ id }) {
       const item = thread(id);
       if (running.has(String(id)))

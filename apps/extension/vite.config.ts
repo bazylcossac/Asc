@@ -24,11 +24,10 @@ export default defineConfig(({ mode }) => {
       },
     },
     build: {
-      cssCodeSplit: false,
       emptyOutDir: false,
       rolldownOptions: {
         input: {
-          main: resolve(import.meta.dirname, "index.html"),
+          overlay: resolve(import.meta.dirname, "overlay.html"),
           connect: resolve(import.meta.dirname, "connect.html"),
         },
         output: {

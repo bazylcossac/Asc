@@ -1,15 +1,8 @@
 import { defineConfig } from "vite";
-import react, { reactCompilerPreset } from "@vitejs/plugin-react";
-import babel from "@rolldown/plugin-babel";
 import path from "path";
-import { desktopParts, extensionBuildSettings } from "./build-settings.ts";
+import { extensionBuildSettings } from "./build-settings.ts";
 
 export default defineConfig(({ mode }) => ({
-  plugins: [
-    react(),
-    babel({ presets: [reactCompilerPreset()] }),
-    desktopParts,
-  ],
   resolve: {
     alias: {
       "@": path.resolve(import.meta.dirname, "./src"),

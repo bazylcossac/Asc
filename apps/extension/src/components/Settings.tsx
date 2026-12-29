@@ -13,7 +13,6 @@ const Settings = () => {
     ? ["asc", "codex", "claude"]
     : ["asc"];
 
-  // The page still has the focus, so Escape has to be caught before it.
   useEffect(() => {
     const escape = (event: KeyboardEvent) => {
       if (!event.isTrusted || event.isComposing || event.key !== "Escape")

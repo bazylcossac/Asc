@@ -32,6 +32,16 @@ export const desktopParts = {
     ];
     return `export default ${JSON.stringify(symbols.join(""))}`;
   },
+  // KaTeX has U+FFFF in a pattern. Chrome can then refuse the script as not UTF-8.
+  generateBundle(_, bundle) {
+    for (const file of Object.values(bundle)) {
+      if (file.type !== "chunk") continue;
+      file.code = file.code.replace(
+        /[\ufdd0-\ufdef\ufffe\uffff]/g,
+        (sign) => `\\u${sign.charCodeAt(0).toString(16)}`,
+      );
+    }
+  },
 } satisfies Plugin;
 
 export function extensionBuildSettings(mode: string) {

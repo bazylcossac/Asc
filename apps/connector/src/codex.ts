@@ -20,6 +20,9 @@ const SERVER = [
   "stdio://",
   "--disable",
   "shell_tool",
+  // It opens any picture on the computer.
+  "--disable",
+  "view_image",
   "--disable",
   "apps",
   "--disable",
@@ -31,6 +34,18 @@ const SERVER = [
   "-c",
   'web_search="disabled"',
 ];
+
+/** Older versions cannot take `view_image` away from the model. The same as in `codex.rs`. */
+const OLDEST = "0.160.0";
+
+export function isTooOld(version: string | null): boolean {
+  const numbers = (text: string | null) =>
+    (/^(\d+)\.(\d+)\.(\d+)(?![\d-])/.exec(text ?? "") ?? []).slice(1).map(Number);
+  const [found, oldest] = [numbers(version), numbers(OLDEST)];
+  if (!found.length) return true;
+  const at = oldest.findIndex((number, index) => number !== found[index]);
+  return at >= 0 && found[at]! < oldest[at]!;
+}
 
 /** One `codex app-server`, which answers requests and reports what happens in between. */
 class Server {
@@ -52,6 +67,10 @@ class Server {
     const { account } = await server.request("account/read", { refreshToken: false });
     // "asc_connector/0.160.0 (Mac OS …)"
     const version = /\/(\S+)/.exec(text(hello.userAgent))?.[1] ?? null;
+    if (isTooOld(version)) {
+      server.stop();
+      throw new Error(`Asc needs Codex ${OLDEST} or newer. Update the Codex CLI and try again.`);
+    }
     return { server, account, version };
   }
 

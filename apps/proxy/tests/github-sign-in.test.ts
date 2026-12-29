@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { readdir, readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 import { PGlite } from "@electric-sql/pglite";
 import { authConfiguration } from "../../website/utils/auth-config";
 import { signInError, signInMethods } from "../../website/utils/sign-in-methods";
 
-const website = new URL("../../website/", import.meta.url).pathname;
+const website = fileURLToPath(new URL("../../website/", import.meta.url));
 const { betterAuth } = await import(Bun.resolveSync("better-auth", website));
 const migrations = new URL("../prisma/migrations/", import.meta.url);
 const origin = "http://localhost:3000";

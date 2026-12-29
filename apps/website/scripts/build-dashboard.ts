@@ -2,6 +2,7 @@
  * The dashboard is the page of Asc Desktop with another way to reach the app.
  * This copies the page from apps/desktop/ui and adds what only the browser needs.
  */
+import { createHash } from "node:crypto";
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
@@ -39,16 +40,6 @@ await cp(source, assets, {
   filter: (path) => !/(index\.html|selection\.(html|js)|placing\.(html|js|css)|\.DS_Store)$/.test(path),
 });
 await cp(join(web, "web.css"), join(assets, "web.css"));
-const bundle = await Bun.build({
-  entrypoints: [join(web, "main.ts")],
-  target: "browser",
-  format: "iife",
-  minify: true,
-  // The page has the ID in a meta tag.
-  define: { "process.env.NEXT_PUBLIC_ASC_EXTENSION_ID": '""' },
-});
-if (!bundle.success) throw new AggregateError(bundle.logs, "web.js failed");
-await writeFile(join(assets, "web.js"), await bundle.outputs[0].text());
 // The command on the page fetches this file and runs it with eval, so it has to be one script.
 const connector = await Bun.build({
   entrypoints: [join(root, "../connector/src/main.ts")],
@@ -62,7 +53,21 @@ const connector = await Bun.build({
   },
 });
 if (!connector.success) throw new AggregateError(connector.logs, "local.js failed");
-await writeFile(join(root, "public/local.js"), await connector.outputs[0].text());
+const script = await connector.outputs[0].text();
+await writeFile(join(root, "public/local.js"), script);
+const bundle = await Bun.build({
+  entrypoints: [join(web, "main.ts")],
+  target: "browser",
+  format: "iife",
+  minify: true,
+  // The page has the ID in a meta tag.
+  define: {
+    "process.env.NEXT_PUBLIC_ASC_EXTENSION_ID": '""',
+    "process.env.ASC_CONNECTOR_HASH": JSON.stringify(createHash("sha256").update(script).digest("hex")),
+  },
+});
+if (!bundle.success) throw new AggregateError(bundle.logs, "web.js failed");
+await writeFile(join(assets, "web.js"), await bundle.outputs[0].text());
 await mkdir(join(root, "generated"), { recursive: true });
 await writeFile(
   join(root, "generated/dashboard.ts"),

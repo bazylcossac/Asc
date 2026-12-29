@@ -28,7 +28,8 @@ export function createCapture(
         tab.id === sender.tab?.id &&
         tab.windowId === sender.tab?.windowId &&
         tab.active &&
-        tab.url === sender.url;
+        !!tab.url &&
+        tab.url === sender.tab.url;
       const before = await getTab(sender.tab.id);
       if (!matches(before)) throw new OperationError("FORBIDDEN");
       const image = await captureWindow(before.windowId);

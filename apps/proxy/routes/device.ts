@@ -3,6 +3,7 @@ import { AuthenticationError, type DeviceAuth } from "@asc/auth";
 import type { AccountSettingsStore } from "@asc/auth/settings";
 import { parseAccountSettings } from "@asc/contracts";
 import { bodyLimit } from "hono/body-limit";
+import { createCounter, tooMany } from "../lib/rate-limit";
 
 export function bearerToken(header: string | undefined): string | undefined {
   return header && /^Bearer ([A-Za-z0-9._-]{20,4096})$/.exec(header)?.[1];
@@ -61,8 +62,11 @@ export function createDeviceRouter(
     const userId = await userOf(c.req.header("Authorization"));
     return c.json({ settings: await settings.read(userId) });
   });
+  const saves = createCounter(60, 60_000);
   router.post("/settings", async (c) => {
     const userId = await userOf(c.req.header("Authorization"));
+    const seconds = saves(userId);
+    if (seconds) return tooMany(c, seconds);
     const body = await c.req.json<unknown>().catch(() => null);
     const change = parseAccountSettings(
       (body as { settings?: unknown } | null)?.settings,

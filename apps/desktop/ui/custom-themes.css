@@ -1,0 +1,43 @@
+/* The editor of own themes in the settings. See custom-themes.js and theme-editor.js. */
+.theme-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 12px 12px; }
+.theme-name { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-panel=theme-editor] .panel-head { gap: 8px; }
+.error-text { color: var(--error); }
+.theme-warning { color: var(--warn); }
+:is(.error-text, .theme-warning, .theme-notes, .wish-progress):empty { display: none; }
+.theme-notes { display: grid; gap: 4px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--secondary); overflow-wrap: anywhere; }
+.text-field { width: 240px; max-width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--soft); }
+.color-field { display: flex; align-items: center; gap: 8px; }
+.color-field input:not([type=color]) { width: 104px; min-height: 30px; padding: 4px 9px; border: 1px solid var(--edge); border-radius: 8px; background: var(--soft); font: 12px/1.4 var(--mono); }
+.color-field input[aria-invalid=true] { border-color: var(--error-bar); }
+.color-field input[type=color] { appearance: none; width: 34px; height: 30px; border: 1px solid var(--edge); border-radius: 8px; overflow: hidden; cursor: pointer; }
+.color-field input[type=color]::-webkit-color-swatch-wrapper { padding: 0; }
+.color-field input[type=color]::-webkit-color-swatch { border: 0; border-radius: 0; }
+.theme-colors .setting { padding-block: 8px; grid-template-columns: minmax(0, 1fr) auto; }
+.theme-colors details > .setting:not(summary) { border-top: 1px solid var(--border); }
+.css-field { min-height: 130px; max-height: none; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 12px; background: var(--panel); font: 12px/1.55 var(--mono); resize: vertical; }
+.css-field:focus-visible { border-color: var(--focus); }
+
+.wish { display: grid; gap: 8px; }
+.wish-box { padding: 10px; border: 1px solid var(--edge); border-radius: 18px; background: var(--panel); }
+.wish-box:focus-within { border-color: var(--focus); }
+.wish-field { display: block; width: 100%; min-height: 76px; max-height: 260px; padding: 4px 6px; border: 0; outline: 0; background: none; line-height: 1.5; resize: none; field-sizing: content; }
+.wish-pictures { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 4px 8px; }
+.wish-pictures:empty { display: none; }
+.wish-picture { position: relative; }
+.wish-picture img { display: block; height: 72px; max-width: 160px; border: 1px solid var(--border); border-radius: 10px; object-fit: cover; }
+.wish-picture .icon-button { position: absolute; top: 4px; right: 4px; width: 22px; min-height: 22px; border-radius: 7px; background: var(--panel); color: var(--foreground); }
+.wish-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.wish-actions select { width: auto; min-height: 30px; }
+.by-hand > summary { border: 1px solid var(--border); border-radius: 12px; cursor: pointer; }
+.by-hand[open] > summary { margin-bottom: 18px; }
+.by-hand details:not([open]) > summary .icon { transform: none; }
+.by-hand > .group + .group { margin-top: 18px; }
+
+/* A theme that is hard to read does not get in the way of its own repair. */
+#settings-view[data-theme] { background: var(--background); color: var(--foreground); }
+
+/* A theme cannot hide what a model asks for or what it may do, see protect() in custom-themes.js. */
+:is(#question, #access-popup, #delete-dialog)[data-theme] { color: var(--foreground); }
+.overlay.glass #question[data-theme] { background: var(--panel); }
+#access-trigger[data-theme] { color: var(--secondary); background: var(--panel); }

@@ -79,6 +79,14 @@ fn png_url(bytes: &[u8]) -> String {
     format!("data:image/png;base64,{}", STANDARD.encode(bytes))
 }
 
+/// A picture in the form that a message takes, no larger than the providers need.
+pub fn attachable(image: DynamicImage) -> Result<String, String> {
+    png_data(&match image.width().max(image.height()) > 2400 {
+        true => image.thumbnail(2400, 2400),
+        false => image,
+    })
+}
+
 pub fn write_attachments(images: &[String], paths: &[PathBuf]) -> Result<(), String> {
     images
         .iter()

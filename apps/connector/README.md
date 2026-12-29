@@ -9,8 +9,10 @@ A website cannot start a program, so you start this small one from a terminal. I
 Copy the command from the dashboard and run it. You need Node.js 20 or newer and Codex or Claude Code.
 
 ```sh
-node -e "fetch('https://<website>/local.js').then(r=>r.text()).then(eval)" https://<website>
+node -e "fetch('https://<website>/local.js').then(r=>r.text()).then(t=>…)" https://<website>
 ```
+
+The line in the dashboard also contains the SHA-256 of the program and runs nothing else. After an update of the website, copy it again.
 
 The dashboard opens and asks once whether to connect this browser. If it asks you to sign in first, open the link from the terminal again afterwards. You can close the terminal. Asc keeps running until you restart the computer or select **Settings → Account and data → Disconnect** in the dashboard. Running the line again replaces the running copy with the newest one.
 
@@ -20,7 +22,7 @@ The dashboard opens and asks once whether to connect this browser. If it asks yo
 
 ## What it keeps
 
-Threads and images stay in one folder, separate from those of Asc Desktop:
+Threads and images stay in one folder, not encrypted and separate from those of Asc Desktop:
 
 | System | Folder |
 | --- | --- |
@@ -32,7 +34,7 @@ The `token` file lets your browser connect again. Delete it to disconnect every 
 
 ## What only Asc Desktop does
 
-Screen capture, suggested questions, questions from the model, private values, and the cost of Codex replies.
+Screen capture, suggested questions, a queue of messages, questions from the model, private values, and the cost of Codex replies.
 
 ## Development
 

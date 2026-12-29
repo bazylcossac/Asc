@@ -1,7 +1,7 @@
 //! The chat that floats over other apps, next to the captured region.
 
 use crate::{
-    dictation, escape,
+    custom_themes, dictation, escape,
     glass::{self, Glass},
     store::{NextCapture, Store},
     synced::{self, Place},
@@ -485,6 +485,8 @@ struct Card {
     threads: HashSet<Uuid>,
     /// Grows with each use, so the largest number is the card used last.
     used: u64,
+    /// The new thread that the desktop window opened this card for.
+    start: Option<Value>,
 }
 
 #[derive(Default)]
@@ -729,6 +731,7 @@ pub fn prepare(app: &AppHandle, label: &str) -> Result<WebviewWindow, String> {
     let settings = app.state::<Store>().settings()?;
     let built = WebviewWindowBuilder::new(app, label, WebviewUrl::App("index.html".into()))
         .initialization_script(synced::first_look(&settings))
+        .initialization_script(custom_themes::first_look(app))
         .title("Asc")
         .inner_size(WIDTH, HEIGHT)
         .decorations(false)
@@ -1071,13 +1074,21 @@ pub fn overlay_requested(window: WebviewWindow) -> bool {
             .unwrap_or(false)
 }
 
+/// Hides a card. Its page stays loaded, so it must stop listening and reading aloud.
+pub fn put_away(app: &AppHandle, label: &str) -> Result<(), String> {
+    dictation::leave(app, label);
+    let _ = app.emit_to(label, "asc:hidden", label);
+    if let Some(window) = app.get_webview_window(label) {
+        window.hide().map_err(|error| error.to_string())?;
+    }
+    escape::sync(app);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn hide_overlay(window: WebviewWindow) -> Result<(), String> {
     require_card(&window)?;
-    dictation::leave(window.app_handle(), window.label());
-    window.hide().map_err(|error| error.to_string())?;
-    escape::sync(window.app_handle());
-    Ok(())
+    put_away(window.app_handle(), window.label())
 }
 
 /// The card after this one, or before it. The order does not depend on which was used last.
@@ -1121,20 +1132,49 @@ pub async fn open_in_app(window: WebviewWindow, handoff: Value) -> Result<(), St
         .handoff
         .lock()
         .map_err(|error| error.to_string())? = Some(handoff);
-    dictation::leave(app, window.label());
-    window.hide().map_err(|error| error.to_string())?;
-    escape::sync(app);
+    put_away(app, window.label())?;
     super::open_chat(app).map_err(|error| error.to_string())?;
     app.emit_to("main", "asc:handoff", ())
         .map_err(|error| error.to_string())
 }
 
+/// Opens a free card next to the desktop window for a new thread in the same folder.
+// Asynchronous for the same reason.
+#[tauri::command]
+pub async fn open_beside(window: WebviewWindow, start: Value) -> Result<(), String> {
+    if window.label() != "main" {
+        return Err("This window cannot do that.".into());
+    }
+    let app = window.app_handle();
+    let open: Vec<_> = open_cards(app)
+        .iter()
+        .map(|window| window.label().to_owned())
+        .collect();
+    let label = free_label(&open);
+    app.state::<Overlay>()
+        .card(&label, |card| card.start = Some(start));
+    match window.current_monitor().ok().flatten() {
+        Some(monitor) => {
+            let scale = monitor.scale_factor();
+            let place = window
+                .outer_position()
+                .and_then(|corner| Ok(units(corner, window.outer_size()?, scale)));
+            aim(app, &label, &monitor, place.ok(), false);
+        }
+        None => aim_corner(app, &label),
+    }
+    request(app, &label)
+}
+
+/// What this window should show: a thread from a card, or the start of a new one.
 #[tauri::command]
 pub fn take_handoff(window: WebviewWindow) -> Option<Value> {
-    if window.label() != "main" {
-        return None;
+    let state = window.state::<Overlay>();
+    match window.label() {
+        "main" => state.handoff.lock().ok()?.take(),
+        label if is_card(label) => state.card(label, |card| card.start.take())?,
+        _ => None,
     }
-    window.state::<Overlay>().handoff.lock().ok()?.take()
 }
 
 #[cfg(test)]

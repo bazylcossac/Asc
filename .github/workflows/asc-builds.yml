@@ -24,6 +24,8 @@ on:
 permissions:
   contents: read
 
+# A tag makes a release. A manual run on main makes the same signed packages without publishing them.
+# Their keys are secrets of the "release" environment, and only the "sign" job can use it.
 jobs:
   desktop:
     name: Desktop (${{ matrix.name }})
@@ -54,15 +56,17 @@ jobs:
       # Built into the app. Without both, the package has no Asc sign-in.
       ASC_WEB_ORIGIN: ${{ vars.ASC_WEB_ORIGIN }}
       ASC_PROXY_ORIGIN: ${{ vars.ASC_PROXY_ORIGIN }}
-      # Not a secret. With another certificate, everyone would have to allow Asc on macOS again.
-      MACOS_CERTIFICATE_SHA1: 7F660E2D8A0D9D3CAB2CE652F0D7C4C5FB3287CF
+      SIGNED: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
     steps:
-      - uses: actions/checkout@v6
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.3.11
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
       - name: Check that the tag matches the app version
         if: startsWith(github.ref, 'refs/tags/v')
@@ -79,10 +83,98 @@ jobs:
       - name: Test desktop
         working-directory: apps/desktop
         run: cargo test --locked --manifest-path src-tauri/Cargo.toml --target ${{ matrix.target }}
+      # Only the Tauri CLI, with the checksum from bun.lock and without scripts of any package.
+      - name: Install the packaging tool
+        run: bun install --frozen-lockfile --ignore-scripts --filter @asc/desktop
+      - name: Build desktop
+        working-directory: apps/desktop
+        run: bun run tauri build --no-bundle --target ${{ matrix.target }} -- --locked
+      # These packages are signed ad hoc on macOS, so they lose its permissions with each build.
+      - name: Package desktop
+        if: env.SIGNED != 'true'
+        working-directory: apps/desktop
+        run: bun run tauri bundle --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: env.SIGNED != 'true'
+        with:
+          name: asc-desktop-${{ matrix.name }}
+          if-no-files-found: error
+          path: |
+            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe
+            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/nsis/*.exe.sig
+            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz
+            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos/*.app.tar.gz.sig
+            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/dmg/*.dmg
+            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
+            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
+            apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage.sig
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: env.SIGNED == 'true'
+        with:
+          name: unsigned-${{ matrix.name }}
+          if-no-files-found: error
+          retention-days: 1
+          path: |
+            apps/desktop/src-tauri/target/${{ matrix.target }}/release/asc-desktop
+            apps/desktop/src-tauri/target/${{ matrix.target }}/release/asc-desktop.exe
+
+  # A separate computer from the one above. The code of the dependencies ran there, in their build
+  # scripts and tests, so it never meets the keys.
+  sign:
+    name: Sign (${{ matrix.name }})
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')
+    needs: desktop
+    environment: release
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            runner: windows-2022
+            target: x86_64-pc-windows-msvc
+            bundles: nsis
+          - name: macos-intel
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            bundles: app,dmg
+          - name: macos-apple-silicon
+            runner: macos-15
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+          - name: linux-x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+    runs-on: ${{ matrix.runner }}
+    env:
+      # Not a secret. With another certificate, everyone would have to allow Asc on macOS again.
+      MACOS_CERTIFICATE_SHA1: 7F660E2D8A0D9D3CAB2CE652F0D7C4C5FB3287CF
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.3.11
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf libfuse2t64 libclang-dev libxcb1-dev libxrandr-dev libdbus-1-dev libpipewire-0.3-dev libwayland-dev libegl-dev libgbm-dev
+      # Only the Tauri CLI, with the checksum from bun.lock and without scripts of any package.
+      - name: Install the packaging tool
+        run: bun install --frozen-lockfile --ignore-scripts --filter @asc/desktop
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: unsigned-${{ matrix.name }}
+          path: apps/desktop/src-tauri/target/${{ matrix.target }}/release
+      # An artifact does not keep the permission to run.
+      - name: Make the app executable
+        if: runner.os != 'Windows'
+        run: chmod +x apps/desktop/src-tauri/target/${{ matrix.target }}/release/asc-desktop
       # macOS ties the screen recording and microphone permissions to this certificate, so they stay after an update.
-      # The packages in pull requests and from main are signed ad hoc and lose the permissions with each build.
       - name: Prepare the macOS signing certificate
-        if: runner.os == 'macOS' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
+        if: runner.os == 'macOS'
         env:
           CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
           CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
@@ -103,32 +195,28 @@ jobs:
           security list-keychains -d user -s "$keychain" login.keychain-db
           # Tauri uses this identity in place of the one in tauri.conf.json.
           echo "APPLE_SIGNING_IDENTITY=$MACOS_CERTIFICATE_SHA1" >> "$GITHUB_ENV"
-      - name: Package desktop
-        if: ${{ !startsWith(github.ref, 'refs/tags/v') }}
-        working-directory: apps/desktop
-        run: bunx @tauri-apps/cli@2.13.1 build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} -- --locked
       # Installed copies accept an update only with this signature. Other builds have no key.
-      - name: Package and sign the release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Package and sign
         working-directory: apps/desktop
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: bunx @tauri-apps/cli@2.13.1 build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config src-tauri/tauri.updater.conf.json -- --locked
+        run: bun run tauri bundle --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} --config src-tauri/tauri.updater.conf.json
       - name: Check that macOS will keep the permissions after an update
-        if: runner.os == 'macOS' && env.APPLE_SIGNING_IDENTITY != ''
+        if: runner.os == 'macOS'
         working-directory: apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos
         run: codesign --verify --deep --strict -R "=identifier \"com.asc.desktop\" and certificate leaf = H\"$MACOS_CERTIFICATE_SHA1\"" "Asc Desktop.app"
       - name: Name the macOS update after its version and processor
-        if: runner.os == 'macOS' && startsWith(github.ref, 'refs/tags/v')
-        working-directory: apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos
+        if: runner.os == 'macOS'
         env:
           ARCH: ${{ matrix.target == 'x86_64-apple-darwin' && 'x64' || 'aarch64' }}
         run: |
+          version="$(jq -r .version apps/desktop/src-tauri/tauri.conf.json)"
+          cd "apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/macos"
           for ending in app.tar.gz app.tar.gz.sig; do
-            mv "Asc Desktop.$ending" "Asc Desktop_${GITHUB_REF_NAME#v}_$ARCH.$ending"
+            mv "Asc Desktop.$ending" "Asc Desktop_${version}_$ARCH.$ending"
           done
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: asc-desktop-${{ matrix.name }}
           if-no-files-found: error
@@ -152,8 +240,10 @@ jobs:
       # Public key. Asc Desktop accepts the extension ID that it produces.
       VITE_ASC_EXTENSION_KEY: MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxng4EFetWccqN6hJryW3UOIScrBXyEF0y1aF6O3N3cFIRmztUj8i1MBseOtuQPTHWPcnT8XHxOXuF05qUnT4MGLELLs4VLDORPHv1/TfUruQGlZpUaC1JrllPZOcdh34lx7a/Xj3xlr4+R4kGovXD6B+OlBSnCevKNvN8as+4qz4b2aEI1D4QVQ6C5GdEqzBhfop80Ha+lfXx/oWoZ7WQH0VANoVyBE2PDZNYJeaYtT7D11JSutZBWGMolYmuCPfSqPv21CVpSlEjz604FGGfkRiFQTXZAZn6q07+YoMORmMPCOAum0yQn9EpENJ8jRGwbhTcB62ENkaiNC8ve280QIDAQAB
     steps:
-      - uses: actions/checkout@v6
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.3.11
       - run: bun install --frozen-lockfile
@@ -174,7 +264,7 @@ jobs:
         run: |
           bun run --filter @asc/extension build:release
           (cd apps/extension/dist && zip -rq ../../../downloads/asc-extension.zip .)
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: asc-extension
           if-no-files-found: error
@@ -188,15 +278,34 @@ jobs:
   release:
     name: Publish GitHub release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [desktop, extension, checks]
+    needs: [sign, extension, checks]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v6
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          path: downloads
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: asc-*
+          path: artifacts
+      # GitHub replaces the spaces anyway, and the checksums need the final names.
+      - name: Collect the packages and their checksums
+        run: |
+          mkdir downloads
+          while IFS= read -r -d '' file; do
+            name="$(basename "$file")"
+            mv -n "$file" "downloads/${name// /.}"
+          done < <(find artifacts -type f -print0)
+          (cd downloads && sha256sum -- * > "$RUNNER_TEMP/SHA256SUMS.txt")
+          mv "$RUNNER_TEMP/SHA256SUMS.txt" downloads
+      # Proves that this workflow made the files: gh attestation verify <file> --repo bazylcossac/Asc
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: downloads/*
       - name: Publish completed packages
         env:
           GH_TOKEN: ${{ github.token }}

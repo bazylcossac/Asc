@@ -6,6 +6,8 @@ import type { Chat } from "./chat.ts";
 
 /** A message can carry several images as data URLs. The page has a lower limit. */
 const MAX_CALL = 48 * 1024 * 1024;
+/** What a program can send before it proves that it knows the token. The page needs far less. */
+const MAX_HELLO = 16 * 1024;
 const HELLO_MS = 10_000;
 /** Close code for a message that breaks the rules, such as a wrong proof. */
 export const REFUSED = 1008;
@@ -67,7 +69,12 @@ export async function serve(options: {
     page.send(part(call.id, reply), () => {});
   }
 
-  server.on("connection", (page, { headers }) => {
+  server.on("connection", (page, { headers, socket }) => {
+    // The limit of the server is for pictures, and ws would first collect such a message whole.
+    const guard = () => {
+      if (socket.bytesRead > MAX_HELLO) page.terminate();
+    };
+    socket.on("data", guard);
     page.on("error", () => page.terminate());
     const timer = setTimeout(() => page.close(REFUSED), HELLO_MS);
     page.once("message", async (data) => {
@@ -82,6 +89,7 @@ export async function serve(options: {
         if (!isRecord(answered) || !sameProof(answered.proof, expected)) return page.close(REFUSED);
         if (answered.stop === true) return stop();
         if (!headers.origin) return page.close(REFUSED);
+        socket.off("data", guard);
         pages.add(page);
         page.on("message", (data) => void answer(page, data));
         page.send(JSON.stringify({ type: "ready", version }));

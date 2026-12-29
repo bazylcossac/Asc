@@ -15,6 +15,8 @@ import {
   type WindowSettings,
 } from "@asc/contracts";
 
+import { isFrameUrl } from "../lib/frame";
+
 export interface MessageSender {
   id?: string;
   url?: string;
@@ -66,7 +68,7 @@ export function isPrivateExtensionPage(
     sender.id === extensionId &&
     url?.protocol === "chrome-extension:" &&
     url.hostname === extensionId &&
-    ["/connect.html", "/index.html"].includes(url.pathname) &&
+    url.pathname === "/connect.html" &&
     !url.search &&
     !url.hash &&
     sender.tab?.id !== undefined &&
@@ -76,17 +78,19 @@ export function isPrivateExtensionPage(
   );
 }
 
-export function isContentScript(sender: MessageSender, extensionId: string): boolean {
-  const url = urlOf(sender.url);
+/**
+ * The window of Asc on a visited page. The script on the page itself may ask for nothing here.
+ * A frame that the page made runs no code that could, see `connectPage`.
+ */
+export function isOverlay(sender: MessageSender, extensionId: string): boolean {
   return (
     sender.id === extensionId &&
-    !!url &&
-    ["http:", "https:"].includes(url.protocol) &&
-    !url.username &&
-    !url.password &&
-    sender.frameId === 0 &&
+    isFrameUrl(sender.url, extensionId) &&
+    (sender.origin === undefined ||
+      sender.origin === `chrome-extension://${extensionId}`) &&
+    typeof sender.frameId === "number" &&
+    sender.frameId > 0 &&
     typeof sender.tab?.id === "number" &&
-    (sender.origin === undefined || sender.origin === url.origin) &&
     typeof sender.tab.windowId === "number" &&
     typeof sender.documentId === "string"
   );
@@ -131,14 +135,13 @@ export function createMessageRouter(
     if (!request) return;
     const privatePage =
       !external && isPrivateExtensionPage(sender, configuration.extensionId);
-    const contentScript =
-      !external && isContentScript(sender, configuration.extensionId);
+    const overlay = !external && isOverlay(sender, configuration.extensionId);
     const allowed = external
       ? isTrustedWebsite(sender, configuration.webOrigin) &&
         [RPC.HELLO, RPC.OPEN_CONNECTION, RPC.WEBSITE_SIGNED_IN, RPC.COMPLETE_PAIRING].some(
           (type) => type === request.type,
         )
-      : (privatePage || contentScript) &&
+      : (privatePage || overlay) &&
         request.type !== RPC.COMPLETE_PAIRING &&
         (privatePage ||
           [
@@ -187,7 +190,7 @@ export function createMessageRouter(
           await dependencies.disconnect();
           return rpcResponse(request, { connected: false });
         case RPC.CAPTURE:
-          if (!contentScript) return rpcError(request, "FORBIDDEN");
+          if (!overlay) return rpcError(request, "FORBIDDEN");
           return rpcResponse(request, {
             dataUrl: await dependencies.capture(sender),
           });
@@ -202,7 +205,7 @@ export function createMessageRouter(
           return rpcResponse(request, await dependencies.preferences());
         case RPC.SET_PREFERENCES: {
           const change = parsePreferencesChange(request.payload)!;
-          // A visited page's renderer may pick a provider, never open the desktop bridge.
+          // The window on a visited page may pick a provider, never open the desktop bridge.
           if (
             !privatePage &&
             (change.desktop !== undefined || change.dashboard !== undefined)

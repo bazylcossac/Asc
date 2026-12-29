@@ -8,13 +8,22 @@ Zmiana zastępuje parowanie przez `window.postMessage` i ręczne wklejanie JWT. 
 - Website używa `chrome.runtime.sendMessage(extensionId, ...)`. Manifest dopuszcza tylko skonfigurowany host Asc; worker dodatkowo sprawdza dokładny origin z portem, top-level frame, URL karty i nadawcę. Dostępne operacje to `asc.hello`, `asc.connection.open`, `asc.website.signed-in` i `asc.connection.complete`. Powiadomienie signed-in nie przyjmuje poświadczeń i nie paruje użytkownika. Complete dostarcza wyłącznie jednorazowy kod z potwierdzonej karty do istniejącej, prywatnej próby z PKCE; nie pozwala stronie zainicjować próby ani wybrać konta bez potwierdzonego grantu serwera.
 - `HELLO` potwierdza instalację i wersję. Nie potwierdza powiązania konta. Website nie wyświetla fikcyjnego „Connected”.
 - Parowanie, status konta i disconnect są dostępne tylko z prywatnej strony `chrome-extension://<id>/connect.html` (lub własnej strony index), otwartej w karcie. Worker sprawdza ID rozszerzenia, ścieżkę i ramkę; sama nazwa komunikatu nie daje uprawnienia.
-- Content script może zlecić konkretne operacje capture/describe/maintenance, odczyt samego boolean stanu logowania (`asc.auth.status`), trzech ustawień wyglądu okienka: motywu, zachowania po nowym zrzucie i miejsc (`asc.settings`) i otwarcie konta. Stan nie zawiera email, ID, tokenów ani credentials. Nie oferuje dowolnego fetch, dowolnych nagłówków ani wyboru hosta API.
+- Skrypt w stronie (`src/inject.ts`) nie może zlecić workerowi żadnej operacji. Tylko wstawia ramkę i podaje jej adres strony, zaznaczenie i położenie okienka.
+- Ramka `overlay.html` może zlecić konkretne operacje capture/describe/maintenance, odczyt samego boolean stanu logowania (`asc.auth.status`), trzech ustawień wyglądu okienka: motywu, zachowania po nowym zrzucie i miejsc (`asc.settings`) i otwarcie konta. Stan nie zawiera email, ID, tokenów ani credentials. Nie oferuje dowolnego fetch, dowolnych nagłówków ani wyboru hosta API.
 - Sesja Better Auth ustala użytkownika po stronie serwera. `userId` przesłany przez klienta jest odrzucany. Server action dodatkowo sprawdza Origin i allowlistę callbacków.
 
 - Dashboard otwiera port `asc.dashboard`. Worker przyjmuje go tylko z dokładnego originu Asc, ze ścieżki `/dashboard`, z top-level frame karty i przy włączonym przełączniku **Use Asc Desktop in the dashboard**. Przełącznik jest domyślnie wyłączony i zmienia się go tylko na prywatnej stronie rozszerzenia. Jego wyłączenie zamyka otwarte porty.
 - Polecenia dashboardu to zamknięta lista `DASHBOARD_COMMANDS`, sprawdzana w workerze i ponownie w `dashboard.rs`. Nie ma na niej instalowania CLI, odczytu prywatnych wartości, skrótów, autostartu ani aktualizacji. XSS na `/dashboard` przy włączonym przełączniku dałby jednak dostęp do lokalnych wątków i możliwość pytania dostawców. Dlatego ta ścieżka ma osobną, ścisłą CSP bez skryptów inline i zewnętrznych połączeń.
 
-Konteksty rozszerzenia są zaufane względem strony. Shadow DOM służy jedynie do izolacji UI: pytania, odpowiedzi i zaznaczenie nadal pojawiają się w DOM odwiedzanej strony. Nie jest to izolowane środowisko dla poufnej rozmowy; przeniesienie całego czatu do side panelu pozostaje osobnym zadaniem. XSS na domenie Asc nadal jest zagrożeniem; nonce i requestId nie zastępują ochrony tej domeny.
+Konteksty rozszerzenia są zaufane względem strony. Całe okienko działa w ramce z originu rozszerzenia, więc strona nie widzi pytań, odpowiedzi, zrzutów ani naciskanych klawiszy:
+
+- Ramka powstaje dopiero po pierwszym użyciu Asc na stronie. Jej adres jest jednorazowy (`use_dynamic_url`), a ramki ze stałym adresem Chrome blokuje.
+- Ramka i skrypt w stronie potwierdzają się losowym sekretem, a dalej rozmawiają przez port rozszerzenia, nie przez `window.message`.
+- Strona może przykryć, przezroczyścić lub przeskalować ramkę, żeby wyłudzić kliknięcie. `src/lib/in-sight.ts` sprawdza to przez IntersectionObserver v2. Gdy okienka nie widać w całości, pytanie nie wychodzi, a użytkownik dostaje komunikat.
+- Strona nadal może usunąć ramkę lub ją zasłonić, czyli przeszkodzić w pracy. Wie też, że Asc jest otwarty.
+- Strona z nagłówkiem CSP `sandbox` nie pozwala wstawić ramki. Asc się na niej nie otworzy.
+
+XSS na domenie Asc nadal jest zagrożeniem; nonce i requestId nie zastępują ochrony tej domeny.
 
 ## Parowanie i sesje
 
@@ -85,8 +94,8 @@ Przed wydaniem nadal wymagane są:
 
 - E2E w prawdziwym Chrome z załadowanym rozszerzeniem: OAuth, consent, callback identity, restart workera, offline, zmiana konta, revoke, capture i spoofing ze złośliwej strony.
 - Próba migracji, backup/restore i TLS na rzeczywistym PostgreSQL. Wcześniej zgłaszany `XX000` nie został rozwiązany tą zmianą.
-- Limity częstotliwości i kosztów na proxy, idempotencja inference, licznik usage i obsługa niejednoznacznego wyniku. Sam poprawny token nadal nie jest limitem wydatków.
-- Okresowe usuwanie wygasłych grantów i historii tokenów po zakończeniu retencji sesji oraz pełny lifecycle konta. Lista/revoke sesji i urządzeń jest dostępna w ustawieniach website po migracji `20261026120000_account_sessions`.
+- Limity kosztów na proxy (limity częstotliwości są w `apps/proxy/lib/rate-limit.ts`), idempotencja inference, licznik usage i obsługa niejednoznacznego wyniku. Sam poprawny token nadal nie jest limitem wydatków.
+- Pełny lifecycle konta. Wygasłe granty, tokeny i sesje usuwa `forgetExpired` w `packages/auth` przy każdym nowym połączeniu. Lista/revoke sesji i urządzeń jest dostępna w ustawieniach website po migracji `20261026120000_account_sessions`.
 - Dekodowanie i limity wymiarów obrazów, poprawa crop przy zmianie zoom/viewport, retencja danych i ujawnienia Store. Uprawnienie `<all_urls>` nadal wynika z obecnego auto-overlay/capture i wymaga osobnej decyzji produktowej.
 
 Dokumentacja API: [externally_connectable](https://developer.chrome.com/docs/extensions/reference/manifest/externally-connectable), [MessageSender](https://developer.chrome.com/docs/extensions/reference/api/runtime#type-MessageSender), [identity](https://developer.chrome.com/docs/extensions/reference/api/identity#method-launchWebAuthFlow). Te API zapewniają kanały przeglądarki; walidacja, zgoda i PKCE są odpowiedzialnością Asc.
@@ -108,4 +117,6 @@ Połączenie bez nagłówka `Origin` może otworzyć tylko program na komputerze
 
 Łącznik przyjmuje tylko polecenia z `DASHBOARD_COMMANDS` i tylko te, które obsługuje. Modele działają bez narzędzi, a Codex dodatkowo w piaskownicy tylko do odczytu. Serwery MCP użytkownika są wyłączone. Gdy Codex nie poda ich listy, rozmowa się nie zaczyna. CSP dashboardu pozwala łączyć się wyłącznie z własną domeną i `ws://127.0.0.1`.
 
-Komenda wykonuje kod pobrany ze strony Asc, tak jak instalator. Kto przejmie stronę, może podmienić ten kod.
+Połączenie, które przed podpisem wyśle ponad 16 KB, jest zrywane.
+
+Komenda wykonuje kod pobrany ze strony Asc, tak jak instalator, ale tylko wtedy, gdy zgadza się SHA-256 zapisane w komendzie. Chroni to komendę skopiowaną wcześniej oraz przed podmianą samego pliku. Kto przejmie całą stronę, może podmienić także pokazywaną komendę.

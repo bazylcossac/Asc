@@ -5,7 +5,8 @@
 
 use crate::{
     access::Access,
-    store::{Conversation, Data, Message, Provider, Settings},
+    project,
+    store::{Conversation, Data, Folder, Message, Provider, Settings},
 };
 use serde::Serialize;
 use uuid::Uuid;
@@ -23,6 +24,7 @@ pub struct Entry {
     id: Uuid,
     title: String,
     pinned: bool,
+    folder_id: Option<Uuid>,
     provider: Provider,
     access: Access,
     model: Option<String>,
@@ -34,8 +36,13 @@ pub struct Entry {
     /// The first few pictures out of `image_count`.
     images: Vec<Uuid>,
     image_count: usize,
+    file_count: usize,
     /// The last question got no reply.
     failed: bool,
+    unread: bool,
+    /// The folder it works in. Only the windows of Asc get it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    project: Option<project::Shown>,
 }
 
 impl From<&Conversation> for Entry {
@@ -54,6 +61,7 @@ impl From<&Conversation> for Entry {
             id: thread.id,
             title: thread.title.clone(),
             pinned: thread.pinned,
+            folder_id: thread.folder_id,
             provider: thread.provider,
             access: thread.access,
             model: thread.model.clone(),
@@ -65,7 +73,10 @@ impl From<&Conversation> for Entry {
             }),
             images: images().take(PICTURES).copied().collect(),
             image_count: images().count(),
+            file_count: thread.messages.iter().map(|it| it.files.len()).sum(),
             failed: thread.messages.last().is_some_and(|message| message.failed),
+            unread: thread.unread,
+            project: None,
         }
     }
 }
@@ -104,11 +115,13 @@ pub struct Usage {
 pub struct Overview {
     settings: Settings,
     conversations: Vec<Entry>,
+    folders: Vec<Folder>,
     usage: Usage,
 }
 
-impl From<&Data> for Overview {
-    fn from(data: &Data) -> Self {
+impl Overview {
+    /// A page in the browser never learns the folders of the user.
+    pub fn of(data: &Data, with_folders: bool) -> Self {
         let mut usage = Usage::default();
         for thread in &data.conversations {
             let totals = match thread.provider {
@@ -119,9 +132,18 @@ impl From<&Data> for Overview {
                 totals.add(message);
             }
         }
+        let entries = data.conversations.iter().map(|thread| Entry {
+            project: thread
+                .project
+                .as_ref()
+                .filter(|_| with_folders)
+                .map(project::Shown::from),
+            ..Entry::from(thread)
+        });
         Self {
             settings: data.settings.clone(),
-            conversations: data.conversations.iter().map(Entry::from).collect(),
+            folders: data.folders.clone(),
+            conversations: entries.collect(),
             usage,
         }
     }
@@ -231,7 +253,7 @@ mod tests {
 
     #[test]
     fn a_thread_in_the_list_carries_no_messages() {
-        let overview = Overview::from(&data());
+        let overview = Overview::of(&data(), true);
         let entry = &overview.conversations[0];
         assert_eq!(entry.first, "Why does it fail?");
         assert_eq!((entry.images.len(), entry.image_count), (PICTURES, 7));
@@ -248,6 +270,18 @@ mod tests {
         assert!(!serde_json::to_string(&overview)
             .unwrap()
             .contains("Restart"));
+    }
+
+    #[test]
+    fn a_page_in_the_browser_learns_no_folder() {
+        let mut data = data();
+        data.conversations[0].project = Some(Default::default());
+        let text = |with_folders| {
+            let overview = Overview::of(&data, with_folders);
+            serde_json::to_string(&overview).unwrap()
+        };
+        assert!(text(true).contains("\"folder\""));
+        assert!(!text(false).contains("\"folder\"") && !text(false).contains("project"));
     }
 
     #[test]

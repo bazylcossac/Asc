@@ -26,5 +26,6 @@
     "db:studio": "bun run --filter @asc/proxy db:studio",
     "postinstall": "bun run db:generate"
   },
+  "overrides": { "cross-spawn": "7.1.2", "effect": "3.22.6", "mysql2": "3.27.0" },
   "trustedDependencies": ["@prisma/engines", "@tailwindcss/oxide", "esbuild", "prisma", "sharp", "unrs-resolver"]
 }

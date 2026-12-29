@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { FILE_TYPES, readFile } from "@/lib/image";
+import { useInSight } from "@/lib/in-sight";
 import { Icon, IconButton } from "./Icon";
 import ProviderPicker from "./ProviderPicker";
 import { useAccount } from "./Providers/AccountProvider";
@@ -19,7 +20,9 @@ const SIGN_IN = {
   unavailable: "Could not check your sign-in.",
 };
 
-// A page can click in here from its own scripts, so only real events may ask or send.
+const HIDDEN =
+  "Nothing was sent, because the page covers this window. Move it and try again.";
+
 const Composer = ({
   inputRef,
 }: {
@@ -40,12 +43,16 @@ const Composer = ({
     canAsk,
     isPending,
     stop,
-    hasLink,
+    link,
     toggleLink,
   } = useChat();
   const notice = chatNotice || accountNotice;
   const [text, setText] = useState("");
   const file = useRef<HTMLInputElement>(null);
+  const suggestions = useRef<HTMLDivElement>(null);
+  const composer = useRef<HTMLDivElement>(null);
+  const suggestionsInSight = useInSight(suggestions);
+  const composerInSight = useInSight(composer);
   const suggesting = !messages.length && !!images.length && !text;
 
   useLayoutEffect(() => {
@@ -56,7 +63,8 @@ const Composer = ({
   }, [text, inputRef]);
 
   const send = (question: string) => {
-    setText(ask(question) ? "" : question);
+    if (composerInSight()) setText(ask(question) ? "" : question);
+    else setNotice(HIDDEN);
     // The button that sent it is about to go away.
     inputRef.current?.focus();
   };
@@ -81,6 +89,7 @@ const Composer = ({
     <>
       <div id="preview" hidden={!!messages.length || !images.length}>
         <div
+          ref={suggestions}
           id="suggestions"
           className={suggesting ? "" : "closed"}
           inert={!suggesting}
@@ -94,6 +103,7 @@ const Composer = ({
                 title={question}
                 onClick={(event) => {
                   if (!event.nativeEvent.isTrusted) return;
+                  if (!suggestionsInSight()) return setNotice(HIDDEN);
                   if (canAsk && !question.endsWith(" ")) return send(question);
                   setText(question);
                   inputRef.current?.focus();
@@ -127,8 +137,8 @@ const Composer = ({
             )}
           </div>
         )}
-        <div className="composer">
-          {(!!images.length || hasLink) && (
+        <div ref={composer} className="composer">
+          {(!!images.length || link) && (
             <div className="attachment">
               <div id="attachment-images">
                 {images.map((image) => (
@@ -146,10 +156,10 @@ const Composer = ({
                     />
                   </div>
                 ))}
-                {hasLink && (
-                  <div className="attached small" title={window.location.href}>
+                {link && (
+                  <div className="attached small" title={link}>
                     <Icon name="link" />
-                    <span className="page-address">{window.location.host}</span>
+                    <span className="page-address">{new URL(link).host}</span>
                     <IconButton
                       icon="close"
                       label="Remove the page address"
@@ -225,7 +235,7 @@ const Composer = ({
             <IconButton
               icon="link"
               label="Attach the address of this page"
-              aria-pressed={hasLink}
+              aria-pressed={!!link}
               onClick={toggleLink}
             />
             <input

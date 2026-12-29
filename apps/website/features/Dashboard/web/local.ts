@@ -15,9 +15,15 @@ const ANSWER_MS = 5000;
 const MAX_SIDE = 2400;
 const MAX_LENGTH = 4_500_000;
 
-/** Fetches the connector from this website and runs it. It needs nothing but Node.js. */
-export const localCommand = (origin: string) =>
-  `node -e "fetch('${origin}/local.js').then(r=>r.text()).then(eval)" ${origin}`;
+/** The SHA-256 of `local.js`. The build puts it here. */
+const HASH = process.env.ASC_CONNECTOR_HASH ?? "";
+
+/**
+ * Fetches the connector from this website and runs it. It needs nothing but Node.js. The line runs
+ * only the file it was made for, also when someone uses it again months later.
+ */
+export const localCommand = (origin: string, hash = HASH) =>
+  `node -e "fetch('${origin}/local.js').then(r=>r.text()).then(t=>require('crypto').createHash('sha256').update(t).digest('hex')=='${hash}'?t:(console.error('Asc has a new version. Reload the page and copy the command again.'),'')).then(eval)" ${origin}`;
 
 const saved = (): LocalAddress | undefined => parseLocalAddress(localStorage.getItem(KEY) ?? "");
 /** This browser has opened the link of a connector before. */

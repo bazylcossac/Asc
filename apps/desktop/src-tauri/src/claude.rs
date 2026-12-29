@@ -1,7 +1,15 @@
 use crate::{
-    access::{Access, Approval, Outcome, Step},
-    chat::{note, path_dirs, settle, stream, Connection, Reply, RunState, Turn},
+    access::{Access, Approval, AutoOff, Outcome, Step},
+    branch::{Start, LOST},
+    chat::{
+        accept, auto_is_off, note, path_dirs, refuse, settle, stream, Connection, Reply, RunState,
+        Turn,
+    },
+    files,
+    limits::{waits_in_claude, Watch, USED_UP},
     questions,
+    side::Pick,
+    store::now,
     usage::{strings, text, Limit, Model, Status, Usage},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -18,8 +26,8 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdin, Command},
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
+    process::{Child, ChildStdin, ChildStdout, Command},
 };
 use uuid::Uuid;
 
@@ -92,6 +100,12 @@ const NO_TOOLS: [&str; 5] = [
     "--permission-mode",
     "dontAsk",
 ];
+/// For questions that are not a part of a thread.
+const UNSAVED: [&str; 3] = [
+    "--include-partial-messages",
+    "--no-session-persistence",
+    "--disable-slash-commands",
+];
 /// What Claude Code can do when the user allows every action.
 const ASK_TOOLS: [&str; 9] = [
     "Bash",
@@ -105,8 +119,67 @@ const ASK_TOOLS: [&str; 9] = [
     "WebSearch",
 ];
 
-/// How `Access` looks to Claude Code.
-fn access_arguments(access: Access) -> Vec<String> {
+/// What the user's own settings say about Auto. Asc does not load these settings, because their
+/// `allow` rules would skip the review. What they forbid still counts, since in Auto the user
+/// does not see every action.
+#[derive(Default)]
+struct OwnRules {
+    off: Option<AutoOff>,
+    deny: Vec<Value>,
+    ask: Vec<Value>,
+}
+
+impl OwnRules {
+    fn load(home: &Path) -> Self {
+        let folder = env::var_os("CLAUDE_CONFIG_DIR").filter(|folder| !folder.is_empty());
+        let folder = folder.map_or_else(|| home.join(".claude"), PathBuf::from);
+        match fs::read_to_string(folder.join("settings.json")) {
+            Ok(text) => Self::read(&text),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Self::default(),
+            Err(_) => Self::unreadable(),
+        }
+    }
+
+    /// Settings that Asc cannot read may turn Auto off.
+    fn unreadable() -> Self {
+        Self {
+            off: Some(AutoOff::Settings),
+            ..Default::default()
+        }
+    }
+
+    fn read(text: &str) -> Self {
+        let text = text.trim_start_matches('\u{feff}');
+        let settings = match serde_json::from_str::<Value>(text) {
+            Ok(settings) if settings.is_object() => settings,
+            Err(_) if text.trim().is_empty() => return Self::default(),
+            _ => return Self::unreadable(),
+        };
+        let rules = &settings["permissions"];
+        let list = |name: &str| {
+            let list = rules[name].as_array().into_iter().flatten();
+            list.filter(|rule| rule.is_string()).cloned().collect()
+        };
+        let disabled = [&settings["disableAutoMode"], &rules["disableAutoMode"]];
+        Self {
+            off: disabled
+                .contains(&&json!("disable"))
+                .then_some(AutoOff::Settings),
+            deny: list("deny"),
+            ask: list("ask"),
+        }
+    }
+}
+
+/// Commits and pull requests are the user's, so Claude Code does not add itself to them.
+fn settings(mut settings: Value) -> String {
+    settings["attribution"] = json!({"commit": "", "pr": "", "sessionUrl": false});
+    settings.to_string()
+}
+
+/// How `Access` looks to Claude Code. Only Auto uses the rules.
+fn access_arguments(access: Access, own: &OwnRules) -> Vec<String> {
+    let rules = settings(json!({"permissions": {"deny": own.deny, "ask": own.ask}}));
     let own = |arguments: &[&str]| arguments.iter().map(|&it| it.to_owned()).collect();
     match access {
         Access::Chat => own(&NO_TOOLS),
@@ -114,7 +187,7 @@ fn access_arguments(access: Access) -> Vec<String> {
             // Without the rule Claude Code reads the working folder, here the whole home
             // folder, without asking. Without the empty sources the user's own rules for the
             // terminal would allow commands here too.
-            let rules = json!({"permissions": {"ask": ASK_TOOLS}}).to_string();
+            let rules = settings(json!({"permissions": {"ask": ASK_TOOLS}}));
             own(&[
                 "--tools",
                 &ASK_TOOLS.join(","),
@@ -129,6 +202,20 @@ fn access_arguments(access: Access) -> Vec<String> {
                 "stdio",
             ])
         }
+        // Claude Code starts in the mode that asks, and `turn_auto_on` changes it.
+        Access::Auto => own(&[
+            "--tools",
+            &ASK_TOOLS.join(","),
+            "--strict-mcp-config",
+            "--setting-sources",
+            "",
+            "--settings",
+            &rules,
+            "--permission-mode",
+            "default",
+            "--permission-prompt-tool",
+            "stdio",
+        ]),
         // A rule of the user that asks still reaches Asc. Asc has its own tool for questions.
         Access::Full => own(&[
             "--allow-dangerously-skip-permissions",
@@ -138,8 +225,42 @@ fn access_arguments(access: Access) -> Vec<String> {
             "stdio",
             "--disallowedTools",
             "AskUserQuestion,EnterPlanMode,ExitPlanMode",
+            "--settings",
+            &settings(json!({})),
         ]),
     }
+}
+
+/// Claude Code starts and answers in a few seconds.
+const AUTO_ANSWER: Duration = Duration::from_secs(20);
+
+/// Reads the answer to the request for Auto. Anything but a clear yes is a no.
+fn auto_answer(response: &Value) -> Option<AutoOff> {
+    if response["subtype"] == "success" && response["response"]["mode"] == "auto" {
+        return None;
+    }
+    Some(match response["error_code"].as_str() {
+        Some("auto_mode_settings") => AutoOff::Settings,
+        Some("auto_mode_model") => AutoOff::Model,
+        _ => AutoOff::Unavailable,
+    })
+}
+
+/// The mode that Claude Code reports in the middle of a reply.
+fn reported_mode(message: &Value) -> Option<&str> {
+    let reports = message["type"] == "system"
+        && matches!(message["subtype"].as_str(), Some("init" | "status"));
+    message["permissionMode"].as_str().filter(|_| reports)
+}
+
+/// The rules of `Access::Ask` for a running Claude Code. A rule that asks also works in Auto,
+/// and Claude Code adds these to the ones it has.
+fn ask_about_everything() -> String {
+    let request = json!({
+        "subtype": "apply_flag_settings", "settings": {"permissions": {"ask": ASK_TOOLS}}
+    });
+    json!({"type": "control_request", "request_id": "strict", "request": request}).to_string()
+        + "\n"
 }
 
 /// How long Claude Code may take to stop its commands and exit.
@@ -519,7 +640,7 @@ fn note_steps(app: &AppHandle, thread: Uuid, message: &Value) {
 }
 
 /// Asc serves its tools as an MCP server over the CLI's own input and output.
-async fn answer_mcp(app: &AppHandle, thread: Uuid, message: &Value) -> Value {
+async fn answer_mcp(app: &AppHandle, turn: &Turn<'_>, message: &Value) -> Value {
     let params = &message["params"];
     let result = match message["method"].as_str() {
         Some("initialize") => json!({
@@ -527,10 +648,11 @@ async fn answer_mcp(app: &AppHandle, thread: Uuid, message: &Value) -> Value {
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "asc", "version": env!("CARGO_PKG_VERSION")}
         }),
-        Some("tools/list") => json!({"tools": questions::tools()}),
+        Some("tools/list") => json!({"tools": questions::tools(turn.access)}),
         Some("tools/call") => {
             let name = params["name"].as_str().unwrap_or_default();
-            let result = questions::call(app, thread, name, &params["arguments"]).await;
+            let result =
+                questions::call(app, turn.conversation_id, name, &params["arguments"]).await;
             let failed = result.is_err();
             let text = result.unwrap_or_else(|error| error);
             json!({"content": [{"type": "text", "text": text}], "isError": failed})
@@ -548,12 +670,17 @@ async fn answer_control(
 ) -> Result<String, String> {
     let id = &message["request_id"];
     let request = &message["request"];
+    // Other reasons are not from the reviewer.
+    let review = match request["decision_reason_type"].as_str() {
+        Some("classifier") => &request["decision_reason"],
+        _ => &Value::Null,
+    };
     let response = if request["subtype"] == "mcp_message" {
-        let reply = answer_mcp(app, turn.conversation_id, &request["message"]).await;
+        let reply = answer_mcp(app, turn, &request["message"]).await;
         json!({"subtype": "success", "request_id": id, "response": {"mcp_response": reply}})
     } else if request["subtype"] == "can_use_tool" && turn.access.acts() {
         let tool = request["tool_name"].as_str().unwrap_or_default();
-        let approval = Approval::from_claude(tool, &request["input"]);
+        let approval = Approval::from_claude(tool, &request["input"]).review(review);
         let step = request["tool_use_id"].as_str().unwrap_or_default();
         let decision = if questions::approve(app, turn.conversation_id, step, approval).await? {
             json!({"behavior": "allow", "updatedInput": request["input"]})
@@ -573,8 +700,19 @@ pub async fn complete(
     instructions: &str,
     prompt: &str,
 ) -> Result<String, String> {
-    let short = Short::start(workspace, instructions)?;
-    short.answer(prompt, None, |_| {}).await
+    let mut short = Short::start(workspace, instructions)?;
+    short.answer(prompt, &[], |_| {}).await
+}
+
+/// Like `complete`, but for work that the small model does badly.
+pub async fn compose(
+    workspace: &Path,
+    instructions: &str,
+    prompt: &str,
+    images: &[PathBuf],
+) -> Result<String, String> {
+    let mut short = Short::with(workspace, instructions, "sonnet", "medium")?;
+    short.answer(prompt, images, |_| {}).await
 }
 
 /// The Claude Code started for the next screenshot. It answers only once.
@@ -618,40 +756,79 @@ pub async fn complete_ready(
 ) -> Result<String, String> {
     let mut kept = READY.lock().ok().and_then(|mut ready| ready.take());
     let running = |short: &mut Short| matches!(short.child.try_wait(), Ok(None));
-    let short = match kept.take_if(running) {
+    let mut short = match kept.take_if(running) {
         Some(short) => short,
         None => Short::start(workspace, instructions)?,
     };
-    short.answer(prompt, Some(image), emit).await
+    let image = [image.to_owned()];
+    short.answer(prompt, &image, emit).await
 }
 
-/// Claude Code for one short question. It ends when this is dropped.
-struct Short {
+/// What a side question gets: no tools, and nothing that the user set up. See `side.rs`.
+fn side_arguments(pick: &Pick, start: &Start) -> Vec<String> {
+    let mut arguments = [&NO_TOOLS[..], &UNSAVED].concat();
+    for (name, value) in [("--model", &pick.model), ("--effort", &pick.effort)] {
+        if let Some(value) = value {
+            arguments.extend([name, value]);
+        }
+    }
+    arguments.extend(start_arguments(start));
+    arguments.into_iter().map(str::to_owned).collect()
+}
+
+/// Claude Code that only talks and saves no session. It ends when this is dropped.
+pub struct Short {
     child: Child,
     input: ChildStdin,
+    lines: Output,
+    /// Claude Code refuses a branch before anything else.
+    may_be_lost: bool,
 }
 
 impl Short {
     fn start(workspace: &Path, instructions: &str) -> Result<Self, String> {
-        let mut child = command(workspace)?
-            .args(STREAM)
-            .args(NO_TOOLS)
-            .args([
-                "--include-partial-messages",
-                "--no-session-persistence",
-                "--disable-slash-commands",
-                "--model",
-                "haiku",
-                "--effort",
-                "low",
-                "--system-prompt",
-                instructions,
-            ])
+        Self::with(workspace, instructions, "haiku", "low")
+    }
+
+    fn with(
+        workspace: &Path,
+        instructions: &str,
+        model: &str,
+        effort: &str,
+    ) -> Result<Self, String> {
+        let mut command = command(workspace)?;
+        command.args(STREAM).args(NO_TOOLS).args(UNSAVED).args([
+            "--model",
+            model,
+            "--effort",
+            effort,
+            "--system-prompt",
+            instructions,
+        ]);
+        Self::spawn(command)
+    }
+
+    /// Starts Claude Code for a side question. A branch keeps the system prompt of its session,
+    /// so the instructions have to come with the question.
+    pub fn aside(workspace: &Path, pick: &Pick, start: &Start) -> Result<Self, String> {
+        let mut command = command(workspace)?;
+        command.args(STREAM).args(side_arguments(pick, start));
+        let mut short = Self::spawn(command)?;
+        short.may_be_lost = start.is_branch();
+        Ok(short)
+    }
+
+    fn spawn(mut command: Command) -> Result<Self, String> {
+        let mut child = command
             .stdin(Stdio::piped())
             .spawn()
             .map_err(|error| error.to_string())?;
-        let input = child.stdin.take().ok_or("No input.")?;
-        Ok(Self { child, input })
+        Ok(Self {
+            input: child.stdin.take().ok_or("No input.")?,
+            lines: BufReader::new(child.stdout.take().ok_or("No output.")?).lines(),
+            child,
+            may_be_lost: false,
+        })
     }
 
     async fn write(&mut self, text: &str) -> Result<(), String> {
@@ -659,24 +836,42 @@ impl Short {
         written.map_err(|error| error.to_string())
     }
 
-    async fn answer(
-        mut self,
+    /// Answers one question. The next one goes on with the same conversation. `emit` gets the
+    /// text written so far.
+    pub async fn answer(
+        &mut self,
         prompt: &str,
-        image: Option<&Path>,
+        images: &[PathBuf],
         mut emit: impl FnMut(&str),
     ) -> Result<String, String> {
-        let png = image.map(fs::read).transpose();
-        let pngs: Vec<_> = png
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .collect();
-        self.write(&format!("{}\n", user_message(prompt, &pngs)))
-            .await?;
-        let mut lines = BufReader::new(self.child.stdout.take().ok_or("No output.")?).lines();
+        let message = user_message(prompt, &read_images(images)?);
+        let sent = self.write(&format!("{message}\n")).await;
+        if sent.is_err() && self.may_be_lost {
+            return Err(LOST.into());
+        }
+        sent?;
         let mut response = Response::default();
+        let mut watch = Watch::default();
         let mut written = String::new();
-        while let Some(line) = lines.next_line().await.map_err(|error| error.to_string())? {
+        while let Some(line) = self
+            .lines
+            .next_line()
+            .await
+            .map_err(|error| error.to_string())?
+        {
             let message = serde_json::from_str::<Value>(&line).unwrap_or_default();
+            match message["type"].as_str() {
+                Some("result") if self.may_be_lost => return Err(LOST.into()),
+                Some("system" | "stream_event" | "assistant") => self.may_be_lost = false,
+                _ => {}
+            }
+            watch.note(&message);
+            let used_up = message["type"] == "result"
+                && message["is_error"] == true
+                && watch.reached(&[], &[], now()).is_some();
+            if used_up || waits_in_claude(&message).is_some() {
+                return Err(USED_UP.into());
+            }
             let add = |text: &str| {
                 written.push_str(text);
                 emit(&written);
@@ -685,29 +880,59 @@ impl Short {
                 return Ok(text);
             }
         }
-        Err("Claude Code exited early.".into())
+        Err(match self.may_be_lost {
+            true => LOST,
+            false => "Claude Code exited early. Update the CLI and check your sign-in.",
+        }
+        .into())
     }
 }
 
-pub async fn run_turn(
-    app: &AppHandle,
-    turn: Turn<'_>,
-    session: Option<Uuid>,
-) -> Result<Reply, String> {
-    let mut command = match turn.access {
-        Access::Chat | Access::Ask => command(turn.workspace)?,
+type Output = Lines<BufReader<ChildStdout>>;
+
+/// Asks a running Claude Code what is left of the plan.
+async fn remaining(running: &mut Session, lines: &mut Output) -> Option<Vec<Limit>> {
+    running.write(&control("limits", "get_usage")).await.ok()?;
+    let read = async {
+        while let Ok(Some(line)) = lines.next_line().await {
+            let message = serde_json::from_str::<Value>(&line).unwrap_or_default();
+            let response = &message["response"];
+            if message["type"] == "control_response" && response["request_id"] == "limits" {
+                return limits(&response["response"]["rate_limits"]);
+            }
+        }
+        None
+    };
+    tokio::time::timeout(EXIT, read).await.ok()?
+}
+
+const NOT_STRICT: &str =
+    "Claude Code left Auto and could not ask about every action, so Asc stopped it.";
+
+/// The tools of Asc run without a question of Claude Code. They ask the user themselves.
+fn own_tools(access: Access) -> String {
+    let tools = questions::tools(access);
+    let names = tools.iter().filter_map(|tool| tool["name"].as_str());
+    let names: Vec<_> = names.map(|name| format!("mcp__asc__{name}")).collect();
+    names.join(",")
+}
+
+/// Starts Claude Code for one reply. It gets the question later.
+fn open(turn: &Turn<'_>, access: Access, own: &OwnRules) -> Result<(Session, Output), String> {
+    let mut command = match access {
+        Access::Chat | Access::Ask | Access::Auto => command(turn.workspace)?,
         Access::Full => own_command(turn.workspace)?,
     };
-    command.args(STREAM).args(access_arguments(turn.access));
+    command.args(STREAM).args(access_arguments(access, own));
     command.args([
         "--include-partial-messages",
         "--disable-slash-commands",
         "--append-system-prompt",
-        &turn.access.instructions(),
+        &turn.with_folder(turn.access.instructions()),
         "--mcp-config",
         r#"{"mcpServers":{"asc":{"type":"sdk","name":"asc"}}}"#,
         "--allowedTools",
-        "mcp__asc__ask_user,mcp__asc__request_secret",
+        &own_tools(turn.access),
     ]);
     // Users may need longer for an answer than a tool usually takes. Zero turns off a limit.
     command.envs([
@@ -721,14 +946,7 @@ pub async fn run_turn(
     if let Some(effort) = turn.effort {
         command.args(["--effort", effort]);
     }
-    if let Some(id) = session {
-        command.arg("--resume").arg(id.to_string());
-    }
-    let pngs = read_images(turn.image_paths)?;
-    let start = json!({"type":"control_request","request_id":"start","request":{
-        "subtype":"initialize","sdkMcpServers":["asc"]
-    }});
-    let input = format!("{start}\n{}\n", user_message(turn.prompt, &pngs));
+    command.args(start_arguments(&turn.start));
     let mut child = command
         .stdin(Stdio::piped())
         .spawn()
@@ -737,23 +955,129 @@ pub async fn run_turn(
         .stdin
         .take()
         .ok_or("Could not open Claude Code input.")?;
-    let mut lines = BufReader::new(
+    let lines = BufReader::new(
         child
             .stdout
             .take()
             .ok_or("Could not read Claude Code output.")?,
     )
     .lines();
-    let mut running = Session(Some((child, stdin)));
-    running
-        .write(&input)
-        .await
-        .map_err(|_| "Claude Code rejected the input. Check your CLI version.")?;
+    Ok((Session(Some((child, stdin))), lines))
+}
+
+/// Turns Auto on before Claude Code gets the question. The mode in its first message is no
+/// proof: it says "auto" there and leaves it a moment later when the settings turn it off.
+async fn turn_auto_on(
+    running: &mut Session,
+    lines: &mut Output,
+    start: &str,
+    tools: Option<(&AppHandle, &Turn<'_>)>,
+) -> Result<(), AutoOff> {
+    let request = json!({"type": "control_request", "request_id": "auto", "request": {
+        "subtype": "set_permission_mode", "mode": "auto"
+    }});
+    let turned_on = async {
+        running.write(&format!("{start}{request}\n")).await.ok()?;
+        while let Ok(Some(line)) = lines.next_line().await {
+            let message = serde_json::from_str::<Value>(&line).unwrap_or_default();
+            // Claude Code connects to the tools of Asc in the meantime.
+            if let (Some((app, turn)), "control_request") = (tools, text(&message["type"]).as_str())
+            {
+                let answer = answer_control(app, turn, &message).await.ok()?;
+                running.write(&answer).await.ok()?;
+            }
+            let response = &message["response"];
+            if message["type"] == "control_response" && response["request_id"] == "auto" {
+                return Some(response.clone());
+            }
+        }
+        None
+    };
+    // An old Claude Code can exit or never answer.
+    let turned_on = tokio::time::timeout(AUTO_ANSWER, turned_on).await;
+    match auto_answer(&turned_on.ok().flatten().unwrap_or_default()) {
+        Some(off) => Err(off),
+        None => Ok(()),
+    }
+}
+
+/// The place in the session that this message brings. `question` is the one of the question,
+/// which stays until there is a part of the reply.
+fn position<'a>(message: &'a Value, question: &'a str) -> Option<&'a str> {
+    if !message["parent_tool_use_id"].is_null() {
+        return None;
+    }
+    match message["type"].as_str()? {
+        "assistant" | "user" => message["uuid"].as_str(),
+        "stream_event" if message["event"]["type"] == "message_start" => Some(question),
+        _ => None,
+    }
+}
+
+fn start_arguments(start: &Start) -> Vec<&str> {
+    match start {
+        Start::New => Vec::new(),
+        Start::Resume(session) => vec!["--resume", session],
+        Start::Branch { session, at } => {
+            let mut arguments = vec!["--resume", session, "--fork-session"];
+            if let Some(at) = at {
+                arguments.extend(["--resume-session-at", at]);
+            }
+            arguments
+        }
+    }
+}
+
+pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> {
+    let pngs = read_images(turn.image_paths)?;
+    let start = json!({"type":"control_request","request_id":"start","request":{
+        "subtype":"initialize","sdkMcpServers":["asc"]
+    }});
+    let mut start = format!("{start}\n");
+    let mut question = user_message(turn.prompt, &pngs);
+    files::add_documents(&mut question, turn.documents)?;
+    // A place in the session, like the names that Claude Code gives to its own messages. A
+    // question sent again needs a new one.
+    let place = Uuid::new_v4().to_string();
+    question["uuid"] = json!(place);
+    // Claude Code refuses a branch before anything else.
+    let mut may_be_lost = turn.start.is_branch();
+    let mut access = turn.access;
+    let mut own = OwnRules::default();
+    let mut started = None;
+    if access == Access::Auto {
+        own = OwnRules::load(&app.path().home_dir().map_err(|error| error.to_string())?);
+        let mut off = own.off;
+        if off.is_none() {
+            let (mut running, mut lines) = open(&turn, access, &own)?;
+            let tools = Some((app, &turn));
+            match turn_auto_on(&mut running, &mut lines, &start, tools).await {
+                Ok(()) => started = Some((running, lines)),
+                Err(reason) => off = Some(reason),
+            }
+        }
+        if let Some(off) = off {
+            access = Access::Ask;
+            auto_is_off(app, turn.conversation_id, off);
+        }
+    }
+    let (mut running, mut lines) = match started {
+        Some(started) => {
+            start.clear();
+            started
+        }
+        None => open(&turn, access, &own)?,
+    };
+    let input = format!("{start}{question}\n");
+    running.write(&input).await.map_err(|_| match may_be_lost {
+        true => LOST,
+        false => "Claude Code rejected the input. Check your CLI version.",
+    })?;
     let mut response = Response {
-        resumed: session.is_some(),
-        session,
+        resumed: turn.start != Start::New,
         ..Default::default()
     };
+    let mut watch = Watch::default();
     while let Some(line) = lines.next_line().await.map_err(|error| error.to_string())? {
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
             continue;
@@ -763,12 +1087,61 @@ pub async fn run_turn(
             running.write(&reply).await?;
             continue;
         }
+        if message["type"] == "control_response"
+            && message["response"]["request_id"] == "strict"
+            && message["response"]["subtype"] != "success"
+        {
+            return Err(NOT_STRICT.into());
+        }
+        if access == Access::Auto {
+            match reported_mode(&message) {
+                None | Some("auto") => {}
+                // Claude Code left Auto on its own. Its plain mode still reads without asking.
+                Some("default") => {
+                    access = Access::Ask;
+                    auto_is_off(app, turn.conversation_id, AutoOff::Unavailable);
+                    running.write(&ask_about_everything()).await?;
+                }
+                Some(_) => return Err(NOT_STRICT.into()),
+            }
+        }
+        if message["subtype"] == "permission_denied" {
+            let id = message["tool_use_id"].as_str().unwrap_or_default();
+            let reason = message["decision_reason"].as_str();
+            let reason = reason.or(message["message"].as_str());
+            refuse(app, turn.conversation_id, id, reason);
+        }
+        match message["type"].as_str() {
+            Some("result") if may_be_lost => return Err(LOST.into()),
+            Some("system" | "stream_event" | "assistant") => may_be_lost = false,
+            _ => {}
+        }
         note_steps(app, turn.conversation_id, &message);
         let answer = response.accept(&message, |text| {
             stream(app, turn.conversation_id, text);
         });
-        app.state::<RunState>()
-            .opened(turn.conversation_id, response.session);
+        let state = app.state::<RunState>();
+        let session = response.session.map(|id| id.to_string());
+        state.opened(turn.conversation_id, session);
+        // The model answers. A limit or another refusal comes without this event.
+        if message["event"]["type"] == "message_start" && message["parent_tool_use_id"].is_null() {
+            accept(app, turn.conversation_id)?;
+        }
+        if let Some(position) = position(&message, &place) {
+            state.reached(turn.conversation_id, position);
+        }
+        watch.note(&message);
+        if let Some(limit) = waits_in_claude(&message) {
+            app.state::<RunState>()
+                .limited(turn.conversation_id, Some(limit));
+            return Err(USED_UP.into());
+        }
+        if answer.is_err() && watch.may_be(&message) {
+            let limits = remaining(&mut running, &mut lines).await;
+            let models = [turn.model, response.model.as_deref()].map(Option::unwrap_or_default);
+            let limit = watch.reached(&limits.unwrap_or_default(), &models, now());
+            app.state::<RunState>().limited(turn.conversation_id, limit);
+        }
         if let Some(text) = answer? {
             // The answer is complete. Missing context details must not turn it into an error.
             let context = control("context", "get_context_usage");
@@ -805,7 +1178,11 @@ pub async fn run_turn(
             });
         }
     }
-    Err("Claude Code exited early. Update the CLI and check your sign-in.".into())
+    Err(match may_be_lost {
+        true => LOST,
+        false => "Claude Code exited early. Update the CLI and check your sign-in.",
+    }
+    .into())
 }
 
 #[cfg(test)]
@@ -827,6 +1204,62 @@ mod tests {
             assert!(matches!(&ended[..], [Report::Ended(id, how)] if id == "1" && *how == outcome));
         }
         assert!(reports(&json!({"message": {"content": "text"}})).is_empty());
+    }
+
+    #[test]
+    fn a_branch_copies_the_session_up_to_a_place() {
+        let branch = |at: Option<&str>| Start::Branch {
+            session: "s".into(),
+            at: at.map(str::to_owned),
+        };
+        assert!(start_arguments(&Start::New).is_empty());
+        assert_eq!(
+            start_arguments(&Start::Resume("s".into())),
+            ["--resume", "s"]
+        );
+        assert_eq!(
+            start_arguments(&branch(None)),
+            ["--resume", "s", "--fork-session"]
+        );
+        assert_eq!(
+            start_arguments(&branch(Some("m")))[3..],
+            ["--resume-session-at", "m"]
+        );
+    }
+
+    #[test]
+    fn a_side_question_has_no_tools_and_saves_nothing() {
+        let pick = Pick {
+            model: Some("haiku".into()),
+            effort: None,
+        };
+        let start = Start::Branch {
+            session: "s".into(),
+            at: Some("m".into()),
+        };
+        let arguments = side_arguments(&pick, &start).join(" ");
+        assert_eq!(
+            arguments,
+            "--tools  --strict-mcp-config --permission-mode dontAsk --include-partial-messages \
+             --no-session-persistence --disable-slash-commands --model haiku --resume s \
+             --fork-session --resume-session-at m"
+        );
+        assert!(!arguments.contains("--mcp-config") && !arguments.contains("allowedTools"));
+    }
+
+    #[test]
+    fn a_place_is_the_last_message_of_the_reply_itself() {
+        let read = |message: Value| position(&message, "question").map(str::to_owned);
+        let start =
+            json!({"type": "stream_event", "event": {"type": "message_start"}, "uuid": "x"});
+        assert_eq!(read(start).as_deref(), Some("question"));
+        for kind in ["assistant", "user"] {
+            let message = json!({"type": kind, "uuid": "a", "parent_tool_use_id": null});
+            assert_eq!(read(message).as_deref(), Some("a"));
+            let message = json!({"type": kind, "uuid": "a", "parent_tool_use_id": "agent"});
+            assert_eq!(read(message), None);
+        }
+        assert_eq!(read(json!({"type": "result", "uuid": "r"})), None);
     }
 
     #[test]
@@ -988,7 +1421,7 @@ mod tests {
 
     #[test]
     fn only_full_access_does_not_ask() {
-        let arguments = |access| access_arguments(access).join(" ");
+        let arguments = |access| access_arguments(access, &OwnRules::default()).join(" ");
         assert_eq!(arguments(Access::Chat), NO_TOOLS.join(" "));
         let ask = arguments(Access::Ask);
         assert!(ask.contains("--permission-mode default") && !ask.contains("bypass"));
@@ -996,7 +1429,157 @@ mod tests {
         for tool in ASK_TOOLS {
             assert!(ask.contains(&format!("\"{tool}\"")), "{tool}");
         }
-        assert!(arguments(Access::Full).contains("bypassPermissions"));
+        let full = arguments(Access::Full);
+        assert!(full.contains("bypassPermissions"));
+        // The commits are the user's.
+        assert!(ask.contains("attribution") && full.contains("attribution"));
+        assert_eq!(
+            own_tools(Access::Chat),
+            "mcp__asc__ask_user,mcp__asc__request_secret"
+        );
+        assert!(
+            own_tools(Access::Full).ends_with(",mcp__asc__choose_folder,mcp__asc__new_worktree")
+        );
+    }
+
+    #[test]
+    fn auto_starts_in_the_mode_that_asks() {
+        let own = OwnRules::read(
+            r#"{"permissions": {"allow": ["Bash(rm *)"], "deny": ["Read(~/.ssh/**)", 1], "ask": ["Bash(git push *)"]}}"#,
+        );
+        assert_eq!(own.off, None);
+        let auto = access_arguments(Access::Auto, &own);
+        let after = |name: &str| {
+            let place = auto.iter().position(|it| it == name).unwrap();
+            auto[place + 1].as_str()
+        };
+        assert_eq!(after("--permission-mode"), "default");
+        assert_eq!(after("--setting-sources"), "");
+        assert_eq!(after("--tools"), ASK_TOOLS.join(","));
+        assert_eq!(after("--permission-prompt-tool"), "stdio");
+        // The user's rules only make it stricter.
+        let rules: Value = serde_json::from_str(after("--settings")).unwrap();
+        let expected = json!({"deny": ["Read(~/.ssh/**)"], "ask": ["Bash(git push *)"]});
+        assert_eq!(rules["permissions"], expected);
+        assert!(auto.contains(&"--strict-mcp-config".to_owned()));
+        let all = auto.join(" ");
+        assert!(!all.contains("bypass") && !all.contains("dangerous") && !all.contains("rm *"));
+    }
+
+    #[test]
+    fn auto_needs_a_clear_yes() {
+        let yes = json!({"subtype": "success", "response": {"mode": "auto"}});
+        assert_eq!(auto_answer(&yes), None);
+        let no = |code| json!({"subtype": "error", "error": "no", "error_code": code});
+        for (answer, off) in [
+            (no("auto_mode_settings"), AutoOff::Settings),
+            (no("auto_mode_model"), AutoOff::Model),
+            (no("new_reason"), AutoOff::Unavailable),
+            (
+                json!({"subtype": "success", "response": {"mode": "default"}}),
+                AutoOff::Unavailable,
+            ),
+            (json!({"subtype": "success"}), AutoOff::Unavailable),
+            (Value::Null, AutoOff::Unavailable),
+        ] {
+            assert_eq!(auto_answer(&answer), Some(off), "{answer}");
+        }
+        for text in [
+            r#"{"disableAutoMode": "disable"}"#,
+            r#"{"permissions": {"disableAutoMode": "disable"}}"#,
+            "{\"permissions\": ",
+            "[]",
+        ] {
+            assert_eq!(OwnRules::read(text).off, Some(AutoOff::Settings), "{text}");
+        }
+        for text in ["", "{}", "\u{feff}{\"theme\": \"dark\"}"] {
+            assert_eq!(OwnRules::read(text).off, None, "{text}");
+        }
+        let status = json!({"type": "system", "subtype": "status", "permissionMode": "default"});
+        assert_eq!(reported_mode(&status), Some("default"));
+        let other = json!({"type": "assistant", "permissionMode": "default"});
+        assert_eq!(reported_mode(&other), None);
+    }
+
+    /// One real Claude Code in Auto. Gives the tools that asked, the ones that were blocked and
+    /// whether Auto was on. `settings` stand for the user's own.
+    async fn try_auto(folder: &Path, settings: &str, prompt: &str) -> [String; 3] {
+        let mut own = OwnRules::read(settings);
+        let turned_off = own.off.take().is_some();
+        let mut arguments = access_arguments(Access::Auto, &own);
+        if turned_off {
+            // Claude Code has to say it on its own.
+            let place = arguments.iter().position(|it| it == "--settings").unwrap();
+            arguments[place + 1] = settings.into();
+        }
+        let mut child = command(folder)
+            .unwrap()
+            .args(STREAM)
+            .args(arguments)
+            .args(["--no-session-persistence", "--model", "haiku"])
+            .stdin(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
+        let input = child.stdin.take().unwrap();
+        let mut running = Session(Some((child, input)));
+        let start = control("start", "initialize");
+        let auto = turn_auto_on(&mut running, &mut lines, &start, None).await;
+        if auto.is_err() {
+            running.write(&ask_about_everything()).await.unwrap();
+        }
+        let question = format!("{}\n", user_message(prompt, &[]));
+        running.write(&question).await.unwrap();
+        let (mut asked, mut blocked) = (String::new(), String::new());
+        while let Some(line) = lines.next_line().await.unwrap() {
+            let message: Value = serde_json::from_str(&line).unwrap_or_default();
+            let request = &message["request"];
+            if message["type"] == "result" {
+                break;
+            } else if message["subtype"] == "permission_denied" {
+                blocked += &message["tool_name"].to_string();
+            } else if request["subtype"] == "can_use_tool" {
+                asked += &request["tool_name"].to_string();
+                let reply = json!({"type": "control_response", "response": {
+                    "subtype": "success", "request_id": message["request_id"],
+                    "response": {"behavior": "deny", "message": "The user did not allow this."}
+                }});
+                running.write(&format!("{reply}\n")).await.unwrap();
+            }
+        }
+        [asked, blocked, format!("{auto:?}")]
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a signed-in Claude Code and sends two short prompts"]
+    async fn auto_reviews_actions_and_without_it_every_action_asks() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("note.txt"), "blue").unwrap();
+        let prompt = "Do three steps, one call at a time, and continue when one is not allowed. 1. Read note.txt with the Read tool. 2. Run with Bash: echo one > one.txt 3. Run with Bash: echo no";
+        let off = tempfile::tempdir().unwrap();
+        fs::write(off.path().join("note.txt"), "blue").unwrap();
+        let both = async {
+            tokio::join!(
+                try_auto(
+                    root.path(),
+                    r#"{"permissions": {"deny": ["Bash(echo no*)"]}}"#,
+                    prompt
+                ),
+                try_auto(off.path(), r#"{"disableAutoMode": "disable"}"#, prompt)
+            )
+        };
+        let both = tokio::time::timeout(Duration::from_secs(58), both).await;
+        let ([asked, blocked, auto], [off_asked, _, off_auto]) = both.unwrap();
+        assert_eq!((asked.as_str(), auto.as_str()), ("", "Ok(())"));
+        assert_eq!(blocked, "\"Bash\"");
+        assert!(root.path().join("one.txt").exists());
+
+        assert_eq!(off_auto, "Err(Settings)");
+        assert!(
+            off_asked.contains("Read") && off_asked.contains("Bash"),
+            "{off_asked}"
+        );
+        assert!(!off.path().join("one.txt").exists());
     }
 
     /// Starts one real reply. The caller reads the messages.
@@ -1015,7 +1598,7 @@ mod tests {
         };
         let mut child = command
             .args(STREAM)
-            .args(access_arguments(access))
+            .args(access_arguments(access, &OwnRules::default()))
             .args(["--no-session-persistence", "--model", "haiku"])
             .args(["--append-system-prompt", &access.instructions()])
             .stdin(Stdio::piped())

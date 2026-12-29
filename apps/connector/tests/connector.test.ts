@@ -172,6 +172,37 @@ describe("the chat of the connector", () => {
     expect((await snapshot()).data.conversations).toEqual([]);
   });
 
+  test("folders persist and moving or deleting a folder preserves the chat", async () => {
+    const { root, chat, id: thread, send, snapshot } = await make();
+    await send();
+    const edit = (change: object) => chat.run("edit_folder", { change });
+    await edit({ kind: "create", name: " Work ", thread });
+    const { id } = (await snapshot()).data.folders[0];
+    expect((await openStore(root)).find(thread)?.folderId).toBe(id);
+    await expect(edit({ kind: "create", name: "work" })).rejects.toThrow("already exists");
+    await expect(edit({ kind: "create", name: "  " })).rejects.toThrow("1–60");
+    await edit({ kind: "rename", id, name: "Projects" });
+    await edit({ kind: "move", thread, folder: null });
+    expect((await snapshot()).data.conversations[0].folderId).toBeNull();
+    expect((await openStore(root)).folders).toEqual([{ id, name: "Projects" }]);
+    await edit({ kind: "move", thread, folder: id });
+    await edit({ kind: "delete", id });
+    await expect(edit({ kind: "move", thread, folder: id })).rejects.toThrow("not found");
+    const saved = await openStore(root);
+    expect(saved.folders).toEqual([]);
+    expect(saved.find(thread)?.folderId).toBeNull();
+    expect(saved.find(thread)?.messages).toHaveLength(2);
+  });
+
+  test("marks a reply until the user looks at it", async () => {
+    const { chat, id, send, snapshot } = await make();
+    const unread = async () => (await snapshot()).data.conversations[0].unread;
+    await send();
+    expect(await unread()).toBe(true);
+    await chat.run("mark_read", { id });
+    expect(await unread()).toBe(false);
+  });
+
   test("names of models cannot be read as flags", () => {
     expect(readChoice("claude-opus-5-6[1m]")).toBe("claude-opus-5-6[1m]");
     expect(readChoice(null)).toBeNull();
@@ -286,6 +317,14 @@ describe("the link from the terminal", () => {
       await localProof("caller", address, [used, nonce]),
     ];
     expect(new Set(proofs).size).toBe(5);
+  });
+
+  test("takes large messages only from the page that it let in", async () => {
+    const script = join(await folder(), "large.mjs");
+    // In a process of its own, because Bun 1.3 cannot build the same files twice in one.
+    await Bun.$`${process.execPath} build ${join(import.meta.dir, "fixtures/large.ts")} --target=node --outfile=${script}`.quiet();
+    const shell = Bun.spawn(["node", script], { stdout: "pipe", stderr: "inherit" });
+    expect(JSON.parse(await new Response(shell.stdout).text())).toEqual({ heard: false, length: 1_000_000 });
   });
 
   test("the terminal tells a program in the place of Asc nothing", async () => {

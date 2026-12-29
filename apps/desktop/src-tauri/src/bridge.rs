@@ -301,6 +301,10 @@ async fn answer(
         }
     };
     app.unlisten(listener);
+    if connected {
+        // The user reads the reply on the web page.
+        let _ = chat::read(app, id);
+    }
     let last = match result {
         Ok(conversation) => {
             let text = conversation.messages.last().map(|message| &message.text);

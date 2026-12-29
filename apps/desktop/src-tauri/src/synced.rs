@@ -6,7 +6,7 @@
 //! server. The last change of each setting wins. Shortcuts and the like stay on the computer.
 
 use crate::{
-    account, app_icon,
+    account, app_icon, custom_themes,
     store::{NextCapture, Provider, Settings, Store},
     suggestions,
 };
@@ -187,7 +187,8 @@ pub fn first_look(settings: &Settings) -> String {
 /// Saves a change of these settings and shows it in every window and open dashboard.
 pub fn update(app: &AppHandle, change: impl FnOnce(&mut Synced)) -> Result<Synced, String> {
     let (before, after) = replace(app, change)?;
-    if before.theme() != after.theme() {
+    // A custom theme lies over this one and has its own icon.
+    if before.theme() != after.theme() && custom_themes::active(app).is_none() {
         if let Err(error) = app_icon::follow_theme(app) {
             eprintln!("The app icon does not match the theme: {error}");
         }

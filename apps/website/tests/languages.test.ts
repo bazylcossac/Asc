@@ -36,7 +36,7 @@ const called = (texts: string[]) =>
 
 /** Names and keys that are the same in every language. */
 const NAMES =
-  /^(?:Asc|Asc Desktop|Codex|Claude Code|OpenRouter|Kilo Code|Liquid Glass|macOS|Esc|Ctrl.*)$/;
+  /^(?:Asc|Asc Desktop|Codex|Claude Code|OpenRouter|Kilo Code|Liquid Glass|macOS|Esc|Tab|Ctrl.*)$/;
 const pages = sources(ui, /\.html$/).map((page) =>
   page.replace(/<!--[^]*?-->/g, ""),
 );
