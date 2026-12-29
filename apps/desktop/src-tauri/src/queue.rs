@@ -358,6 +358,23 @@ impl Queues {
         start_first(queue, run, thread)
     }
 
+    /// Begins the turn of a thread that waited for a limit. The queue, which the limit had
+    /// paused, goes on after it.
+    pub fn begin_waiting(
+        &self,
+        run: &RunState,
+        thread: Uuid,
+        message: impl FnOnce() -> Option<Outgoing>,
+    ) -> Option<(Outgoing, Begun)> {
+        let mut threads = self.lock();
+        let begun = run.begin(thread).ok()?;
+        let message = message()?;
+        if let Some(queue) = threads.get_mut(&thread) {
+            queue.paused = false;
+        }
+        Some((message, begun))
+    }
+
     /// Takes a message out before it is sent.
     pub fn remove(&self, thread: Uuid, id: Uuid) -> Result<Outgoing, String> {
         self.update(&mut self.lock(), |threads| {
@@ -391,15 +408,19 @@ impl Queues {
         deleted
     }
 
-    /// Removes old threads. One with a message that waits stays, like one that answers.
+    /// Removes old threads. One with a message that waits stays, like one that answers and those
+    /// in `kept`.
     pub fn delete_old_threads(
         &self,
         run: &RunState,
         store: &Store,
         before: u64,
+        kept: &[Uuid],
     ) -> Result<usize, String> {
         let threads = self.lock();
-        store.delete_old_threads(before, |id| run.is_running(id) || threads.contains_key(&id))
+        store.delete_old_threads(before, |id| {
+            run.is_running(id) || threads.contains_key(&id) || kept.contains(&id)
+        })
     }
 
     /// The files of the messages that wait.
@@ -665,7 +686,10 @@ mod tests {
                 Ok(())
             })
             .unwrap();
-        let delete = || desk.queues.delete_old_threads(&desk.run, &desk.store, 100);
+        let delete = || {
+            desk.queues
+                .delete_old_threads(&desk.run, &desk.store, 100, &[])
+        };
         assert_eq!(desk.queues.waiting(), [desk.thread]);
         assert_eq!(delete(), Ok(0));
 

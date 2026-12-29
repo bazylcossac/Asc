@@ -401,8 +401,12 @@ mod tests {
             "discard_files",
             "read_file",
             "open_file",
+            // So does a thread that waits for a limit.
+            "continue_at_reset",
+            "cancel_continue",
+            "snooze_until_reset",
         ] {
-            let args = json!({"provider": "claude", "text": "", "url": "https://asc.example", "conversationId": Uuid::nil(), "id": Uuid::nil(), "ids": [], "name": "a", "data": ""});
+            let args = json!({"provider": "claude", "text": "", "url": "https://asc.example", "conversationId": Uuid::nil(), "id": Uuid::nil(), "ids": [], "name": "a", "data": "", "reset": 1});
             assert!(command(json!({"id": 7, "command": name, "args": args})).is_none());
         }
     }

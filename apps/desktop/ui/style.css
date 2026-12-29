@@ -373,7 +373,7 @@ button.reply-button:not(:disabled):hover { background: color-mix(in srgb, var(--
 :is(.copy, .read-aloud) .icon { width: 14px; height: 14px; }
 /* Messages that wait for the reply above them. */
 .queue { padding-top: 0; gap: 12px; }
-.transcript:not(:empty):has(+ .queue:not([hidden])) { padding-bottom: 20px; }
+.transcript:not(:empty):has(~ :is(.queue, .limit):not([hidden])) { padding-bottom: 20px; }
 .queued-item { display: grid; justify-items: end; gap: 3px; min-width: 0; }
 .queued-item.enter { animation: rise .24s var(--ease-out) backwards; }
 .message.queued { padding: 8px 13px; border: 1px dashed var(--edge); background: transparent; color: var(--secondary); }
@@ -386,6 +386,15 @@ button.reply-button:not(:disabled):hover { background: color-mix(in srgb, var(--
 .queued-action:not(:disabled):hover { color: var(--foreground); background: var(--hover); }
 .queue-paused { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-block: 5px; padding-right: 5px; }
 .queue-paused .button { min-height: 26px; color: var(--foreground); }
+/* A limit ended the last reply. The line says more than the note under the question. */
+.limit { padding-top: 0; }
+#transcript:has(+ .limit:not([hidden])) > .user:last-child > .failed { display: none; }
+.limit .notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; max-height: none; padding: 7px 7px 7px 12px; }
+.limit .notice .icon { width: 14px; height: 14px; }
+.limit-text { display: grid; flex: 1 1 200px; min-width: 0; line-height: 1.5; }
+.limit-text span + span { color: var(--foreground); }
+.limit-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.limit-actions .button { min-height: 26px; color: var(--foreground); }
 .waiting { display: flex; gap: 5px; padding: 8px 0; }
 .waiting i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: pulse 1.2s infinite; }
 .waiting i:nth-child(2) { animation-delay: .15s; }

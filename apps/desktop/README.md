@@ -52,7 +52,7 @@ Asc czyta sam tekst. Pomija bloki kodu, adresy stron, emoji i wzory w osobnych l
 
 Wątek na liście mówi, co się w nim dzieje: **Working**, gdy powstaje odpowiedź, **Question**, gdy czeka ona na użytkownika, **Done**, gdy jest gotowa, a **Failed**, gdy się nie udała. **Done** i **Failed** znikają po otwarciu wątku, także w innym oknie lub w panelu na stronie, a potem wraca godzina. Znak zostaje po ponownym uruchomieniu Asc. Odpowiedź zatrzymana przez użytkownika go nie dostaje.
 
-Prawy przycisk myszy na wątku otwiera menu, w oknie aplikacji i w nakładce. Można tam przypiąć wątek, zmienić jego nazwę, uśpić go na 3, 6, 12 lub 24 godziny albo 7 dni i go usunąć. Uśpiony wątek czeka w zwiniętej sekcji **Snoozed** na dole listy, a o wybranej porze wraca na górę z ikoną zegara. Wysłanie w nim wiadomości kończy drzemkę. Usunięcie kasuje wątek, jego zrzuty i kopie plików z dysku, bez możliwości cofnięcia. Historia sesji, którą prowadzi CLI dostawcy, zostaje. Menu jest w `ui/menu.js`.
+Prawy przycisk myszy na wątku otwiera menu, w oknie aplikacji i w nakładce. Można tam przypiąć wątek, zmienić jego nazwę, uśpić go na 3, 6, 12 lub 24 godziny albo 7 dni i go usunąć. Gdy limit jest wyczerpany, można go też uśpić [do odnowienia limitu](#wyczerpany-limit). Uśpiony wątek czeka w zwiniętej sekcji **Snoozed** na dole listy, a o wybranej porze wraca na górę z ikoną zegara. Wysłanie w nim wiadomości kończy drzemkę. Usunięcie kasuje wątek, jego zrzuty i kopie plików z dysku, bez możliwości cofnięcia. Historia sesji, którą prowadzi CLI dostawcy, zostaje. Menu jest w `ui/menu.js`.
 
 Historia jest w pliku `conversations.json`. Okna dostają krótki opis każdego wątku i wiadomości tylko z otwartego, a szukanie w treści robi Rust (`src-tauri/src/threads.rs`). **Settings → Account and data → Delete old threads** usuwa razem ze zrzutami i plikami wątki bez wiadomości od 7, 30, 90 lub 365 dni (`src-tauri/src/retention.rs`). Domyślnie jest wyłączone. Przypięte, uśpione i odpowiadające wątki oraz te z wiadomością w kolejce zostają, podobnie jak te ze starych wersji bez daty. Historia, zrzuty i pliki nie są szyfrowane. Codex i Claude Code mają własne kopie rozmów w swoich katalogach i tych Asc nie usuwa. Uszkodzonego pliku Asc nie kasuje. Zmienia mu nazwę na `conversations-damaged-*.json`, zaczyna z pustą historią i mówi o tym w oknie.
 
@@ -106,11 +106,23 @@ Kliknięcie pliku tekstowego otwiera podgląd w Asc, a PDF otwiera się w progra
 
 Wiadomość wysłana w trakcie odpowiedzi czeka w kolejce swojego wątku razem z cytatem, obrazami, plikami, modelem i poziomem rozumowania. Po zakończonej odpowiedzi Asc sam wysyła następną, po kolei. Działa to w oknie aplikacji i w nakładce, a oba pokazują tę samą kolejkę na końcu wątku. **Edit** przenosi wiadomość z powrotem do pola. Jeśli jest tam już szkic, trafia on pod nią. Po ponownym wysłaniu wiadomość staje na końcu kolejki. **Remove** ją usuwa. Obok przycisku wysyłania stoi cały czas **Stop**.
 
-Po **Stop**, błędzie odpowiedzi lub wyczerpaniu limitu kolejka się zatrzymuje i czeka na **Resume**. Nowa wiadomość wysłana w tym czasie idzie od razu, a kolejka dalej czeka. Usunięcie ostatniej wiadomości kończy wstrzymanie. Kolejka nie odpowiada na pytania modelu ani na prośby o zgodę, tylko czeka na koniec odpowiedzi.
+Po **Stop**, błędzie odpowiedzi lub wyczerpaniu limitu kolejka się zatrzymuje i czeka na **Resume**. Po wyczerpaniu limitu może też ruszyć [sama po odnowieniu](#wyczerpany-limit). Nowa wiadomość wysłana w tym czasie idzie od razu, a kolejka dalej czeka. Usunięcie ostatniej wiadomości kończy wstrzymanie. Kolejka nie odpowiada na pytania modelu ani na prośby o zgodę, tylko czeka na koniec odpowiedzi.
 
 Kolejkę trzyma Rust (`src-tauri/src/queue.rs`), więc zamknięcie okna jej nie przerywa. Zapisuje ją plik `queue.json`, obrazy są w `Screenshots`, a pliki w `Files`. Po ponownym uruchomieniu Asc kolejka wraca wstrzymana. Osobny plik sprawia, że starsza wersja Asc jej nie skasuje, tylko jej nie pokaże. Kolejka, której wątku nie ma w historii, dostaje nowy wątek. Uszkodzony plik zostaje pod nazwą `queue-damaged-*.json`. Usunięcie wątku kasuje też jego kolejkę z obrazami i plikami. Każdą turę wątku prowadzi jedna funkcja, `take_turn` w `src-tauri/src/chat.rs`. Kolejkę rysuje `ui/queue.js`.
 
 Rozszerzenie i dashboard nie mają kolejki. Można w nich wysłać następną wiadomość dopiero po odpowiedzi, tak jak wcześniej.
+
+## Wyczerpany limit
+
+Gdy odpowiedź kończy się przez wyczerpany limit, wątek pokazuje, który to limit i o której się odnowi, oraz dwa przyciski. **Snooze until reset** usypia wątek do odnowienia. **Continue at reset** sprawia, że Asc sam wróci wtedy do pracy. Ten wybór dotyczy tylko jednego wątku i nigdy nie jest domyślny. W menu wątku **Snooze → Until the limit resets** pojawia się, gdy wyczerpany jest limit, z którego korzysta model wątku. Przy kilku takich limitach liczy się ten, który odnowi się najpóźniej. Asc dolicza minutę zapasu.
+
+O tej porze Asc wysyła jedną wiadomość. Jeśli pytanie nie dostało żadnej odpowiedzi, wysyła je ponownie w miejsce nieudanego. Jeśli model zdążył coś napisać lub zrobić, Asc nie powtarza pytania, tylko prosi go o kontynuowanie od miejsca przerwania, bo powtórzenie połowy zadania mogłoby coś zepsuć. Potem rusza kolejka wątku. **Cancel**, nowa wiadomość, **Stop** i usunięcie wątku odwołują kontynuację.
+
+Jeśli limit dalej jest wyczerpany, Asc czeka do nowej pory odnowienia. Gdy dostawca jej nie poda, próbuje jeszcze po 2, 10 i 30 minutach. Po jednym wyborze wysyła najwyżej 5 razy, a potem przestaje. Gdy praca ruszy i zatrzyma ją kolejny limit, o dalszym ciągu znowu decyduje użytkownik. Czekające wątki ruszają po jednym, co 20 sekund, i tylko gdy trwają mniej niż 4 odpowiedzi, więc połowa z 8 miejsc zostaje dla użytkownika.
+
+Działa to także bez otwartego okna, po uśpieniu komputera i po ponownym uruchomieniu Asc. Jeśli od odnowienia minęło najwyżej 24 godziny, Asc kontynuuje po starcie. Później tylko wybudza wątek, a **Continue now** pozwala wrócić do pracy jednym kliknięciem. Asc używa tego samego konta i planu co zwykle, a przy innej metodzie logowania, np. kluczu API, nie wysyła niczego.
+
+Limit rozpoznają pola `codexErrorInfo` z Codexa oraz `rate_limit_event` i `api_error_status` z Claude Code, a nie treść błędu. Zaraz po nim Asc pyta CLI o stan limitów. Kod jest w `src-tauri/src/limits.rs`, `ui/limits.js` i `ui/resets.js`, a stan w pliku `limits.json`. Uszkodzony plik zostaje pod nazwą `limits-damaged-*.json`. Rozszerzenie i dashboard działają jak wcześniej.
 
 ## Propozycja następnego pytania
 
