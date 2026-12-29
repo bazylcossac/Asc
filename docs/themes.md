@@ -87,7 +87,7 @@ W nakładce działa ten sam CSS. Okienka ustawiania miejsc czatów mają tylko k
 
 Motyw może pochodzić od obcej osoby, a model z dostępem do komputera prosi w oknie Asc o zgodę. Dlatego motyw nie może udawać, zasłonić ani zmienić tej prośby:
 
-1. **CSS nie sięga do pola wiadomości.** Tam są pytania modelu, przycisk **Allow**, prywatne wartości i wybór dostępu. Reguły działają wewnątrz `@scope` obejmującego tylko wymienione wyżej części okna. Menu, okna dialogowe i ustawienia też są poza zasięgiem. To samo dotyczy listy działań modelu i udzielonych zgód w rozmowie.
+1. **CSS nie sięga do pola wiadomości.** Tam są pytania modelu, przycisk **Allow**, prywatne wartości i wybór dostępu. Reguły działają wewnątrz `@scope` obejmującego tylko wymienione wyżej części okna. Menu, okna dialogowe, ustawienia i panel pytania na boku też są poza zasięgiem. To samo dotyczy listy działań modelu i udzielonych zgód w rozmowie.
 2. **CSS nie może niczego położyć na wierzchu.** Każda z tych części ma `contain: paint`, więc przeglądarka przycina jej zawartość do jej własnego prostokąta, także elementy z `position: fixed`.
 3. **Podczas prośby o zgodę lub prywatną wartość CSS jest wyłączony w całym oknie.** Tak samo jest przy usuwaniu wątku, który ma worktree.
 4. **Prośba ma zwykłe kolory motywu Dark lub Light**, więc nie ukryją jej też kolory z pliku. Wybór dostępu dostaje je wtedy, gdy kolory motywu są za mało czytelne.
