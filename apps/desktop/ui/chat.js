@@ -49,7 +49,6 @@ let active = kept?.active || pending;
 /** Questions that never became a thread while the user was already writing another one. */
 const unsent = [];
 const renewPending = () => { pending = unsent.pop() || crypto.randomUUID(); };
-let imagesOnly = false;
 /** Asc refuses a message with more. */
 const MAX_IMAGES = 8;
 /** Entries of the list. They have no messages. */
@@ -584,11 +583,7 @@ const folders = setupFolders({
   render: renderThreads, showError, confirm: confirmRemoval,
   async save(change) {
     await ask("edit_folder", { change });
-    if (change.kind === "create" && !change.thread) {
-      search.value = "";
-      imagesOnly = false;
-      find("#images-only").setAttribute("aria-pressed", "false");
-    }
+    if (change.kind === "create" && !change.thread) search.value = "";
     await refresh();
   },
 });
@@ -806,7 +801,7 @@ function showLast() {
   row.onclick = () => choose(last.id);
 }
 
-let lastFilter;
+let lastQuery;
 function renderThreads() {
   const query = search.value.trim().toLocaleLowerCase();
   // The list stays as it is until the messages have been searched.
@@ -831,7 +826,6 @@ function renderThreads() {
   const withGroup = shownGroups(conversations, removed);
   const projects = new Map();
   for (const thread of [...conversations].sort((a, b) => usedAt(b) - usedAt(a))) {
-    if (imagesOnly && !thread.imageCount) continue;
     const hit = query ? found.hits.get(thread.id) : undefined;
     if (!hit && !thread.title.toLocaleLowerCase().includes(query)) continue;
     count++;
@@ -877,11 +871,10 @@ function renderThreads() {
     appendRoom(threads);
   }
   appendDays(t("Pinned"), listed.get(t("Pinned")));
-  const filter = JSON.stringify([query, imagesOnly]);
-  if (lastFilter !== filter) folders.filter(query || imagesOnly);
+  if (lastQuery !== query) folders.filter(query);
   for (const folder of folders.list) {
     const threads = byFolder.get(folder.id);
-    if ((query || imagesOnly) && !threads.length) continue;
+    if (query && !threads.length) continue;
     const open = folders.isOpen(folder.id);
     items.push(folders.heading(folder, threads.length, open, open ? undefined : stateOf(threads)));
     if (!open) continue;
@@ -896,7 +889,7 @@ function renderThreads() {
   }
   const names = folderLabels([...projects.keys()]);
   for (const [project, threads] of projects) {
-    const open = !!query || imagesOnly || !folded.includes(project);
+    const open = !!query || !folded.includes(project);
     items.push(projectHeading(project, names.get(project), threads, open));
     if (open) appendRoom(threads);
   }
@@ -906,21 +899,15 @@ function renderThreads() {
   const open = showSnoozed || !!query;
   if (snoozed.length) items.push(snoozedHeading(snoozed.length, open), ...(open ? snoozed.map(([thread, hit]) => row(thread, hit)) : []));
   rows = next;
-  updateList(nav, items, lastFilter === filter);
-  lastFilter = filter;
+  updateList(nav, items, lastQuery === query);
+  lastQuery = query;
   waitForSnoozed();
   showLast();
-  find("#results-label").textContent = query ? `${t("Results")} (${count})` : imagesOnly ? t("With screenshots") : t("Threads");
+  find("#results-label").textContent = query ? `${t("Results")} (${count})` : t("Threads");
   const empty = find("#no-threads");
   empty.hidden = count > 0;
-  empty.textContent = query || imagesOnly ? t("No matching threads.") : t("Your threads will appear here after you send a message.");
+  empty.textContent = query ? t("No matching threads.") : t("Your threads will appear here after you send a message.");
 }
-
-find("#images-only").onclick = () => {
-  imagesOnly = !imagesOnly;
-  find("#images-only").setAttribute("aria-pressed", String(imagesOnly));
-  renderThreads();
-};
 
 async function editThread(change, id = active) {
   try {
@@ -1425,7 +1412,6 @@ async function askAgain(id, editor, { text, imageIds, files }) {
 find("#composer").addEventListener("submit", send);
 find("#new").addEventListener("click", () => {
   search.value = "";
-  if (imagesOnly) find("#images-only").click();
   choose(pending);
 });
 document.addEventListener("keydown", (event) => {

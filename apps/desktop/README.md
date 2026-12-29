@@ -48,7 +48,7 @@ Asc czyta sam tekst. Pomija bloki kodu, adresy stron, emoji i wzory w osobnych l
 
 ## Skróty i ustawienia
 
-**Ctrl/Cmd+K** otwiera wyszukiwanie w tytułach i wiadomościach. Enter wybiera pierwszy wynik. Ikona obrazu filtruje rozmowy z załącznikami. Lista dzieli wątki według dnia ostatniej wiadomości na **Today**, **Yesterday**, **Last 7 days** i **Older**. W oknie aplikacji najechanie na wątek pokazuje jego pierwsze pytanie i do pięciu zrzutów. Pinezka, która pojawia się po najechaniu na wątek, przypina go do góry listy. Na pasku otwartej rozmowy też ją przypniesz, a także zmienisz jej tytuł.
+**Ctrl/Cmd+K** otwiera wyszukiwanie w tytułach i wiadomościach. Enter wybiera pierwszy wynik. Lista dzieli wątki według dnia ostatniej wiadomości na **Today**, **Yesterday**, **Last 7 days** i **Older**. W oknie aplikacji najechanie na wątek pokazuje jego pierwsze pytanie i do pięciu zrzutów. Pinezka, która pojawia się po najechaniu na wątek, przypina go do góry listy. Na pasku otwartej rozmowy też ją przypniesz, a także zmienisz jej tytuł.
 
 Wątek na liście mówi, co się w nim dzieje: **Working**, gdy powstaje odpowiedź, **Question**, gdy czeka ona na użytkownika, **Done**, gdy jest gotowa, a **Failed**, gdy się nie udała. **Done** i **Failed** znikają po otwarciu wątku, także w innym oknie lub w panelu na stronie, a potem wraca godzina. Znak zostaje po ponownym uruchomieniu Asc. Odpowiedź zatrzymana przez użytkownika go nie dostaje.
 
