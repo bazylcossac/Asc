@@ -356,16 +356,20 @@ impl Approval {
     }
 }
 
-/// Letters that show nothing or turn the text around could hide a part of a command.
+/// Letters that show nothing or turn the text around.
+pub fn is_hidden(letter: char) -> bool {
+    matches!(letter,
+        '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
+        | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
+}
+
+/// Hidden letters could hide a part of a command.
 pub fn visible(text: &str) -> String {
     let mut shown = String::with_capacity(text.len());
     for letter in text.chars() {
-        let hidden = matches!(letter,
-            '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}'
-            | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}');
         match letter {
             '\n' | '\t' => shown.push(letter),
-            _ if hidden || letter.is_control() => shown.extend(letter.escape_unicode()),
+            _ if is_hidden(letter) || letter.is_control() => shown.extend(letter.escape_unicode()),
             _ => shown.push(letter),
         }
     }

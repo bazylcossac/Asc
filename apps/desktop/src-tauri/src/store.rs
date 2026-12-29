@@ -230,7 +230,7 @@ pub struct Data {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Folder {
-    id: Uuid,
+    pub id: Uuid,
     name: String,
 }
 

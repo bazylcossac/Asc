@@ -8,7 +8,7 @@
 //! Claude Code also takes a whole PDF. Codex has no input for documents, so it gets the text.
 
 use crate::{
-    capture, chat, overlay,
+    access, capture, chat, overlay,
     queue::Queues,
     store::{Conversation, Provider, Store},
 };
@@ -147,7 +147,11 @@ pub fn clean(store: &Store, queues: &Queues) -> Result<(), String> {
     // A history that Asc could not read may still name them, and the user can repair it.
     if set_aside.flatten().any(|file| {
         let name = file.file_name();
-        name.to_string_lossy().contains("-damaged-")
+        let name = name.to_string_lossy();
+        // Themes and limits name no files.
+        ["conversations-damaged-", "queue-damaged-"]
+            .iter()
+            .any(|start| name.starts_with(start))
     }) {
         return Ok(());
     }
@@ -173,11 +177,8 @@ pub fn clean(store: &Store, queues: &Queues) -> Result<(), String> {
 /// A name for the screen and for the model: one line without marks that turn its order around.
 fn clean_name(name: &str) -> String {
     let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let is_hidden = |letter: char| {
-        letter.is_control()
-            || matches!(letter, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
-    };
-    let letters: Vec<_> = name.trim().chars().filter(|it| !is_hidden(*it)).collect();
+    let is_shown = |letter: &char| !letter.is_control() && !access::is_hidden(*letter);
+    let letters: Vec<_> = name.trim().chars().filter(is_shown).collect();
     if letters.is_empty() {
         return "file".into();
     }
@@ -895,6 +896,7 @@ mod tests {
 
         assert_eq!(clean_name("/home/me/"), "file");
         assert_eq!(clean_name("a\nb\".md"), "ab\".md");
+        assert_eq!(clean_name("a\u{61c}\u{206e}b\u{e0041}.md"), "ab.md");
         let long = clean_name(&format!("{}.log", "ż".repeat(300)));
         assert_eq!(long.chars().count(), MAX_NAME);
         assert!(long.contains('…') && long.ends_with(".log"));
@@ -1117,6 +1119,7 @@ mod tests {
         clean(&store, &Queues::load(&store).unwrap()).unwrap();
         assert_eq!(kept(), [true; 4]);
         fs::remove_file(damaged).unwrap();
+        fs::write(root.join("themes-damaged-1.json"), "[{").unwrap();
 
         let store = Store::load(root.into()).unwrap();
         let queues = Queues::load(&store).unwrap();

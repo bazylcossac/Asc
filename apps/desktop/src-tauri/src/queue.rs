@@ -113,7 +113,7 @@ fn adopt(store: &Store, thread: Uuid, message: &Outgoing) -> Result<(), String> 
     if store.view(|data| has_thread(data, thread))? {
         return Ok(());
     }
-    let conversation = Conversation {
+    let mut conversation = Conversation {
         id: thread,
         title: titles::from_message(&message.text, &message.files),
         provider: message.provider,
@@ -125,6 +125,8 @@ fn adopt(store: &Store, thread: Uuid, message: &Outgoing) -> Result<(), String> 
         ..Default::default()
     };
     store.update(|data| {
+        // The user may have deleted it while the message waited.
+        conversation.folder_id = message.folder_id.filter(|id| data.has_folder(*id));
         data.conversations.insert(0, conversation);
         Ok(())
     })
@@ -910,6 +912,32 @@ mod tests {
         let queues = Queues::load(&desk.store).unwrap();
         assert!(find(&desk.store).is_some());
         assert_eq!(queues.list(&desk.run)[&thread].messages.len(), 1);
+    }
+
+    #[test]
+    fn a_thread_made_for_a_queue_is_in_its_folder() {
+        let desk = desk();
+        desk.store
+            .update(|data| {
+                data.organize(crate::store::FolderChange::Create {
+                    name: "Work".into(),
+                    thread: None,
+                })
+            })
+            .unwrap();
+        let folder = desk.store.read().unwrap().folders[0].id;
+        for (chosen, expected) in [(folder, Some(folder)), (Uuid::new_v4(), None)] {
+            let thread = Uuid::new_v4();
+            let waits = Outgoing {
+                folder_id: Some(chosen),
+                ..message("What is this?")
+            };
+            adopt(&desk.store, thread, &waits).unwrap();
+            let data = desk.store.read().unwrap();
+            let mut threads = data.conversations.iter();
+            let made = threads.find(|item| item.id == thread).unwrap();
+            assert_eq!(made.folder_id, expected);
+        }
     }
 
     #[test]
