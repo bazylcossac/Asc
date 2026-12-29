@@ -879,4 +879,11 @@ export default (globalThis.ascWords ??= {}).zh = {
   "This thread has changed. Look at it again before you edit the question.": "此对话已更改。编辑问题前请再查看一次。",
   "Send or remove the queued messages before you edit a question.": "编辑问题前，请先发送或移除队列中的消息。",
   "The question was not sent.": "问题未发送。",
+  "Ask on the side": "顺便问一下",
+  "Side question": "顺便提问",
+  "Ask about this thread without adding to it. Nothing here is saved, and the model cannot act on the computer. It uses your plan like any other question.": "就此会话提问，不会向其中添加内容。这里的内容不会保存，模型也无法操作电脑。它会像其他问题一样消耗你的套餐用量。",
+  "The model does not see the reply that is still being written.": "模型看不到仍在撰写的回复。",
+  "Enter a question of up to 32 KB.": "请输入不超过 32 KB 的问题。",
+  "The side question was closed.": "顺便提问已关闭。",
+  "Sign in to Claude Code first.": "请先登录 Claude Code。",
 };

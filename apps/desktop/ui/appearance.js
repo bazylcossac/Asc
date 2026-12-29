@@ -217,7 +217,10 @@ export function setupSidebarResize(narrow) {
   function fitWindow() {
     // Keep room for the native window controls and the chat when both panes are visible.
     minimum = apple ? Math.max(184, Math.ceil(90 / zoom) + 80) : 184;
-    maximum = narrow.matches ? innerWidth - 32 : Math.min(Math.floor(innerWidth / 2), innerWidth - 360 - find("#shots").offsetWidth);
+    const side = find("#side");
+    // In a small window the side question lies over the chat and takes no room.
+    const taken = find("#shots").offsetWidth + (getComputedStyle(side).position === "absolute" ? 0 : side.offsetWidth);
+    maximum = narrow.matches ? innerWidth - 32 : Math.min(Math.floor(innerWidth / 2), innerWidth - 360 - taken);
     handle.setAttribute("aria-valuemin", minimum);
     handle.setAttribute("aria-valuemax", maximum);
     apply(preferred);

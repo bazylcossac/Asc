@@ -56,7 +56,7 @@ Prawy przycisk myszy na wątku otwiera menu, w oknie aplikacji i w nakładce. Mo
 
 Historia jest w pliku `conversations.json`. Okna dostają krótki opis każdego wątku i wiadomości tylko z otwartego, a szukanie w treści robi Rust (`src-tauri/src/threads.rs`). **Settings → Account and data → Delete old threads** usuwa razem ze zrzutami i plikami wątki bez wiadomości od 7, 30, 90 lub 365 dni (`src-tauri/src/retention.rs`). Domyślnie jest wyłączone. Przypięte, uśpione i odpowiadające wątki oraz te z wiadomością w kolejce zostają, podobnie jak te ze starych wersji bez daty i te, których worktree jest jeszcze na dysku. Historia, zrzuty i pliki nie są szyfrowane. Codex i Claude Code mają własne kopie rozmów w swoich katalogach i tych Asc nie usuwa. Uszkodzonego pliku Asc nie kasuje. Zmienia mu nazwę na `conversations-damaged-*.json`, zaczyna z pustą historią i mówi o tym w oknie.
 
-**Ctrl/Cmd+N** wraca do szkicu nowego wątku, a **Ctrl/Cmd+,** otwiera ustawienia.
+**Ctrl/Cmd+N** wraca do szkicu nowego wątku, a **Ctrl/Cmd+,** otwiera ustawienia. **Ctrl/Cmd+J** otwiera [pytanie na boku](#pytanie-na-boku).
 
 Na dole panelu bocznego, nad listą wątków, jest wyspa z ikonami: konto, limity i ustawienia po lewej, a aktualizacje po prawej. Kliknięcie ostatniej sprawdza wersję na miejscu: ikona się obraca, a wyspa rozwija się o linijkę tylko wtedy, gdy jest nowa wersja. Gdy jej nie ma albo GitHub nie odpowiada, ikona po prostu się zatrzymuje, a wynik jest w **Settings → General**. Podczas pobierania jest w niej pasek z procentami, a potem ikona zmienia się w ponowne uruchomienie. Gdy wersję trzeba zainstalować ręcznie, ikona pobiera instalator.
 
@@ -128,6 +128,21 @@ Model naprawdę nie zna usuniętej części. Asc zapisuje przy wiadomościach ic
 Przy zmianie pierwszego pytania zaczyna się zupełnie nowa sesja. Gdy miejsca nie ma, na przykład w wątkach sprzed tej wersji, albo CLI go nie znajdzie, Asc też zaczyna nową sesję i podaje jej zachowane wiadomości jako tekst: najnowsze do 256 KB i do 8 obrazów. Z działań modelu trafia tam tylko ich lista. Stara sesja zostaje w plikach samego CLI, tak jak po usunięciu wątku, ale wątek już z niej nie korzysta.
 
 Edycji nie ma w rozszerzeniu i dashboardzie, a Asc odrzuca stamtąd takie polecenie. Kod jest w `src-tauri/src/edit.rs` i `ui/edit.js`. Odgałęzienia opisuje `src-tauri/src/branch.rs`, niezależnie od edycji. Test z prawdziwymi programami wysyła kilka krótkich zapytań: `cargo test --locked local_models_forget -- --ignored`.
+
+## Pytanie na boku
+
+W oknie aplikacji można dopytać o coś z rozmowy, nic do niej nie dodając, na przykład „co znaczy to słowo?”. Panel otwierają dymki obok tytułu wątku, **Ctrl/Cmd+J** oraz **Ask on the side** przy tekście zaznaczonym w odpowiedzi, który staje się wtedy cytatem. Panel stoi obok rozmowy, a w węższym oknie leży nad nią i nie zasłania pola wiadomości ani pytań o zgodę. Szkic wiadomości zostaje nietknięty. **Esc** w panelu lub krzyżyk go zamyka, a fokus wraca tam, gdzie był. Kolejne pytania w tym samym panelu pamiętają poprzednie.
+
+Model zna rozmowę do ostatniej skończonej odpowiedzi z chwili pierwszego pytania w panelu, także gdy wątek właśnie odpowiada. Nic z panelu nie trafia do wątku: ani do `conversations.json`, wyszukiwania, tytułu, zużycia wątku, kolejki i propozycji pytań, ani do sesji CLI, więc model nie będzie tego później pamiętać. Pytanie korzysta z planu jak każde inne. Długi wątek trzeba przy pierwszym pytaniu przeczytać w całości, bo odgałęzienie bez narzędzi nie korzysta z pamięci podręcznej wątku. Przy wyczerpanym limicie panel mówi o tym i oddaje pytanie do pola, ale niczego nie planuje.
+
+Pytanie na boku zawsze ma tylko dostęp Chat, nawet w wątku z pełnym dostępem. Model nie może zmieniać plików, uruchamiać poleceń, wybierać folderów ani prosić o zgodę:
+
+- **Claude Code:** `--resume`, `--fork-session` i `--no-session-persistence` z pustą listą narzędzi.
+- **Codex:** `thread/fork` z `ephemeral`, piaskownicą tylko do odczytu i wyłączonymi narzędziami. Odgałęzienie pamięta nazwy narzędzi Asc z wątku, ale Asc odrzuca ich wywołania.
+
+Oba programy zachowują w odgałęzieniu dawne instrukcje systemowe, dlatego zasady pytania na boku stoją w samym pytaniu. Program działa, dopóki panel jest otwarty. Po zatrzymaniu, błędzie lub zmianie modelu następne pytanie zaczyna nowe odgałęzienie i dostaje wcześniejsze pytania z panelu jako tekst. Gdy sesji nie można odgałęzić, Asc podaje wiadomości wątku jako tekst, tak jak przy edycji.
+
+Panel jest jeden. Zamyka go przejście do innego wątku, usunięcie wątku, zamknięcie okna i wyjście z Asc, a trwająca odpowiedź się wtedy kończy. Odpowiedź na boku zajmuje jedno z 8 miejsc na odpowiedzi naraz. Nakładka, rozszerzenie i dashboard jej nie mają, a Asc odrzuca stamtąd takie polecenia. Kod jest w `src-tauri/src/side.rs` i `ui/side.js`. Testy z prawdziwymi programami wysyłają kilka krótkich pytań i sprawdzają, że wątek i jego sesja się nie zmieniły: `cargo test --locked side_questions_change_nothing -- --ignored`.
 
 ## Wyczerpany limit
 

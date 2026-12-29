@@ -879,4 +879,11 @@ export default (globalThis.ascWords ??= {}).fr = {
   "This thread has changed. Look at it again before you edit the question.": "Ce fil a changé. Relisez-le avant de modifier la question.",
   "Send or remove the queued messages before you edit a question.": "Envoyez ou retirez les messages en attente avant de modifier une question.",
   "The question was not sent.": "La question n’a pas été envoyée.",
+  "Ask on the side": "Demander en aparté",
+  "Side question": "Question en aparté",
+  "Ask about this thread without adding to it. Nothing here is saved, and the model cannot act on the computer. It uses your plan like any other question.": "Posez une question sur ce fil sans rien y ajouter. Rien n’est enregistré ici et le modèle ne peut pas agir sur l’ordinateur. Votre forfait est utilisé comme pour toute autre question.",
+  "The model does not see the reply that is still being written.": "Le modèle ne voit pas la réponse en cours de rédaction.",
+  "Enter a question of up to 32 KB.": "Saisissez une question de 32 Ko au maximum.",
+  "The side question was closed.": "La question en aparté a été fermée.",
+  "Sign in to Claude Code first.": "Connectez-vous d’abord à Claude Code.",
 };

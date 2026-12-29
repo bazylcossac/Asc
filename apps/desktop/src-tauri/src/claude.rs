@@ -8,6 +8,7 @@ use crate::{
     files,
     limits::{waits_in_claude, Watch, USED_UP},
     questions,
+    side::Pick,
     store::now,
     usage::{strings, text, Limit, Model, Status, Usage},
 };
@@ -98,6 +99,12 @@ const NO_TOOLS: [&str; 5] = [
     "--strict-mcp-config",
     "--permission-mode",
     "dontAsk",
+];
+/// For questions that are not a part of a thread.
+const UNSAVED: [&str; 3] = [
+    "--include-partial-messages",
+    "--no-session-persistence",
+    "--disable-slash-commands",
 ];
 /// What Claude Code can do when the user allows every action.
 const ASK_TOOLS: [&str; 9] = [
@@ -693,8 +700,8 @@ pub async fn complete(
     instructions: &str,
     prompt: &str,
 ) -> Result<String, String> {
-    let short = Short::start(workspace, instructions)?;
-    short.answer(prompt, None, |_| {}).await
+    let mut short = Short::start(workspace, instructions)?;
+    short.answer(prompt, &[], |_| {}).await
 }
 
 /// The Claude Code started for the next screenshot. It answers only once.
@@ -738,40 +745,70 @@ pub async fn complete_ready(
 ) -> Result<String, String> {
     let mut kept = READY.lock().ok().and_then(|mut ready| ready.take());
     let running = |short: &mut Short| matches!(short.child.try_wait(), Ok(None));
-    let short = match kept.take_if(running) {
+    let mut short = match kept.take_if(running) {
         Some(short) => short,
         None => Short::start(workspace, instructions)?,
     };
-    short.answer(prompt, Some(image), emit).await
+    let image = [image.to_owned()];
+    short.answer(prompt, &image, emit).await
 }
 
-/// Claude Code for one short question. It ends when this is dropped.
-struct Short {
+/// What a side question gets: no tools, and nothing that the user set up. See `side.rs`.
+fn side_arguments(pick: &Pick, start: &Start) -> Vec<String> {
+    let mut arguments = [&NO_TOOLS[..], &UNSAVED].concat();
+    for (name, value) in [("--model", &pick.model), ("--effort", &pick.effort)] {
+        if let Some(value) = value {
+            arguments.extend([name, value]);
+        }
+    }
+    arguments.extend(start_arguments(start));
+    arguments.into_iter().map(str::to_owned).collect()
+}
+
+/// Claude Code that only talks and saves no session. It ends when this is dropped.
+pub struct Short {
     child: Child,
     input: ChildStdin,
+    lines: Output,
+    /// Claude Code refuses a branch before anything else.
+    may_be_lost: bool,
 }
 
 impl Short {
     fn start(workspace: &Path, instructions: &str) -> Result<Self, String> {
-        let mut child = command(workspace)?
-            .args(STREAM)
-            .args(NO_TOOLS)
-            .args([
-                "--include-partial-messages",
-                "--no-session-persistence",
-                "--disable-slash-commands",
-                "--model",
-                "haiku",
-                "--effort",
-                "low",
-                "--system-prompt",
-                instructions,
-            ])
+        let mut command = command(workspace)?;
+        command.args(STREAM).args(NO_TOOLS).args(UNSAVED).args([
+            "--model",
+            "haiku",
+            "--effort",
+            "low",
+            "--system-prompt",
+            instructions,
+        ]);
+        Self::spawn(command)
+    }
+
+    /// Starts Claude Code for a side question. A branch keeps the system prompt of its session,
+    /// so the instructions have to come with the question.
+    pub fn aside(workspace: &Path, pick: &Pick, start: &Start) -> Result<Self, String> {
+        let mut command = command(workspace)?;
+        command.args(STREAM).args(side_arguments(pick, start));
+        let mut short = Self::spawn(command)?;
+        short.may_be_lost = start.is_branch();
+        Ok(short)
+    }
+
+    fn spawn(mut command: Command) -> Result<Self, String> {
+        let mut child = command
             .stdin(Stdio::piped())
             .spawn()
             .map_err(|error| error.to_string())?;
-        let input = child.stdin.take().ok_or("No input.")?;
-        Ok(Self { child, input })
+        Ok(Self {
+            input: child.stdin.take().ok_or("No input.")?,
+            lines: BufReader::new(child.stdout.take().ok_or("No output.")?).lines(),
+            child,
+            may_be_lost: false,
+        })
     }
 
     async fn write(&mut self, text: &str) -> Result<(), String> {
@@ -779,24 +816,42 @@ impl Short {
         written.map_err(|error| error.to_string())
     }
 
-    async fn answer(
-        mut self,
+    /// Answers one question. The next one goes on with the same conversation. `emit` gets the
+    /// text written so far.
+    pub async fn answer(
+        &mut self,
         prompt: &str,
-        image: Option<&Path>,
+        images: &[PathBuf],
         mut emit: impl FnMut(&str),
     ) -> Result<String, String> {
-        let png = image.map(fs::read).transpose();
-        let pngs: Vec<_> = png
-            .map_err(|error| error.to_string())?
-            .into_iter()
-            .collect();
-        self.write(&format!("{}\n", user_message(prompt, &pngs)))
-            .await?;
-        let mut lines = BufReader::new(self.child.stdout.take().ok_or("No output.")?).lines();
+        let message = user_message(prompt, &read_images(images)?);
+        let sent = self.write(&format!("{message}\n")).await;
+        if sent.is_err() && self.may_be_lost {
+            return Err(LOST.into());
+        }
+        sent?;
         let mut response = Response::default();
+        let mut watch = Watch::default();
         let mut written = String::new();
-        while let Some(line) = lines.next_line().await.map_err(|error| error.to_string())? {
+        while let Some(line) = self
+            .lines
+            .next_line()
+            .await
+            .map_err(|error| error.to_string())?
+        {
             let message = serde_json::from_str::<Value>(&line).unwrap_or_default();
+            match message["type"].as_str() {
+                Some("result") if self.may_be_lost => return Err(LOST.into()),
+                Some("system" | "stream_event" | "assistant") => self.may_be_lost = false,
+                _ => {}
+            }
+            watch.note(&message);
+            let used_up = message["type"] == "result"
+                && message["is_error"] == true
+                && watch.reached(&[], &[], now()).is_some();
+            if used_up || waits_in_claude(&message).is_some() {
+                return Err(USED_UP.into());
+            }
             let add = |text: &str| {
                 written.push_str(text);
                 emit(&written);
@@ -805,7 +860,11 @@ impl Short {
                 return Ok(text);
             }
         }
-        Err("Claude Code exited early.".into())
+        Err(match self.may_be_lost {
+            true => LOST,
+            false => "Claude Code exited early. Update the CLI and check your sign-in.",
+        }
+        .into())
     }
 }
 
@@ -1146,6 +1205,26 @@ mod tests {
             start_arguments(&branch(Some("m")))[3..],
             ["--resume-session-at", "m"]
         );
+    }
+
+    #[test]
+    fn a_side_question_has_no_tools_and_saves_nothing() {
+        let pick = Pick {
+            model: Some("haiku".into()),
+            effort: None,
+        };
+        let start = Start::Branch {
+            session: "s".into(),
+            at: Some("m".into()),
+        };
+        let arguments = side_arguments(&pick, &start).join(" ");
+        assert_eq!(
+            arguments,
+            "--tools  --strict-mcp-config --permission-mode dontAsk --include-partial-messages \
+             --no-session-persistence --disable-slash-commands --model haiku --resume s \
+             --fork-session --resume-session-at m"
+        );
+        assert!(!arguments.contains("--mcp-config") && !arguments.contains("allowedTools"));
     }
 
     #[test]

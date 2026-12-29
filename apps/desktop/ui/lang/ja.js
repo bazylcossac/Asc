@@ -879,4 +879,11 @@ export default (globalThis.ascWords ??= {}).ja = {
   "This thread has changed. Look at it again before you edit the question.": "このスレッドは変更されています。質問を編集する前にもう一度確認してください。",
   "Send or remove the queued messages before you edit a question.": "質問を編集する前に、キューのメッセージを送信するか削除してください。",
   "The question was not sent.": "質問は送信されませんでした。",
+  "Ask on the side": "ちょっと質問",
+  "Side question": "ちょっと質問",
+  "Ask about this thread without adding to it. Nothing here is saved, and the model cannot act on the computer. It uses your plan like any other question.": "このスレッドに何も追加せずに質問できます。ここの内容は保存されず、モデルはコンピューターを操作できません。通常の質問と同じようにプランの使用量を消費します。",
+  "The model does not see the reply that is still being written.": "まだ作成中の回答は、モデルには見えません。",
+  "Enter a question of up to 32 KB.": "32 KB以内の質問を入力してください。",
+  "The side question was closed.": "ちょっと質問のパネルは閉じられました。",
+  "Sign in to Claude Code first.": "先にClaude Codeにサインインしてください。",
 };

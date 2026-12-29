@@ -21,6 +21,7 @@ import { answeredList, showQuestion } from "./questions.js";
 import { canQueue, queueOf, renderQueue, setupQueue, startingMessage, takeQueues } from "./queue.js";
 import { readButton, setupReading, stopReading } from "./reading.js";
 import { takeReplies, withEdit } from "./replies.js";
+import { askAside, hasSide, setupSide, toggleSide, updateSide } from "./side.js";
 import { stepList } from "./steps.js";
 import "./custom-themes.js";
 import "./gallery.js";
@@ -269,7 +270,12 @@ function updateQuote() {
   find("#quote blockquote").textContent = quote;
 }
 find("#quote button").onclick = () => setQuote("");
-setupReply(messages, setQuote);
+setupReply(messages, setQuote, hasSide ? askAside : undefined);
+setupSide(() => {
+  const { model, effort } = draft();
+  const provider = currentProvider();
+  return { id: currentThread()?.id, provider, model, effort, ready: ready(provider), running: !!reply() };
+});
 setupQueue({
   draft,
   provider: currentProvider,
@@ -449,6 +455,7 @@ function updateSend() {
   });
   updateFollowup();
   updateEditing();
+  updateSide();
   renderGit();
 }
 
@@ -1374,6 +1381,7 @@ document.addEventListener("keydown", (event) => {
     case "d": if (find("#dictate").hidden || !prompt.offsetParent) return; toggleDictation(); break;
     case "n": find("#new").click(); break;
     case "w": if (!overlay) return; void hide(); break;
+    case "j": if (!hasSide || settingsOpen() || !currentThread()) return; toggleSide(); break;
     case ",": settingsOpen() ? closeSettings() : openSettings(); break;
     default: return;
   }
@@ -1415,7 +1423,7 @@ prompt.addEventListener("keydown", (event) => {
   }
 });
 document.addEventListener("paste", (event) => {
-  if (document.querySelector("dialog[open]") || settingsOpen() || event.target === search || event.target.closest?.(".editing")) return;
+  if (document.querySelector("dialog[open]") || settingsOpen() || event.target === search || event.target.closest?.(".editing, #side")) return;
   const image = [...(event.clipboardData?.items || [])].find((item) => item.type.startsWith("image/"))?.getAsFile();
   const files = canAttach() ? [...(event.clipboardData?.files || [])] : [];
   if (!files.length && image) files.push(image);

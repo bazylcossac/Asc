@@ -409,6 +409,10 @@ mod tests {
             // Only a window of Asc gets the next question.
             "suggest_followup",
             "stop_followup",
+            // Only the window of Asc has side questions.
+            "ask_side",
+            "stop_side",
+            "close_side",
             // Files are attached and opened only in Asc.
             "take_drop",
             "attach_file",

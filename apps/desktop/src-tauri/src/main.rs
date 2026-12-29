@@ -32,6 +32,7 @@ mod region;
 #[cfg(windows)]
 mod region_windows;
 mod retention;
+mod side;
 mod store;
 mod suggestions;
 mod synced;
@@ -368,6 +369,7 @@ fn main() {
         .manage(questions::Secrets::default())
         .manage(suggestions::Suggesting::default())
         .manage(followup::Followups::default())
+        .manage(side::Side::default())
         .manage(dashboard::Pages::default())
         .manage(account::AccountState::default())
         .manage(install::InstallState::default())
@@ -408,6 +410,9 @@ fn main() {
                 dictation::leave(window.app_handle(), window.label());
                 updates::forget_draft(window.app_handle(), window.label());
                 placing::closed(window.app_handle(), window.label());
+                if window.label() == "main" {
+                    window.state::<side::Side>().close();
+                }
             }
             tauri::WindowEvent::Focused(true) if window.label() == "main" => {
                 account::sync_if_old(window.app_handle());
@@ -507,6 +512,9 @@ fn main() {
             suggestions::suggest_questions,
             followup::suggest_followup,
             followup::stop_followup,
+            side::ask_side,
+            side::stop_side,
+            side::close_side,
             dictation::start_dictation,
             dictation::stop_dictation,
             dictation::dictation_languages,
@@ -522,7 +530,10 @@ fn main() {
         tauri::RunEvent::ExitRequested {
             code: None, api, ..
         } => api.prevent_exit(),
-        tauri::RunEvent::Exit => app.state::<chat::RunState>().stop_before_exit(),
+        tauri::RunEvent::Exit => {
+            app.state::<side::Side>().close();
+            app.state::<chat::RunState>().stop_before_exit();
+        }
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen { .. } => {
             let _ = open_chat(app);

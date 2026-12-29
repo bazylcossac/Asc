@@ -10,6 +10,7 @@ use crate::{
     project::{self, Project},
     questions::{is_complete, Answered, Answers, Pending, Question},
     queue::{Outgoing, Queues},
+    side::Side,
     store::{now, one_or_many, Conversation, Message, Provider, Store},
     suggestions::Suggesting,
     threads, titles,
@@ -66,6 +67,8 @@ struct Run {
 struct Runs {
     /// Threads answer side by side, and each one has a single reply at a time.
     active: HashMap<Uuid, Run>,
+    /// Replies to side questions, which belong to no thread. See `side.rs`.
+    asides: usize,
     /// Asc is about to restart, so no reply may start.
     closed: bool,
 }
@@ -99,7 +102,7 @@ impl RunState {
     /// Refuses new replies until `open`. Fails while one is running.
     pub fn close(&self) -> Result<(), String> {
         let mut runs = self.0.lock().map_err(|error| error.to_string())?;
-        if !runs.active.is_empty() {
+        if runs.count() > 0 {
             return Err("Asc is still answering. Restart after the reply.".into());
         }
         runs.closed = true;
@@ -127,14 +130,12 @@ impl RunState {
     }
 
     fn is_idle(&self) -> bool {
-        self.0.lock().is_ok_and(|runs| runs.active.is_empty())
+        self.0.lock().is_ok_and(|runs| runs.count() == 0)
     }
 
     /// Whether a thread that waited for a limit may start. Half of the places stay for the user.
     pub fn has_room(&self) -> bool {
-        self.0
-            .lock()
-            .is_ok_and(|runs| runs.active.len() < MAX_RUNS / 2)
+        self.0.lock().is_ok_and(|runs| runs.count() < MAX_RUNS / 2)
     }
 
     /// Known once the thread was read, before the model starts.
@@ -183,20 +184,21 @@ impl RunState {
 
     pub fn begin(&self, thread: Uuid) -> Result<Begun, String> {
         let mut runs = self.0.lock().map_err(|error| error.to_string())?;
-        if runs.closed {
-            return Err("Asc is restarting to update. Try again in a moment.".into());
-        }
         if runs.active.contains_key(&thread) {
             return Err("A response is already running.".into());
         }
-        if runs.active.len() >= MAX_RUNS {
-            return Err(format!(
-                "Asc can answer in up to {MAX_RUNS} threads at once. Wait for one of them or stop it."
-            ));
-        }
+        runs.check_room()?;
         let (run, receiver) = Run::new();
         runs.active.insert(thread, run);
         Ok((RunGuard(self.0.clone(), thread), receiver))
+    }
+
+    /// The place of a side question. It runs a program too, but no page lists it as a reply.
+    pub fn begin_aside(&self) -> Result<AsideGuard, String> {
+        let mut runs = self.0.lock().map_err(|error| error.to_string())?;
+        runs.check_room()?;
+        runs.asides += 1;
+        Ok(AsideGuard(self.0.clone()))
     }
 
     /// The next turn takes over the place of the one that ends.
@@ -321,6 +323,24 @@ impl RunState {
     }
 }
 
+impl Runs {
+    fn count(&self) -> usize {
+        self.active.len() + self.asides
+    }
+
+    fn check_room(&self) -> Result<(), String> {
+        if self.closed {
+            return Err("Asc is restarting to update. Try again in a moment.".into());
+        }
+        if self.count() >= MAX_RUNS {
+            return Err(format!(
+                "Asc can answer in up to {MAX_RUNS} threads at once. Wait for one of them or stop it."
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Run {
     fn new() -> (Self, oneshot::Receiver<()>) {
         let (sender, receiver) = oneshot::channel();
@@ -416,6 +436,16 @@ impl Drop for RunGuard {
     fn drop(&mut self) {
         if let Ok(mut runs) = self.0.lock() {
             runs.active.remove(&self.1);
+        }
+    }
+}
+
+pub struct AsideGuard(Arc<Mutex<Runs>>);
+
+impl Drop for AsideGuard {
+    fn drop(&mut self) {
+        if let Ok(mut runs) = self.0.lock() {
+            runs.asides -= 1;
         }
     }
 }
@@ -631,7 +661,7 @@ pub struct Reply {
 }
 
 /// Model and effort names become CLI arguments, so they must not look like flags.
-fn is_choice(name: &str) -> bool {
+pub fn is_choice(name: &str) -> bool {
     name.len() <= 80
         && name.starts_with(|first: char| first.is_ascii_alphanumeric())
         && name
@@ -789,6 +819,7 @@ pub fn remove(app: &AppHandle, id: Uuid) -> Result<(), String> {
             .delete_thread(&app.state::<RunState>(), &app.state::<Store>(), id);
     if deleted.is_ok() {
         app.state::<Limits>().forget(id);
+        app.state::<Side>().forget(id);
     }
     let _ = app.emit("asc:conversations-changed", ());
     deleted
@@ -1425,8 +1456,19 @@ mod tests {
             .map(|_| state.begin(Uuid::new_v4()).unwrap())
             .collect();
         assert!(state.begin(Uuid::new_v4()).is_err());
+        assert!(state.begin_aside().is_err());
         guards.pop();
         assert!(state.begin(Uuid::new_v4()).is_ok());
+
+        // A side question takes one of the places, and no page sees it as a reply.
+        let aside = state.begin_aside().unwrap();
+        assert!(state.begin(Uuid::new_v4()).is_err());
+        assert_eq!(state.list(false).len(), MAX_RUNS - 1);
+        guards.clear();
+        assert!(state.close().is_err());
+        drop(aside);
+        state.close().unwrap();
+        assert!(state.begin_aside().is_err());
     }
 
     #[test]
