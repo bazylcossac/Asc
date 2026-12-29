@@ -1,7 +1,16 @@
 use crate::{
-    access::{resolve, Access, Origin, Outcome, Step},
-    capture, claude, codex, overlay,
+    access::{resolve, Access, AutoOff, Origin, Outcome, Step, APP_ONLY},
+    branch::{self, Start},
+    capture, claude, codex,
+    edit::{self, Edit, Place},
+    files::{self, Document, Drafts},
+    followup::{self, Followups},
+    limits::{Limits, Reached},
+    overlay,
+    project::{self, Project},
     questions::{is_complete, Answered, Answers, Pending, Question},
+    queue::{Outgoing, Queues},
+    side::Side,
     store::{now, one_or_many, Conversation, FolderChange, Message, Provider, Store},
     suggestions::Suggesting,
     threads, titles,
@@ -12,9 +21,11 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     env, fs,
+    future::Future,
     path::{Path, PathBuf},
+    pin::Pin,
     process::Stdio,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
@@ -33,20 +44,31 @@ const MAX_RUNS: usize = 8;
 
 /// The reply that one thread is waiting for.
 struct Run {
+    /// Tells the turns of one thread apart.
+    id: Uuid,
     access: Access,
     cancel: Option<oneshot::Sender<()>>,
     question: Option<(Pending, oneshot::Sender<Answers>)>,
     answered: Vec<Answered>,
     steps: Vec<Step>,
+    notice: Option<String>,
     text: String,
-    /// The session of Claude Code, known before the reply ends.
-    session: Option<Uuid>,
+    /// The session of the CLI, known before the reply ends.
+    session: Option<String>,
+    /// The last place in that session that belongs to this turn. See `branch.rs`.
+    position: Option<String>,
+    /// The question of this turn, when it takes the place of an earlier one.
+    edit: Option<Edit>,
+    /// The limit that ended the reply.
+    limit: Option<Reached>,
 }
 
 #[derive(Default)]
 struct Runs {
     /// Threads answer side by side, and each one has a single reply at a time.
     active: HashMap<Uuid, Run>,
+    /// Replies to side questions, which belong to no thread. See `side.rs`.
+    asides: usize,
     /// Asc is about to restart, so no reply may start.
     closed: bool,
 }
@@ -55,6 +77,7 @@ struct Runs {
 #[derive(Clone, Serialize)]
 pub struct Running {
     thread: Uuid,
+    run: Uuid,
     /// The part received so far, for a window opened in the middle of it.
     text: String,
     /// The question waiting for the user.
@@ -63,16 +86,23 @@ pub struct Running {
     answered: Vec<Answered>,
     /// What the model did on the computer so far.
     steps: Vec<Step>,
+    /// Why Auto asks about every action.
+    notice: Option<String>,
+    /// The thread looks like this while its edited question is answered.
+    edit: Option<Edit>,
 }
 
 #[derive(Default)]
-pub struct RunState(Mutex<Runs>);
+pub struct RunState(Arc<Mutex<Runs>>);
+
+/// A turn that has begun, and the request to stop it.
+pub type Begun = (RunGuard, oneshot::Receiver<()>);
 
 impl RunState {
     /// Refuses new replies until `open`. Fails while one is running.
     pub fn close(&self) -> Result<(), String> {
         let mut runs = self.0.lock().map_err(|error| error.to_string())?;
-        if !runs.active.is_empty() {
+        if runs.count() > 0 {
             return Err("Asc is still answering. Restart after the reply.".into());
         }
         runs.closed = true;
@@ -94,8 +124,18 @@ impl RunState {
         self.with(thread, |_| ()).is_some()
     }
 
+    /// The user stopped the reply, also when it ended before it noticed.
+    pub fn is_stopped(&self, thread: Uuid) -> bool {
+        self.with(thread, |run| run.cancel.is_none()) == Some(true)
+    }
+
     fn is_idle(&self) -> bool {
-        self.0.lock().is_ok_and(|runs| runs.active.is_empty())
+        self.0.lock().is_ok_and(|runs| runs.count() == 0)
+    }
+
+    /// Whether a thread that waited for a limit may start. Half of the places stay for the user.
+    pub fn has_room(&self) -> bool {
+        self.0.lock().is_ok_and(|runs| runs.count() < MAX_RUNS / 2)
     }
 
     /// Known once the thread was read, before the model starts.
@@ -108,6 +148,14 @@ impl RunState {
         self.with(thread, |run| run.access.acts()) == Some(true)
     }
 
+    /// What the model may do now. When Auto does not work, Asc asks about everything.
+    pub fn access(&self, thread: Uuid) -> Option<Access> {
+        self.with(thread, |run| match run.access {
+            Access::Auto if run.notice.is_some() => Access::Ask,
+            access => access,
+        })
+    }
+
     /// What the pages show. A page in the browser may not answer a model that can act.
     pub fn list(&self, in_browser: bool) -> Vec<Running> {
         let Ok(runs) = self.0.lock() else {
@@ -118,52 +166,77 @@ impl RunState {
             let hidden = in_browser && run.access.acts();
             Running {
                 thread: *thread,
+                run: run.id,
                 text: run.text.clone(),
                 question: question.filter(|_| !hidden).cloned(),
                 answered: run.answered.clone(),
+                edit: run.edit.clone(),
                 steps: if hidden {
                     Vec::new()
                 } else {
                     run.steps.clone()
                 },
+                notice: run.notice.clone(),
             }
         });
         runs.collect()
     }
 
-    fn begin(&self, thread: Uuid) -> Result<(RunGuard<'_>, oneshot::Receiver<()>), String> {
+    pub fn begin(&self, thread: Uuid) -> Result<Begun, String> {
         let mut runs = self.0.lock().map_err(|error| error.to_string())?;
-        if runs.closed {
-            return Err("Asc is restarting to update. Try again in a moment.".into());
-        }
         if runs.active.contains_key(&thread) {
             return Err("A response is already running.".into());
         }
-        if runs.active.len() >= MAX_RUNS {
-            return Err(format!(
-                "Asc can answer in up to {MAX_RUNS} threads at once. Wait for one of them or stop it."
-            ));
-        }
-        let (sender, receiver) = oneshot::channel();
-        let run = Run {
-            access: Access::Chat,
-            cancel: Some(sender),
-            question: None,
-            answered: Vec::new(),
-            steps: Vec::new(),
-            text: String::new(),
-            session: None,
-        };
+        runs.check_room()?;
+        let (run, receiver) = Run::new();
         runs.active.insert(thread, run);
-        Ok((RunGuard(self, thread), receiver))
+        Ok((RunGuard(self.0.clone(), thread), receiver))
+    }
+
+    /// The place of a side question. It runs a program too, but no page lists it as a reply.
+    pub fn begin_aside(&self) -> Result<AsideGuard, String> {
+        let mut runs = self.0.lock().map_err(|error| error.to_string())?;
+        runs.check_room()?;
+        runs.asides += 1;
+        Ok(AsideGuard(self.0.clone()))
+    }
+
+    /// The next turn takes over the place of the one that ends.
+    pub fn renew(&self, active: &RunGuard) -> Result<oneshot::Receiver<()>, String> {
+        let mut runs = self.0.lock().map_err(|error| error.to_string())?;
+        if runs.closed {
+            return Err("Asc is closing.".into());
+        }
+        let (run, receiver) = Run::new();
+        runs.active.insert(active.1, run);
+        Ok(receiver)
     }
 
     fn asks(&self, thread: Uuid) -> bool {
         self.with(thread, |run| run.question.is_some()) == Some(true)
     }
 
-    pub fn opened(&self, thread: Uuid, session: Option<Uuid>) {
+    pub fn opened(&self, thread: Uuid, session: Option<String>) {
         self.with(thread, |run| run.session = session);
+    }
+
+    pub fn reached(&self, thread: Uuid, position: &str) {
+        self.with(thread, |run| run.position = Some(position.to_owned()));
+    }
+
+    /// The question of this turn waits until the provider answers it.
+    pub fn is_edit_waiting(&self, thread: Uuid) -> bool {
+        let waits = |run: &mut Run| run.edit.as_ref().is_some_and(|edit| !edit.accepted);
+        self.with(thread, waits) == Some(true)
+    }
+
+    fn has_edited(&self, thread: Uuid) -> bool {
+        let accepted = |run: &mut Run| run.edit.as_ref().is_some_and(|edit| edit.accepted);
+        self.with(thread, accepted) == Some(true)
+    }
+
+    pub fn limited(&self, thread: Uuid, limit: Option<Reached>) {
+        self.with(thread, |run| run.limit = limit);
     }
 
     /// What a reply leaves behind, also when it did not finish.
@@ -180,6 +253,8 @@ impl RunState {
                 text: run.text.clone(),
                 answers: run.answered.clone(),
                 steps,
+                position: run.position.clone(),
+                notice: run.notice.clone(),
                 ..Default::default()
             }
         });
@@ -210,6 +285,15 @@ impl RunState {
         runs.find(|(_, run)| is_it(run)).map(|(thread, _)| *thread)
     }
 
+    /// True while this question waits for a folder.
+    pub fn asks_for_folder(&self, id: Uuid) -> bool {
+        let Ok(runs) = self.0.lock() else {
+            return false;
+        };
+        let mut asked = runs.active.values().filter_map(|run| run.question.as_ref());
+        asked.any(|(asked, _)| asked.id == id && asked.questions.iter().any(|it| it.folder))
+    }
+
     pub fn answer(&self, id: Uuid, answers: Answers) -> Result<(), String> {
         let thread = self.asked_in(id).ok_or("This question has expired.")?;
         self.with(thread, |run| run.answer(id, answers))
@@ -226,6 +310,8 @@ impl RunState {
             return;
         }
         if let Ok(mut runs) = self.0.lock() {
+            // A queued message must not follow the stopped replies.
+            runs.closed = true;
             runs.active.values_mut().for_each(Run::cancel);
         }
         let started = Instant::now();
@@ -237,17 +323,54 @@ impl RunState {
     }
 }
 
+impl Runs {
+    fn count(&self) -> usize {
+        self.active.len() + self.asides
+    }
+
+    fn check_room(&self) -> Result<(), String> {
+        if self.closed {
+            return Err("Asc is restarting to update. Try again in a moment.".into());
+        }
+        if self.count() >= MAX_RUNS {
+            return Err(format!(
+                "Asc can answer in up to {MAX_RUNS} threads at once. Wait for one of them or stop it."
+            ));
+        }
+        Ok(())
+    }
+}
+
 impl Run {
+    fn new() -> (Self, oneshot::Receiver<()>) {
+        let (sender, receiver) = oneshot::channel();
+        let run = Self {
+            id: Uuid::new_v4(),
+            access: Access::Chat,
+            cancel: Some(sender),
+            question: None,
+            answered: Vec::new(),
+            steps: Vec::new(),
+            notice: None,
+            text: String::new(),
+            session: None,
+            position: None,
+            edit: None,
+            limit: None,
+        };
+        (run, receiver)
+    }
+
     /// Adds a step or brings a known one up to date, and gives its place in the list.
     fn note(&mut self, step: Step) -> usize {
         let place = self.steps.iter().position(|known| known.id == step.id);
         match place {
             Some(index) => {
                 // The provider reports a refused action as a failed one.
-                let refused = self.steps[index].outcome == Outcome::Refused;
-                self.steps[index] = step;
-                if refused {
+                let known = std::mem::replace(&mut self.steps[index], step);
+                if known.outcome == Outcome::Refused {
                     self.steps[index].outcome = Outcome::Refused;
+                    self.steps[index].reason = known.reason;
                 }
                 index
             }
@@ -283,6 +406,8 @@ impl Run {
             self.answered.push(Answered {
                 answer: match answer {
                     Some(_) if question.secret => Some("Saved privately".into()),
+                    // A page in the browser can read the thread, so it keeps no path.
+                    Some(answer) if question.folder => Some(project::name(&answer.join(", "))),
                     Some(answer) => Some(answer.join(", ")),
                     None => None,
                 },
@@ -298,12 +423,29 @@ impl Run {
     }
 }
 
-struct RunGuard<'a>(&'a RunState, Uuid);
+/// Keeps the place of a thread among the running ones until the turn ends.
+pub struct RunGuard(Arc<Mutex<Runs>>, Uuid);
 
-impl Drop for RunGuard<'_> {
+impl RunGuard {
+    pub fn thread(&self) -> Uuid {
+        self.1
+    }
+}
+
+impl Drop for RunGuard {
     fn drop(&mut self) {
-        if let Ok(mut runs) = self.0 .0.lock() {
+        if let Ok(mut runs) = self.0.lock() {
             runs.active.remove(&self.1);
+        }
+    }
+}
+
+pub struct AsideGuard(Arc<Mutex<Runs>>);
+
+impl Drop for AsideGuard {
+    fn drop(&mut self) {
+        if let Ok(mut runs) = self.0.lock() {
+            runs.asides -= 1;
         }
     }
 }
@@ -342,15 +484,20 @@ pub fn path_dirs() -> Vec<PathBuf> {
 #[serde(rename_all = "camelCase")]
 struct Delta<'a> {
     conversation_id: Uuid,
+    run: Uuid,
     text: &'a str,
 }
 
 /// Sends the next part of a reply to every open chat.
 pub fn stream(app: &AppHandle, conversation_id: Uuid, text: &str) {
-    app.state::<RunState>()
-        .with(conversation_id, |run| run.text.push_str(text));
+    let run = app.state::<RunState>().with(conversation_id, |run| {
+        run.text.push_str(text);
+        run.id
+    });
+    let Some(run) = run else { return };
     let delta = Delta {
         conversation_id,
+        run,
         text,
     };
     let _ = app.emit("asc:delta", delta);
@@ -360,6 +507,7 @@ pub fn stream(app: &AppHandle, conversation_id: Uuid, text: &str) {
 #[serde(rename_all = "camelCase")]
 struct Noted {
     conversation_id: Uuid,
+    run: Uuid,
     index: usize,
     step: Step,
 }
@@ -368,11 +516,12 @@ struct Noted {
 pub fn note(app: &AppHandle, conversation_id: Uuid, step: Step) {
     let noted = app.state::<RunState>().with(conversation_id, |run| {
         let index = run.note(step);
-        (index, run.steps[index].clone())
+        (run.id, index, run.steps[index].clone())
     });
-    if let Some((index, step)) = noted {
+    if let Some((run, index, step)) = noted {
         let noted = Noted {
             conversation_id,
+            run,
             index,
             step,
         };
@@ -388,6 +537,25 @@ pub fn settle(app: &AppHandle, conversation_id: Uuid, id: &str, outcome: Outcome
     if let Some(step) = known.flatten() {
         note(app, conversation_id, Step { outcome, ..step });
     }
+}
+
+/// The provider blocked an action without a question to the user.
+pub fn refuse(app: &AppHandle, conversation_id: Uuid, id: &str, reason: Option<&str>) {
+    let known = app.state::<RunState>().with(conversation_id, |run| {
+        run.steps.iter().find(|step| step.id == id).cloned()
+    });
+    if let Some(mut step) = known.flatten() {
+        step.refuse(reason);
+        note(app, conversation_id, step);
+    }
+}
+
+/// Tells the user in the thread that Auto does not work and Asc asks about every action.
+pub fn auto_is_off(app: &AppHandle, conversation_id: Uuid, off: AutoOff) {
+    app.state::<RunState>().with(conversation_id, |run| {
+        run.notice = Some(off.code().into());
+    });
+    let _ = app.emit("asc:conversations-changed", ());
 }
 
 /// The desktop window and the overlay show the same chats. Other windows get nothing.
@@ -406,22 +574,83 @@ pub struct Request {
     /// The browser extension sends a single `image`.
     #[serde(default, alias = "image", deserialize_with = "one_or_many")]
     images: Vec<String>,
+    /// Files that already wait in Asc. Only its own windows have them.
+    #[serde(default)]
+    files: Vec<Uuid>,
     pub model: Option<String>,
     pub effort: Option<String>,
     /// The choice for a new thread. A saved thread keeps its own.
     #[serde(default)]
     access: Access,
+    /// The folder of a new thread. Only the buttons for it send one.
+    #[serde(default)]
+    project: Option<project::Start>,
+}
+
+impl Request {
+    /// `attached` says that the message already has pictures or files.
+    fn check(self, root: &Path, drafts: &Drafts, attached: bool) -> Result<Outgoing, String> {
+        let text = self.text.trim().to_owned();
+        if [&self.model, &self.effort]
+            .into_iter()
+            .flatten()
+            .any(|name| !is_choice(name))
+        {
+            return Err("Choose a model from the list.".into());
+        }
+        let nothing = text.is_empty() && self.images.is_empty() && self.files.is_empty();
+        if (nothing && !attached) || text.len() > MAX_PROMPT {
+            return Err(
+                "Enter a question or attach an image. Questions can contain up to 32 KB of text."
+                    .into(),
+            );
+        }
+        if self.images.len() > MAX_IMAGES {
+            return Err(format!("Attach up to {MAX_IMAGES} images."));
+        }
+        let files = drafts.find(&self.files)?;
+        files::check(self.provider, &files)?;
+        let project = self.project.map(|start| Project::begin(root, start));
+        Ok(Outgoing {
+            id: Uuid::new_v4(),
+            provider: self.provider,
+            text,
+            image_ids: self.images.iter().map(|_| Uuid::new_v4()).collect(),
+            images: self.images,
+            files,
+            model: self.model,
+            effort: self.effort,
+            access: self.access,
+            replaces: None,
+            project: project.transpose()?,
+        })
+    }
 }
 
 /// One question for a provider, with its choices already validated.
+#[derive(Clone)]
 pub struct Turn<'a> {
     pub conversation_id: Uuid,
     pub prompt: &'a str,
     pub image_paths: &'a [PathBuf],
+    /// PDFs for Claude Code. Everything else is in the prompt.
+    pub documents: &'a [Document],
     pub model: Option<&'a str>,
     pub effort: Option<&'a str>,
     pub workspace: &'a Path,
     pub access: Access,
+    pub start: Start,
+    /// What the model has to know about the folder of the thread.
+    pub folder: Option<String>,
+}
+
+impl Turn<'_> {
+    pub fn with_folder(&self, instructions: String) -> String {
+        match &self.folder {
+            Some(folder) => format!("{instructions} {folder}"),
+            None => instructions,
+        }
+    }
 }
 
 pub struct Reply {
@@ -432,7 +661,7 @@ pub struct Reply {
 }
 
 /// Model and effort names become CLI arguments, so they must not look like flags.
-fn is_choice(name: &str) -> bool {
+pub fn is_choice(name: &str) -> bool {
     name.len() <= 80
         && name.starts_with(|first: char| first.is_ascii_alphanumeric())
         && name
@@ -554,6 +783,20 @@ pub fn change(
     Ok(())
 }
 
+/// A page shows the thread to the user.
+#[tauri::command(async)]
+pub fn mark_read(window: WebviewWindow, id: Uuid) -> Result<(), String> {
+    require_chat(&window)?;
+    read(window.app_handle(), id)
+}
+
+pub fn read(app: &AppHandle, id: Uuid) -> Result<(), String> {
+    if app.state::<Store>().mark_read(id)? {
+        let _ = app.emit("asc:conversations-changed", ());
+    }
+    Ok(())
+}
+
 #[tauri::command(async)]
 pub fn edit_folder(window: WebviewWindow, change: FolderChange) -> Result<(), String> {
     require_chat(&window)?;
@@ -566,17 +809,30 @@ pub fn organize(app: &AppHandle, change: FolderChange) -> Result<(), String> {
     Ok(())
 }
 
-#[tauri::command(async)]
-pub fn delete_thread(window: WebviewWindow, id: Uuid) -> Result<(), String> {
+/// `clean_worktrees` also removes the worktrees that have nothing to lose.
+#[tauri::command]
+pub async fn delete_thread(
+    window: WebviewWindow,
+    id: Uuid,
+    clean_worktrees: Option<bool>,
+) -> Result<(), String> {
     require_chat(&window)?;
-    remove(window.app_handle(), id)
+    let worktrees = match clean_worktrees {
+        Some(true) => project::left_behind(&window.state::<Store>(), id)?,
+        _ => Vec::new(),
+    };
+    remove(window.app_handle(), id)?;
+    project::clean_up(worktrees).await
 }
 
 pub fn remove(app: &AppHandle, id: Uuid) -> Result<(), String> {
-    if app.state::<RunState>().is_running(id) {
-        return Err("Stop the reply before you delete this thread.".into());
+    let deleted =
+        app.state::<Queues>()
+            .delete_thread(&app.state::<RunState>(), &app.state::<Store>(), id);
+    if deleted.is_ok() {
+        app.state::<Limits>().forget(id);
+        app.state::<Side>().forget(id);
     }
-    let deleted = app.state::<Store>().delete_thread(id);
     let _ = app.emit("asc:conversations-changed", ());
     deleted
 }
@@ -592,83 +848,313 @@ pub async fn send_message(
         .state::<overlay::Overlay>()
         .own(window.label(), conversation_id);
     window.state::<Suggesting>().stop(window.label());
-    // The page reads the thread when it changes.
-    ask(window.app_handle(), conversation_id, request, Origin::App)
+    send(window.app_handle(), conversation_id, request).await
+}
+
+/// Sends a message from a window of Asc, or queues it while the thread answers.
+async fn send(app: &AppHandle, conversation_id: Uuid, request: Request) -> Result<(), String> {
+    let drafts = app.state::<Drafts>();
+    let mut message = request.check(app.state::<Store>().root(), &drafts, false)?;
+    let (run, queues, store) = (
+        app.state::<RunState>(),
+        app.state::<Queues>(),
+        app.state::<Store>(),
+    );
+    let order = queues.order().await;
+    if let Some(begun) = queues.begin(&run, conversation_id)? {
+        drop(order);
+        // The page reads the thread when it changes.
+        return take_turn(app.clone(), conversation_id, message, Origin::App, begun)
+            .await
+            .map(|_| ());
+    }
+    let paths: Vec<_> = message
+        .image_ids
+        .iter()
+        .map(|id| store.image_path(*id))
+        .collect();
+    let files = message.files.clone();
+    let saved = write_images(std::mem::take(&mut message.images), &paths).await;
+    let next = queues.join(&run, &store, conversation_id, saved.map(|()| message));
+    drop(order);
+    match next {
+        Ok(Some((message, begun))) => follow(app.clone(), conversation_id, message, begun),
+        Ok(None) => {}
+        Err(error) => {
+            remove_images(&paths);
+            return Err(error);
+        }
+    }
+    drafts.sent(&files);
+    let _ = app.emit("asc:conversations-changed", ());
+    Ok(())
+}
+
+/// Asks an earlier question of a thread again. Unlike a new message it never waits in a queue.
+pub async fn ask_again(
+    app: &AppHandle,
+    conversation_id: Uuid,
+    place: Place,
+    text: String,
+    model: Option<String>,
+    effort: Option<String>,
+) -> Result<(), String> {
+    let provider = app.state::<Store>().view(|data| {
+        let mut threads = data.conversations.iter();
+        let thread = threads.find(|thread| thread.id == conversation_id);
+        thread.map(|thread| thread.provider)
+    })?;
+    let request = Request {
+        provider: provider.ok_or("Conversation not found.")?,
+        text,
+        images: Vec::new(),
+        files: Vec::new(),
+        model,
+        effort,
+        access: Access::default(),
+        project: None,
+    };
+    let attached = !place.image_ids.is_empty() || !place.files.is_empty();
+    let mut message = request.check(
+        app.state::<Store>().root(),
+        &app.state::<Drafts>(),
+        attached,
+    )?;
+    message.image_ids = place.image_ids.clone();
+    message.replaces = Some(place);
+    let begun = app
+        .state::<Queues>()
+        .begin_edit(&app.state::<RunState>(), conversation_id)?;
+    take_turn(app.clone(), conversation_id, message, Origin::App, begun)
         .await
         .map(|_| ())
 }
 
-/// Answers one question from the chat window, the browser extension or the dashboard.
+/// The provider answers, so an edited question takes its place in the thread. Does nothing for
+/// other turns.
+pub fn accept(app: &AppHandle, conversation_id: Uuid) -> Result<(), String> {
+    let state = app.state::<RunState>();
+    if !state.is_edit_waiting(conversation_id) {
+        return Ok(());
+    }
+    let run = state.with(conversation_id, |run| {
+        Some((run.edit.clone()?, run.session.clone()))
+    });
+    let Some((edit, session)) = run.flatten() else {
+        return Ok(());
+    };
+    let store = app.state::<Store>();
+    let messages = store.update(|data| edit.apply(data, conversation_id, session))?;
+    state.with(conversation_id, |run| {
+        if let Some(edit) = &mut run.edit {
+            edit.accepted = true;
+        }
+    });
+    let removed = Conversation {
+        messages,
+        ..Default::default()
+    };
+    if let Err(error) = store.remove_attachments(&[removed]) {
+        eprintln!("Asc could not delete everything of the removed messages: {error}");
+    }
+    app.state::<Limits>().forget(conversation_id);
+    let _ = app.emit("asc:conversations-changed", ());
+    Ok(())
+}
+
+/// Answers one question from the browser extension or the dashboard. It never waits in a queue.
 pub async fn ask(
     app: &AppHandle,
     conversation_id: Uuid,
-    mut request: Request,
+    request: Request,
     origin: Origin,
 ) -> Result<Conversation, String> {
-    request.text = request.text.trim().to_owned();
-    if [&request.model, &request.effort]
-        .into_iter()
-        .flatten()
-        .any(|name| !is_choice(name))
-    {
-        return Err("Choose a model from the list.".into());
+    if !request.files.is_empty() {
+        return Err("Attach files in Asc Desktop.".into());
     }
-    if (request.text.is_empty() && request.images.is_empty()) || request.text.len() > MAX_PROMPT {
-        return Err(
-            "Enter a question or attach an image. Questions can contain up to 32 KB of text."
-                .into(),
+    if request.project.is_some() {
+        return Err(APP_ONLY.into());
+    }
+    let message = request.check(app.state::<Store>().root(), &app.state::<Drafts>(), false)?;
+    let begun = app.state::<RunState>().begin(conversation_id)?;
+    take_turn(app.clone(), conversation_id, message, origin, begun).await
+}
+
+/// One turn of a thread, from its question to the end of the reply. Every turn runs here, and
+/// the next message of the queue follows on its own.
+fn take_turn(
+    app: AppHandle,
+    conversation_id: Uuid,
+    message: Outgoing,
+    origin: Origin,
+    (active, mut cancelled): Begun,
+) -> Pin<Box<dyn Future<Output = Result<Conversation, String>> + Send>> {
+    Box::pin(async move {
+        app.state::<Followups>().stop(conversation_id);
+        let edits = message.replaces.is_some();
+        let result = process_message(&app, conversation_id, message, origin, &mut cancelled).await;
+        let stopped = app.state::<RunState>().is_stopped(conversation_id);
+        // Nothing changed in the thread, so it goes on waiting for a limit as before.
+        let refused = edits && !app.state::<RunState>().has_edited(conversation_id);
+        let limit = app
+            .state::<RunState>()
+            .with(conversation_id, |run| run.limit.take())
+            .flatten()
+            .filter(|_| result.is_err() && !stopped && origin == Origin::App);
+        let waits = !refused
+            && app.state::<Limits>().ended(
+                &app.state::<Store>(),
+                conversation_id,
+                limit,
+                stopped,
+                now(),
+            );
+        if waits {
+            // Nothing for the user to look at: Asc tries again by itself.
+            let _ = app.state::<Store>().mark_read(conversation_id);
+        }
+        let next = app.state::<Queues>().finish(
+            &app.state::<RunState>(),
+            &app.state::<Store>(),
+            active,
+            result.is_ok(),
         );
+        // A window reopened during sign-in or image validation must also see an early failure.
+        let _ = app.emit("asc:conversations-changed", ());
+        if let Ok(thread) = &result {
+            titles::name(&app, thread);
+            if next.is_none() {
+                followup::offer(&app, thread, stopped, origin);
+            }
+        }
+        if let Some((message, begun)) = next {
+            follow(app, conversation_id, message, begun);
+        }
+        result
+    })
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Failure {
+    conversation_id: Uuid,
+    error: String,
+}
+
+/// Takes the turn of a queued message. No page waits for it, so an error goes to all of them.
+pub fn follow(app: AppHandle, conversation_id: Uuid, message: Outgoing, begun: Begun) {
+    tauri::async_runtime::spawn(async move {
+        let turn = take_turn(app.clone(), conversation_id, message, Origin::App, begun);
+        if let Err(error) = turn.await {
+            let failure = Failure {
+                conversation_id,
+                error,
+            };
+            let _ = app.emit("asc:reply-failed", failure);
+        }
+    });
+}
+
+async fn write_images(images: Vec<String>, paths: &[PathBuf]) -> Result<(), String> {
+    let paths = paths.to_vec();
+    tauri::async_runtime::spawn_blocking(move || capture::write_attachments(&images, &paths))
+        .await
+        .unwrap_or_else(|error| Err(error.to_string()))
+}
+
+fn remove_images(paths: &[PathBuf]) {
+    for path in paths {
+        let _ = fs::remove_file(path);
     }
-    if request.images.len() > MAX_IMAGES {
-        return Err(format!("Attach up to {MAX_IMAGES} images."));
+}
+
+async fn answer(app: &AppHandle, provider: Provider, turn: Turn<'_>) -> Result<Reply, String> {
+    match provider {
+        Provider::Codex => codex::run_turn(app, turn).await,
+        Provider::Claude => claude::run_turn(app, turn).await,
     }
-    let state = app.state::<RunState>();
-    let (active, mut cancelled) = state.begin(conversation_id)?;
-    let result = process_message(app, conversation_id, request, origin, &mut cancelled).await;
-    drop(active);
-    // A window reopened during sign-in or image validation must also see an early failure.
-    let _ = app.emit("asc:conversations-changed", ());
-    if let Ok(thread) = &result {
-        titles::name(app, thread);
-    }
-    result
+}
+
+fn is_lost(reply: &Result<Reply, String>) -> bool {
+    matches!(reply, Err(error) if error == branch::LOST)
 }
 
 async fn process_message(
     app: &AppHandle,
     conversation_id: Uuid,
-    request: Request,
+    message: Outgoing,
     origin: Origin,
     mut cancelled: &mut oneshot::Receiver<()>,
 ) -> Result<Conversation, String> {
-    let Request {
+    let Outgoing {
+        id,
         provider,
         text,
+        image_ids,
         images,
+        mut files,
         model,
         effort,
         access,
-    } = request;
+        replaces,
+        project,
+    } = message;
     let store = app.state::<Store>();
     let existing = store.view(|data| {
         let mut threads = data.conversations.iter();
         let thread = threads.find(|thread| thread.id == conversation_id)?;
-        Some((thread.provider, thread.claude_session, thread.access))
+        let known = (thread.provider, thread.session(), thread.access);
+        Some((known, thread.project.clone()))
     })?;
-    let access = resolve(existing.map(|(_, _, access)| access), access, origin)?;
+    let (existing, used) = existing.unzip();
+    let access = resolve(existing.as_ref().map(|it| it.2), access, origin)?;
+    let project = project::of_turn(used, project, access);
     app.state::<RunState>().set_access(conversation_id, access);
-    let workspace = match access.acts() {
-        false => store.workspace(),
-        true => app.path().home_dir().map_err(|error| error.to_string())?,
+    let workspace = match access {
+        Access::Chat => store.workspace(),
+        Access::Auto if provider == Provider::Claude => store.auto_workspace(),
+        _ => app.path().home_dir().map_err(|error| error.to_string())?,
     };
     fs::create_dir_all(&workspace).map_err(|error| error.to_string())?;
     if program(provider).is_none() {
         return Err("Install the selected CLI and sign in first.".into());
     }
-    if existing.is_some_and(|(used, ..)| used != provider) {
+    if existing.as_ref().is_some_and(|it| it.0 != provider) {
         return Err("Start a new thread to change providers.".into());
     }
+    let is_new = existing.is_none();
     let session = existing.and_then(|(_, session, _)| session);
+    let read = |place| edit::read(&store, conversation_id, place);
+    let earlier = replaces.as_ref().map(read).transpose()?;
+    let start = match &earlier {
+        Some(earlier) => Start::after(session, &earlier.kept),
+        None => Some(session.map_or(Start::New, Start::Resume)),
+    };
+    if let Some(earlier) = &earlier {
+        files.clone_from(&earlier.files);
+    }
+    let asked = Message {
+        id: Some(id),
+        role: "user".into(),
+        text: text.clone(),
+        image_ids,
+        files: files.clone(),
+        ..Default::default()
+    };
+    if let Some(earlier) = &earlier {
+        // Every window shows it from now on, also during the checks below.
+        let edit = Edit {
+            index: earlier.kept.len(),
+            question: asked.clone(),
+            model: model.clone(),
+            effort: effort.clone(),
+            retold: false,
+            accepted: false,
+        };
+        let state = app.state::<RunState>();
+        state.with(conversation_id, |run| run.edit = Some(edit));
+        let _ = app.emit("asc:conversations-changed", ());
+    }
     if provider == Provider::Claude {
         tokio::select! {
             _ = &mut cancelled => return Err("Response cancelled.".into()),
@@ -679,15 +1165,29 @@ async fn process_message(
             }
         }
     }
-    let image_ids: Vec<_> = images.iter().map(|_| Uuid::new_v4()).collect();
-    let image_paths: Vec<_> = image_ids.iter().map(|id| store.image_path(*id)).collect();
-    let several = image_paths.len() > 1;
-    let targets = image_paths.clone();
-    let saved =
-        tauri::async_runtime::spawn_blocking(move || capture::write_attachments(&images, &targets))
-            .await
-            .unwrap_or_else(|error| Err(error.to_string()));
+    let pictures = asked.image_ids.iter();
+    let image_paths: Vec<_> = pictures.map(|id| store.image_path(*id)).collect();
+    let question = match text.as_str() {
+        "" => files::request(image_paths.len(), files.len()),
+        text => text,
+    };
+    // Before the thread gets the message, so a missing file leaves it in the draft or the queue.
+    let (prompt, documents) = files::compose(store.root(), provider, &files, question)?;
+    // The worktree of a new thread is made now, when the user really starts it. Stop waits until
+    // Git is done, so no half of a worktree stays behind.
+    let begins = is_new || project.as_ref().is_some_and(Project::is_waiting);
+    let project = match project {
+        Some(project) if begins => Some(project.ready(store.root()).await?),
+        project => project,
+    };
+    // A queued message has its pictures on the disk, and keeps them for another try.
+    let new_images = !images.is_empty();
+    let saved = write_images(images, &image_paths).await;
     let written = saved.and_then(|()| {
+        // The thread gets an edited question in `accept`.
+        if earlier.is_some() {
+            return Ok(());
+        }
         store.update(|data| {
             let index = data
                 .conversations
@@ -697,53 +1197,76 @@ async fn process_message(
                 .map(|index| data.conversations.remove(index))
                 .unwrap_or_else(|| Conversation {
                     id: conversation_id,
-                    title: titles::from_question(&text),
+                    title: titles::from_message(&text, &files),
                     provider,
                     access,
+                    from_browser: origin == Origin::Browser,
                     ..Default::default()
                 });
             conversation.model = model.clone();
             conversation.effort = effort.clone();
             conversation.updated_at = Some(now());
             conversation.snoozed_until = None;
-            conversation.messages.push(Message {
-                role: "user".into(),
-                text: text.clone(),
-                image_ids,
-                ..Default::default()
-            });
+            conversation.unread = false;
+            if begins {
+                conversation.project = project.clone();
+            }
+            // A question sent again after a limit takes the place of the failed one.
+            conversation.messages.retain(|item| item.id != Some(id));
+            conversation.messages.push(asked);
             data.conversations.insert(0, conversation);
             Ok(())
         })
     });
     if let Err(error) = written {
-        for path in &image_paths {
-            let _ = fs::remove_file(path);
+        if new_images {
+            remove_images(&image_paths);
         }
         return Err(error);
     }
+    app.state::<Drafts>().sent(&files);
+    app.state::<Queues>().sent(conversation_id, id);
+    if earlier.is_none() {
+        app.state::<Limits>().forget(conversation_id);
+    }
     let _ = app.emit("asc:conversations-changed", ());
-    let prompt = match (text.as_str(), several) {
-        ("", true) => "Describe the attached screenshots.",
-        ("", false) => "Describe the attached screenshot.",
-        (text, _) => text,
-    };
     let turn = Turn {
         conversation_id,
-        prompt,
+        prompt: &prompt,
         image_paths: &image_paths,
+        documents: &documents,
         model: model.as_deref(),
         effort: effort.as_deref(),
         workspace: &workspace,
         access,
-    };
-    let turn = async {
-        match provider {
-            Provider::Codex => codex::run_turn(app, turn).await,
-            Provider::Claude => claude::run_turn(app, turn, session).await,
-        }
+        start: start.clone().unwrap_or_default(),
+        folder: project.as_ref().map(Project::note),
     };
     let state = app.state::<RunState>();
+    let turn = async {
+        let reply = match start {
+            Some(_) => answer(app, provider, turn.clone()).await,
+            None => Err(branch::LOST.into()),
+        };
+        let Some(earlier) = earlier.as_ref().filter(|_| is_lost(&reply)) else {
+            return reply;
+        };
+        // The model may not keep the removed part, so it gets the rest in a new session.
+        state.with(conversation_id, |run| {
+            (run.session, run.position, run.notice) = (None, None, None);
+            if let Some(edit) = &mut run.edit {
+                edit.retold = true;
+            }
+        });
+        let (prompt, image_paths) = edit::retell(&store, &earlier.kept, &prompt, &image_paths);
+        let turn = Turn {
+            prompt: &prompt,
+            image_paths: &image_paths,
+            start: Start::New,
+            ..turn
+        };
+        answer(app, provider, turn).await
+    };
     let started = Instant::now();
     let mut waited = Duration::ZERO;
     // Time the user takes to answer a question counts neither as a timeout nor as reply time.
@@ -767,18 +1290,26 @@ async fn process_message(
         _ = deadline => Err("The response timed out.".into()),
         result = turn => result,
     };
+    let response = response.and_then(|reply| accept(app, conversation_id).map(|()| reply));
     let duration = started.elapsed().saturating_sub(waited);
     if provider == Provider::Claude && response.is_err() {
         // The account may be the reason.
         claude::forget_account();
     }
+    if state.is_edit_waiting(conversation_id) {
+        let error = response.err();
+        return Err(error.unwrap_or_else(|| "The question was not sent.".into()));
+    }
     let kept = state.kept(conversation_id);
+    // The user already knows how a reply that they stopped has ended.
+    let unread = !state.is_stopped(conversation_id);
     let stored = store.update(|data| {
         let item = data
             .conversations
             .iter_mut()
             .find(|item| item.id == conversation_id)
             .ok_or("Conversation was removed.")?;
+        item.unread = unread;
         match &response {
             Ok(reply) => {
                 item.claude_session = reply.claude_session;
@@ -795,8 +1326,10 @@ async fn process_message(
             // What the model already did stays done, so the thread has to show it.
             Err(_) if !kept.steps.is_empty() || !kept.text.trim().is_empty() => {
                 // The model has to know it too when the thread goes on.
-                let session = state.with(conversation_id, |run| run.session).flatten();
-                item.claude_session = session.or(item.claude_session);
+                let session = state.with(conversation_id, |run| run.session.clone());
+                if let Some(session) = session.flatten() {
+                    item.set_session(Some(session));
+                }
                 item.messages.push(Message {
                     failed: true,
                     ..kept
@@ -805,6 +1338,7 @@ async fn process_message(
             Err(_) => {
                 if let Some(last) = item.messages.last_mut() {
                     last.failed = true;
+                    last.position = kept.position;
                 }
             }
         }
@@ -934,8 +1468,19 @@ mod tests {
             .map(|_| state.begin(Uuid::new_v4()).unwrap())
             .collect();
         assert!(state.begin(Uuid::new_v4()).is_err());
+        assert!(state.begin_aside().is_err());
         guards.pop();
         assert!(state.begin(Uuid::new_v4()).is_ok());
+
+        // A side question takes one of the places, and no page sees it as a reply.
+        let aside = state.begin_aside().unwrap();
+        assert!(state.begin(Uuid::new_v4()).is_err());
+        assert_eq!(state.list(false).len(), MAX_RUNS - 1);
+        guards.clear();
+        assert!(state.close().is_err());
+        drop(aside);
+        state.close().unwrap();
+        assert!(state.begin_aside().is_err());
     }
 
     #[test]
@@ -943,7 +1488,10 @@ mod tests {
         let state = RunState::default();
         let (chat, work) = (Uuid::new_v4(), Uuid::new_v4());
         let _guards = [state.begin(chat).unwrap(), state.begin(work).unwrap()];
-        state.set_access(work, Access::Full);
+        for access in [Access::Ask, Access::Auto, Access::Full] {
+            state.set_access(work, access);
+            assert!(state.acts(work));
+        }
         assert!(state.acts(work) && !state.acts(chat));
         let _answers = [chat, work].map(|id| state.ask(id, vec![Question::default()]).unwrap());
         let asked = |in_browser| {
@@ -1041,10 +1589,19 @@ mod tests {
             [Outcome::Done, Outcome::Refused, Outcome::Stopped]
         );
 
+        // The reason of the reviewer stays when the provider reports the end.
+        let mut refused = step("four");
+        refused.refuse(Some(" Too risky. "));
+        note(refused);
+        note(ended("four", Outcome::Failed));
+        let last = state.kept(thread).steps.pop().unwrap();
+        assert_eq!(last.outcome, Outcome::Refused);
+        assert_eq!(last.reason.as_deref(), Some("Too risky."));
+
         // A page in the browser does not follow a model that can act.
         state.set_access(thread, Access::Full);
         assert!(state.list(true)[0].steps.is_empty());
-        assert_eq!(state.list(false)[0].steps.len(), 3);
+        assert_eq!(state.list(false)[0].steps.len(), 4);
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 use crate::{
     claude, codex,
+    files::File,
     store::{Conversation, Provider, Store},
 };
 use std::{fs, path::Path, time::Duration};
@@ -25,6 +26,15 @@ pub fn from_question(text: &str) -> String {
     }
     let words: Vec<_> = text.split_whitespace().collect();
     words.join(" ").chars().take(72).collect()
+}
+
+/// A message without a question names its thread after its first file. That name stays, because
+/// a model would not see more than the reply.
+pub fn from_message(text: &str, files: &[File]) -> String {
+    match files.first() {
+        Some(file) if text.is_empty() => from_question(&file.name),
+        _ => from_question(text),
+    }
 }
 
 /// The question and the reply that a title needs. `None` when the user or a model has already
@@ -67,7 +77,15 @@ const WRAPPERS: [(&str, &str); 10] = [
     ("『", "』"),
 ];
 
-/// Removes only marks around the whole title, so "Lists in C#" and "「草枕」の感想" stay.
+/// The text without the marks around the whole of it. "「草枕」の感想" has none.
+pub fn inside(text: &str) -> Option<&str> {
+    WRAPPERS.iter().find_map(|(open, close)| {
+        let inside = text.strip_prefix(open)?.strip_suffix(close)?;
+        (!inside.contains(open) && !inside.contains(close)).then_some(inside)
+    })
+}
+
+/// Removes only marks around the whole title, so "Lists in C#" stays.
 fn parse(reply: &str) -> Option<String> {
     let line = reply.lines().map(str::trim).find(|line| !line.is_empty())?;
     let heading = line.trim_start_matches('#');
@@ -78,11 +96,7 @@ fn parse(reply: &str) -> Option<String> {
     };
     loop {
         title = title.trim().trim_end_matches(['.', '。']).trim_end();
-        let inside = WRAPPERS.iter().find_map(|(open, close)| {
-            let inside = title.strip_prefix(open)?.strip_suffix(close)?;
-            (!inside.contains(open) && !inside.contains(close)).then_some(inside)
-        });
-        match inside {
+        match inside(title) {
             Some(inside) => title = inside,
             None => break,
         }
@@ -105,16 +119,21 @@ async fn write(workspace: &Path, provider: Provider, prompt: &str) -> Result<Str
     parse(&reply).ok_or_else(|| "The model did not write a title.".into())
 }
 
-/// The user may have renamed or deleted the thread while the model was writing.
-fn save(store: &Store, id: Uuid, title: String) -> Result<bool, String> {
-    let waits = |thread: &Conversation| thread.id == id && unnamed(thread).is_some();
+/// The user may have renamed, deleted or changed the thread while the model was writing.
+fn save(store: &Store, id: Uuid, old: &str, title: String) -> Result<bool, String> {
+    let waits =
+        |thread: &Conversation| thread.id == id && thread.title == old && unnamed(thread).is_some();
     // Every save writes the whole history.
     if !store.view(|data| data.conversations.iter().any(waits))? {
         return Ok(false);
     }
     store.update(|data| {
         let thread = data.conversations.iter_mut().find(|thread| waits(thread));
-        Ok(thread.map(|thread| thread.title = title).is_some())
+        let named = thread.map(|thread| {
+            thread.title = title;
+            thread.model_title = true;
+        });
+        Ok(named.is_some())
     })
 }
 
@@ -125,11 +144,12 @@ pub fn name(app: &AppHandle, thread: &Conversation) {
         return;
     };
     let (id, provider, prompt) = (thread.id, thread.provider, prompt(question, reply));
+    let old = thread.title.clone();
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let store = app.state::<Store>();
         let named = match write(&store.workspace(), provider, &prompt).await {
-            Ok(title) => save(&store, id, title),
+            Ok(title) => save(&store, id, &old, title),
             Err(error) => Err(error),
         };
         match named {
@@ -231,9 +251,9 @@ mod tests {
         store
             .edit_thread(second, Some("Mine".into()), None, None)
             .unwrap();
-        assert!(save(&store, first, "Greeting".into()).unwrap());
-        assert!(!save(&store, second, "Greeting".into()).unwrap());
-        assert!(!save(&store, Uuid::new_v4(), "Greeting".into()).unwrap());
+        assert!(save(&store, first, "Hi", "Greeting".into()).unwrap());
+        assert!(!save(&store, second, "Hi", "Greeting".into()).unwrap());
+        assert!(!save(&store, Uuid::new_v4(), "Hi", "Greeting".into()).unwrap());
         let titles = store.view(|data| {
             let titles = data.conversations.iter().map(|thread| thread.title.clone());
             titles.collect::<Vec<_>>()

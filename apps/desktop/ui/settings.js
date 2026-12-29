@@ -1,6 +1,7 @@
 import { refreshAccount } from "./account.js";
 import { currentScene, inBrowser, lastIcon, scenes, showScene, titled } from "./appearance.js";
 import { setupLanguages } from "./dictation.js";
+import { predicting, setPredicting } from "./followup.js";
 import { language, languages, t, told } from "./i18n.js";
 import { handOff, overlay } from "./overlay.js";
 import { showPlaces } from "./places.js";
@@ -39,8 +40,8 @@ export function openSettings(panel = "general", part) {
   if (panel === "account") void refreshAccount();
   for (const item of document.querySelectorAll("[data-panel]")) item.hidden = item.dataset.panel !== panel;
   for (const link of document.querySelectorAll("[data-open]")) {
-    // The screenshots have no row of their own.
-    if (link.dataset.open === (panel === "screenshots" ? "account" : panel)) link.setAttribute("aria-current", "page");
+    // These have no row of their own.
+    if (link.dataset.open === ({ screenshots: "account", "theme-editor": "appearance" }[panel] || panel)) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
   find("#settings-view").scrollTop = 0;
@@ -141,7 +142,8 @@ window.__TAURI__.event.listen("asc:app-icon", ({ payload }) => {
 
 async function setAppIcon(icon, useLandscape = inBrowser) {
   if (iconSaving || iconPicker.disabled) return;
-  const theme = document.documentElement.dataset.theme;
+  // A custom theme brings its own landscape.
+  const theme = document.documentElement.dataset.custom || document.documentElement.dataset.theme;
   iconSaving = true;
   iconRevision++;
   iconPicker.setAttribute("aria-busy", "true");
@@ -175,7 +177,8 @@ themeMenu.onkeydown = (event) => {
 find("#settings-view").addEventListener("scroll", () => themeMenu.hidePopover());
 find("#theme-options").addEventListener("contextmenu", (event) => {
   const tile = event.target.closest(".theme-option");
-  if (!tile) return;
+  // An own theme has a menu of its own, see custom-themes.js.
+  if (!scenes.includes(tile?.value)) return;
   event.preventDefault();
   themeMenu.hidePopover();
   tile.focus({ preventScroll: true });
@@ -384,3 +387,8 @@ const showSuggesting = () => { find("#suggest").checked = suggesting(); };
 showSuggesting();
 onSynced(["suggestions"], showSuggesting);
 find("#suggest").addEventListener("change", (event) => setSuggesting(event.target.checked));
+
+// Replies to questions from the browser get no next question.
+find("#predict-setting").hidden = inBrowser;
+find("#predict").checked = predicting();
+find("#predict").addEventListener("change", (event) => setPredicting(event.target.checked));

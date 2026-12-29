@@ -1,7 +1,9 @@
 use crate::{
     access::{Access, Step},
     app_icon::AppIcon,
+    files::{self, File},
     language::Language,
+    project::Project,
     questions::Answered,
     synced::Synced,
     usage::Usage,
@@ -120,10 +122,15 @@ impl Default for Settings {
 #[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Message {
+    /// The name of a question, so a message from the queue is not sent twice.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<Uuid>,
     pub role: String,
     pub text: String,
     #[serde(default, alias = "imageId", deserialize_with = "one_or_many")]
     pub image_ids: Vec<Uuid>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<File>,
     pub failed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -134,6 +141,12 @@ pub struct Message {
     /// What the model did on the computer for this reply.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub steps: Vec<Step>,
+    /// Why Auto asked about every action. A word that this version does not know is fine.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<String>,
+    /// Where this message ends in the session of the CLI. See `branch.rs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<String>,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
@@ -141,6 +154,9 @@ pub struct Message {
 pub struct Conversation {
     pub id: Uuid,
     pub title: String,
+    /// A model wrote the title, so it may change with the first question.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub model_title: bool,
     #[serde(default)]
     pub pinned: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -148,8 +164,11 @@ pub struct Conversation {
     #[serde(default)]
     pub provider: Provider,
     /// Threads from before this choice only chat.
-    #[serde(default)]
+    #[serde(flatten, with = "crate::access::saved")]
     pub access: Access,
+    /// It began in the browser extension or the dashboard.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_browser: bool,
     /// The choice for the next message. `None` follows the provider's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -160,19 +179,44 @@ pub struct Conversation {
     /// When the thread returns to the list, in seconds. A past time says it has come back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub snoozed_until: Option<u64>,
+    /// The last reply ended and the user has not looked at the thread since.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unread: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub claude_session: Option<Uuid>,
     pub messages: Vec<Message>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub codex_thread: Option<String>,
+    /// The folder that the user chose for the work. Most threads have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<Project>,
 }
 
 impl Conversation {
-    /// Nothing happened in it since `before`. A thread of an old version has no time, so it stays.
+    /// The session of its provider.
+    pub fn session(&self) -> Option<String> {
+        match self.provider {
+            Provider::Codex => self.codex_thread.clone(),
+            Provider::Claude => self.claude_session.map(|id| id.to_string()),
+        }
+    }
+
+    pub fn set_session(&mut self, session: Option<String>) {
+        match self.provider {
+            Provider::Codex => self.codex_thread = session,
+            Provider::Claude => {
+                self.claude_session = session.and_then(|id| Uuid::parse_str(&id).ok());
+            }
+        }
+    }
+
+    /// Nothing happened in it since `before`. A thread of an old version has no time, so it stays,
+    /// and so does one with a worktree that can have work in it.
     pub fn is_old(&self, before: u64) -> bool {
         !self.pinned
             && self.updated_at.is_some_and(|time| time < before)
             && self.snoozed_until.is_none_or(|time| time < before)
+            && !self.project.as_ref().is_some_and(Project::has_worktree)
     }
 }
 
@@ -339,6 +383,10 @@ impl Store {
         self.notice.lock().ok()?.take()
     }
 
+    pub fn root(&self) -> &Path {
+        &self.root
+    }
+
     pub fn image_path(&self, id: Uuid) -> PathBuf {
         self.screenshots().join(format!("{id}.png"))
     }
@@ -349,6 +397,12 @@ impl Store {
 
     pub fn workspace(&self) -> PathBuf {
         self.root.join("workspace")
+    }
+
+    /// Where Claude Code starts in Auto. It changes files in its first folder without a review,
+    /// so that one has nothing of the user, and no other thread reads what is left there.
+    pub fn auto_workspace(&self) -> PathBuf {
+        self.root.join("auto")
     }
 
     pub fn edit_thread(
@@ -370,6 +424,7 @@ impl Store {
                     return Err("Enter a title of 1–120 characters.".into());
                 }
                 thread.title = title.to_owned();
+                thread.model_title = false;
             }
             if let Some(pinned) = pinned {
                 thread.pinned = pinned;
@@ -387,7 +442,25 @@ impl Store {
         })
     }
 
-    /// Removes a thread together with its screenshots.
+    /// Tells whether the thread was still marked. The file stays as it is when it was not.
+    pub fn mark_read(&self, id: Uuid) -> Result<bool, String> {
+        let marked = |data: &Data| {
+            let mut threads = data.conversations.iter();
+            threads.any(|thread| thread.id == id && thread.unread)
+        };
+        if !self.view(marked)? {
+            return Ok(false);
+        }
+        self.update(|data| {
+            let mut threads = data.conversations.iter_mut();
+            if let Some(thread) = threads.find(|thread| thread.id == id) {
+                thread.unread = false;
+            }
+            Ok(true)
+        })
+    }
+
+    /// Removes a thread together with its screenshots and files.
     pub fn delete_thread(&self, id: Uuid) -> Result<(), String> {
         let thread = self.update(|data| {
             let index = data
@@ -397,7 +470,7 @@ impl Store {
                 .ok_or("Conversation not found.")?;
             Ok(data.conversations.remove(index))
         })?;
-        self.remove_screenshots(&[thread])
+        self.remove_attachments(&[thread])
     }
 
     /// Removes the threads that are old and not busy, and says how many there were.
@@ -418,15 +491,22 @@ impl Store {
             data.conversations = kept;
             Ok(threads)
         })?;
-        self.remove_screenshots(&threads)?;
+        self.remove_attachments(&threads)?;
         Ok(threads.len())
     }
 
     /// One that cannot be removed does not keep the others.
-    fn remove_screenshots(&self, threads: &[Conversation]) -> Result<(), String> {
+    pub fn remove_attachments(&self, threads: &[Conversation]) -> Result<(), String> {
         let mut result = Ok(());
-        let messages = threads.iter().flat_map(|thread| &thread.messages);
-        for image in messages.flat_map(|item| &item.image_ids) {
+        let messages = || threads.iter().flat_map(|thread| &thread.messages);
+        for file in messages().flat_map(|item| &item.files) {
+            if let Err(error) = files::remove(&self.root, file.id) {
+                result = Err(format!(
+                    "The thread is deleted, but a file stayed on the disk: {error}"
+                ));
+            }
+        }
+        for image in messages().flat_map(|item| &item.image_ids) {
             match fs::remove_file(self.image_path(*image)) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
                     result = Err(format!(
@@ -549,6 +629,39 @@ mod tests {
             .any(|bytes| bytes == b"{\"conversations\": [");
         assert!(kept);
         assert!(Store::load(root.into()).unwrap().take_notice().is_none());
+    }
+
+    #[test]
+    fn a_thread_in_auto_keeps_the_history_readable_for_older_versions() {
+        let directory = tempfile::tempdir().unwrap();
+        let store = Store::load(directory.path().into()).unwrap();
+        store
+            .update(|data| {
+                data.conversations.push(Conversation {
+                    access: Access::Auto,
+                    ..Default::default()
+                });
+                Ok(())
+            })
+            .unwrap();
+        let path = directory.path().join("conversations.json");
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let thread = &mut saved["conversations"][0];
+        assert_eq!(
+            (&thread["access"], &thread["auto"]),
+            (&"ask".into(), &true.into())
+        );
+        let access = || {
+            let store = Store::load(directory.path().into()).unwrap();
+            assert!(store.take_notice().is_none());
+            store.read().unwrap().conversations[0].access
+        };
+        assert_eq!(access(), Access::Auto);
+        // An older version drops the field that it does not know when it saves.
+        thread.as_object_mut().unwrap().remove("auto");
+        fs::write(&path, saved.to_string()).unwrap();
+        assert_eq!(access(), Access::Ask);
     }
 
     #[test]
@@ -698,6 +811,35 @@ mod tests {
         );
         store.edit_thread(id, None, None, Some(0)).unwrap();
         assert_eq!(store.read().unwrap().conversations[0].snoozed_until, None);
+    }
+
+    #[test]
+    fn a_reply_stays_unread_after_a_reopen_until_the_user_looks() {
+        let directory = tempfile::tempdir().unwrap();
+        let (id, other) = (Uuid::new_v4(), Uuid::new_v4());
+        let store = Store::load(directory.path().into()).unwrap();
+        store
+            .update(|data| {
+                data.conversations = [id, other]
+                    .map(|id| Conversation {
+                        id,
+                        unread: true,
+                        ..Default::default()
+                    })
+                    .into();
+                Ok(())
+            })
+            .unwrap();
+
+        let store = Store::load(directory.path().into()).unwrap();
+        assert!(store.mark_read(id).unwrap());
+        assert!(!store.mark_read(id).unwrap());
+        assert!(!store.mark_read(Uuid::new_v4()).unwrap());
+        let marks = store.view(|data| {
+            let threads = data.conversations.iter();
+            threads.map(|thread| thread.unread).collect::<Vec<_>>()
+        });
+        assert_eq!(marks.unwrap(), [false, true]);
     }
 
     #[test]

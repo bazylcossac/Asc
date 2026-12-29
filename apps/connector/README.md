@@ -34,7 +34,7 @@ The `token` file lets your browser connect again. Delete it to disconnect every 
 
 ## What only Asc Desktop does
 
-Screen capture, suggested questions, questions from the model, private values, and the cost of Codex replies.
+Screen capture, suggested questions, a queue of messages, questions from the model, private values, and the cost of Codex replies.
 
 ## Development
 

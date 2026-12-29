@@ -1,24 +1,34 @@
 import "./translate.js";
-import { newAccess, renderAccess, setupAccess } from "./access.js";
+import { autoNotice, newAccess, renderAccess, setupAccess } from "./access.js";
 import { canMove, setupSidebarResize, slide, syncLook } from "./appearance.js";
 import { showBackdrop } from "./backdrop.js";
 import { newChoice, pickHolds, rememberChoice, threadChoice } from "./defaults.js";
+import { explains, limitOf, renderLimit, resetItem, setupLimits, takeLimits } from "./limits.js";
 import { copyButton, growingMarkdown, markdown } from "./markdown.js";
 import { dictating, finishDictation, leaveDictation, setupDictation, toggleDictation } from "./dictation.js";
+import { editorOf, isEditing, questionActions, reopen, setupEditing, stopEditing, updateEditor } from "./edit.js";
+import { setupFollowup, updateFollowup } from "./followup.js";
 import { language, locale, t, told } from "./i18n.js";
-import { setupFolders } from "./folders.js";
+import { setupFolders } from "./thread-folders.js";
 import { updateList } from "./thread-list.js";
 import { closeMenu, openMenu } from "./menu.js";
+import { adding, addFiles, canAttach, discardFiles, draftChips, fileList, setupFiles, takeAccess } from "./files.js";
+import { draftFor, emptyDraft, folderLabels, groupState, removeGroup, shownGroups, startOf } from "./folders.js";
+import { renderGit, setupGit } from "./git.js";
 import { fit, fold, folded, handOff, hide, overlay, showStatus, useGlass } from "./overlay.js";
 import { coverOf, hidePeek, peekOn } from "./peek.js";
 import { renderTriggers, setupPicker } from "./picker.js";
 import { canSend, formatCost, formatTokens, icon, info, logo, modelName, node, outOfUsage, planName, providerName, providers, refreshProviders, renderAccounts, setHistoryUsage } from "./providers.js";
 import { answeredList, showQuestion } from "./questions.js";
-import { takeReplies } from "./replies.js";
+import { canQueue, queueOf, renderQueue, setupQueue, startingMessage, takeQueues } from "./queue.js";
+import { readButton, setupReading, stopReading } from "./reading.js";
+import { takeReplies, withEdit } from "./replies.js";
+import { askAside, hasSide, setupSide, toggleSide, updateSide } from "./side.js";
 import { stepList } from "./steps.js";
+import "./custom-themes.js";
 import "./gallery.js";
 import { closeSettings, openSettings, settingsOpen, settingsRevision, showSettings } from "./settings.js";
-import { setupReply, splitQuote, withQuote } from "./quote.js";
+import { joinMessages, setupReply, splitQuote, withQuote } from "./quote.js";
 import { showSuggestions } from "./suggestions.js";
 import { loadImage, renderTimeline, view } from "./timeline.js";
 import { noteDraft, setAnswering } from "./updates.js";
@@ -52,6 +62,8 @@ let usage = {};
  * `sending` marks those that this page asked for.
  */
 const replies = new Map();
+/** Threads where this page sent something, also when it still waits in the queue. */
+const asked = new Set();
 /** Asc from before this can only stop its single reply. */
 let single = false;
 let opened = false;
@@ -63,6 +75,8 @@ const apple = navigator.platform.startsWith("Mac");
 const shell = find(".shell");
 const currentThread = () => conversations.find(({ id }) => id === active);
 const reply = (id = active) => replies.get(id);
+/** Nothing earlier in the open thread can change now. */
+const isBusy = () => !!reply() || !!queueOf(active)?.messages.length;
 const currentProvider = () => currentThread()?.provider || draft().provider;
 const nativeWindow = window.__TAURI__.window.getCurrentWindow();
 document.body.classList.toggle("apple", apple);
@@ -114,8 +128,14 @@ function choiceOf(id) {
 }
 
 function draft(id = active) {
-  if (!drafts.has(id)) drafts.set(id, { text: "", images: [], ...choiceOf(id) });
+  if (!drafts.has(id)) drafts.set(id, emptyDraft(choiceOf(id)));
   return drafts.get(id);
+}
+
+/** Forgets a draft that will never be sent. One that moves elsewhere keeps its files. */
+function dropDraft(id) {
+  if (drafts.has(id)) discardFiles(drafts.get(id));
+  drafts.delete(id);
 }
 
 /** A thread follows the defaults until the user picks a model in it. */
@@ -138,7 +158,7 @@ function keepMessages(read, id, messages) {
   saved = { id, messages };
 }
 function savedMessages() {
-  return saved.id === active ? saved.messages : [];
+  return saved.id === active ? withEdit(saved.messages, reply()?.edit) : [];
 }
 /** The open thread exists, but its messages have not been read yet. */
 const unread = () => !!currentThread() && saved.id !== active;
@@ -178,6 +198,34 @@ setupAccess({
   },
 });
 setHistoryUsage((key) => usage[key] || {});
+
+/** The folder of a new thread that has not begun. A thread that only chats has none. */
+const newFolder = () => !currentThread() && accessOf() !== "chat" && draft().project;
+
+/** The same provider, model and access as in the open thread, in a folder that a button chose. */
+function startWith(project) {
+  const { provider, access } = currentThread();
+  const { model, effort } = draft();
+  return { provider, model, effort, access, project };
+}
+
+/**
+ * Opens a new thread that begins in a folder. It never uses `pending`, so "New thread", a capture
+ * and the quick chat stay without one.
+ */
+function startIn(start) {
+  const isUnsent = (id) => !reply(id) && !conversations.some((thread) => thread.id === id);
+  const id = draftFor(drafts, start.project, isUnsent) || crypto.randomUUID();
+  if (!drafts.has(id)) drafts.set(id, emptyDraft({ ...start, picked: Date.now() }));
+  choose(id);
+}
+
+setupGit({
+  state: () => ({ thread: currentThread(), draft: newFolder(), running: !!reply() }),
+  start: (project) => startIn(startWith(project)),
+  beside: (project) => ask("open_beside", { start: startWith(project) }).catch(showError),
+  error: showError,
+});
 
 function showError(error = "") {
   const notice = find("#error");
@@ -224,14 +272,93 @@ function updateQuote() {
   find("#quote blockquote").textContent = quote;
 }
 find("#quote button").onclick = () => setQuote("");
-setupReply(messages, setQuote);
+setupReply(messages, setQuote, hasSide ? askAside : undefined);
+setupSide(() => {
+  const { model, effort } = draft();
+  const provider = currentProvider();
+  return { id: currentThread()?.id, provider, model, effort, ready: ready(provider), running: !!reply() };
+});
+setupQueue({
+  draft,
+  provider: currentProvider,
+  limits: { text: prompt.maxLength, images: MAX_IMAGES },
+  changed(id) {
+    if (id !== active) return;
+    leaveDictation();
+    showError();
+    updateComposer();
+    prompt.focus();
+  },
+  resumed(id) {
+    asked.add(id);
+    showError();
+  },
+  focus: () => prompt.focus(),
+  error: showError,
+});
+
+setupEditing({
+  send: askAgain,
+  changed() {
+    updateSend();
+    renderMessages();
+  },
+});
+
+/** What the editor of a question has to know about the open thread. */
+const updateEditing = () => updateEditor(active, (index) => ({
+  busy: isBusy(),
+  ready: ready(currentProvider()),
+  later: savedMessages().slice(index + 1),
+  acts: accessOf() !== "chat",
+}));
+
+setupFollowup({
+  thread: () => active,
+  provider: currentProvider,
+  answering: () => !!reply(),
+  empty() {
+    const { text, images, files, quote } = draft();
+    return !text && !images.length && !files.length && !quote;
+  },
+  accept(text) {
+    draft().text = text;
+    updateComposer();
+    prompt.focus();
+  },
+});
+
+setupFiles({
+  active: () => active,
+  draft,
+  open: choose,
+  image(image, id) {
+    if (draft(id).images.length >= MAX_IMAGES) return t("One message can have up to {count} images.", { count: MAX_IMAGES });
+    attach(image, id);
+  },
+  changed(id) {
+    if (id !== active) return updateSend();
+    updateComposer();
+    prompt.focus();
+  },
+});
+
+setupLimits({
+  asked(id) {
+    asked.add(id);
+    showError();
+  },
+  redraw: () => renderMessages(),
+  error: showError,
+});
 
 function updateComposer() {
   const current = draft();
   prompt.value = current.text;
   updateQuote();
-  find("#attachment").hidden = !current.images.length;
-  find("#attachment-images").replaceChildren(...current.images.map(attached));
+  const chips = draftChips(active);
+  find("#attachment").hidden = !current.images.length && !chips.length;
+  find("#attachment-images").replaceChildren(...current.images.map(attached), ...chips);
   updatePreview();
   resizePrompt();
   updateSend();
@@ -240,7 +367,7 @@ function updateComposer() {
 let previewed;
 function updatePreview() {
   const fresh = !currentThread() && !reply();
-  const { images } = draft();
+  const { images, files } = draft();
   const shown = fresh && images.length > 0;
   find("#empty").hidden = !fresh || shown;
   find("#preview").hidden = !shown;
@@ -252,8 +379,9 @@ function updatePreview() {
     find("#preview-images").replaceChildren(...images.map((image) => picture(image, t("Unsent screenshot"))));
   }
   updateSuggestions();
-  find("#move").hidden = !shown || !conversations.length;
-  if (shown) {
+  const movable = shown || (fresh && files.length > 0 && !adding(active));
+  find("#move").hidden = !movable || !conversations.length;
+  if (movable) {
     const target = find("#target-thread");
     target.replaceChildren(new Option(t("Add to thread"), ""));
     target.options[0].disabled = true;
@@ -261,7 +389,7 @@ function updatePreview() {
       const option = new Option(thread.title, thread.id);
       option.dataset.icon = thread.provider;
       const saved = drafts.get(thread.id);
-      option.disabled = !!(saved?.images.length || saved?.text);
+      option.disabled = !!(saved?.images.length || saved?.files.length || saved?.text);
       target.add(option);
     }
   }
@@ -270,7 +398,7 @@ function updatePreview() {
 find("#target-thread").onchange = (event) => {
   const thread = conversations.find(item => String(item.id) === event.target.value);
   if (!thread) return;
-  drafts.set(thread.id, { ...draft(), ...threadChoice(thread), picked: undefined });
+  drafts.set(thread.id, { ...draft(), ...threadChoice(thread), picked: undefined, project: undefined });
   drafts.delete(active);
   choose(thread.id);
 };
@@ -309,20 +437,28 @@ function updateSend() {
   const key = currentProvider();
   const here = reply();
   setAnswering(replies.size > 0);
-  noteDraft([...drafts.values()].some(({ text, images }) => text.trim() || images.length));
+  noteDraft([...drafts.values()].some(({ text, images, files }) => text.trim() || images.length || files.length) || isEditing());
   showStatus({ running: !!here, asking: !!here?.question, name: providerName(key), title: currentThread()?.title || t("New thread") });
   renderTriggers();
   renderAccess();
   updateNotice(key);
   updateAsking();
-  find("#send").disabled = !!here || !ready(key) || (!draft().text.trim() && !draft().images.length);
-  find("#send").hidden = !!here;
+  const send = find("#send");
+  send.hidden = !!here && !canQueue();
+  send.disabled = send.hidden || !ready(key) || adding(active) || (!draft().text.trim() && !draft().images.length && !draft().files.length);
+  setLabel(send, here ? t("Add to queue") : t("Send"));
+  send.title = here ? t("Add to queue (Enter)") : t("Send (Enter)");
   find("#cancel").hidden = !here;
   find("#composer").hidden = !!here?.question;
   showQuestion(here?.question, {
     answer: (id, answers) => ask("answer_question", { id, answers }),
     stop: stopReply,
+    folder: (id) => ask("pick_folder", { id }),
   });
+  updateFollowup();
+  updateEditing();
+  updateSide();
+  renderGit();
 }
 
 function stopReply() {
@@ -330,7 +466,7 @@ function stopReply() {
 }
 
 /** Replies that wait for the user in this window. A card shows only what was asked from it. */
-const askedHere = () => [...replies.values()].filter(({ question, sending }) => question && (sending || !overlay));
+const askedHere = () => [...replies.values()].filter(({ id, question }) => question && (asked.has(id) || !overlay));
 
 function updateAsking() {
   const other = conversations.find(({ id }) => id !== active && askedHere().some((live) => live.id === id));
@@ -346,7 +482,7 @@ function updateNotice(key) {
   const notice = find("#connection");
   const { state } = info(key);
   const spent = canSend(key) && outOfUsage(key);
-  notice.hidden = state === "checking" || (canSend(key) && !spent);
+  notice.hidden = state === "checking" || (canSend(key) && (!spent || (!reply() && !!limitOf(active))));
   if (notice.hidden) return;
   const other = !lockedProvider() && providers.find((item) => item !== key && canSend(item) && !outOfUsage(item));
   notice.querySelector("span").textContent = spent
@@ -380,6 +516,7 @@ function choose(id, match = -1) {
   active = id;
   followDefaults(id);
   if (!reply()) showError();
+  markRead();
   renderThreads();
   const show = () => {
     renderMessages();
@@ -469,11 +606,11 @@ function threadMenu(event, thread) {
       icon: "snooze",
       label: t("Snooze"),
       disabled: running,
-      items: SNOOZES.map(([hours, label]) => ({
+      items: [...resetItem(thread, threadChoice(thread).model), ...SNOOZES.map(([hours, label]) => ({
         label,
         note: returnLabel(now() + hours * 3600),
         run: () => editThread({ snoozeHours: hours }, thread.id),
-      })),
+      }))],
     },
     "line",
     { icon: "delete", label: t("Delete…"), danger: true, disabled: running, run: () => confirmDelete(thread) },
@@ -481,6 +618,28 @@ function threadMenu(event, thread) {
 }
 
 const threadModel = (thread) => modelName(thread.provider, threadChoice(thread).model);
+
+/** Takes the mark off the thread that the user has in front of them. */
+function markRead() {
+  const thread = currentThread();
+  if (!thread?.unread || !document.hasFocus() || settingsOpen() || folded()) return false;
+  // Asc confirms this with the next snapshot.
+  thread.unread = false;
+  ask("mark_read", { id: thread.id }).catch(console.error);
+  return true;
+}
+const lookAgain = () => { if (markRead()) renderThreads(); };
+window.addEventListener("focus", lookAgain);
+document.addEventListener("settings-closed", lookAgain);
+
+/** What the list says about a thread: the reply it waits for, how the last one ended, or a time. */
+function threadState(thread) {
+  const running = reply(thread.id);
+  if (running) return running.question ? ["running asks", t("Question")] : ["running", t("Working")];
+  if (asleep(thread)) return ["", returnLabel(thread.snoozedUntil)];
+  if (thread.unread) return thread.failed ? ["running failed", t("Failed")] : ["running done", t("Done")];
+  return ["", timeLabel(usedAt(thread))];
+}
 
 function threadRow(thread, hit) {
   const button = node("button", "thread");
@@ -491,9 +650,9 @@ function threadRow(thread, hit) {
   if (thread.id === active) button.setAttribute("aria-current", "true");
   const cover = node("span", "thread-cover", ...thread.images.slice(0, 1).map(coverOf), logo(thread.provider));
   const title = node("span", "thread-title", thread.title);
-  const running = reply(thread.id);
-  const time = node("small", running ? (running.question ? "running asks" : "running") : "", running ? (running.question ? t("Question") : t("Working")) : asleep(thread) ? returnLabel(thread.snoozedUntil) : timeLabel(usedAt(thread)));
-  if (thread.snoozedUntil && !running) {
+  const [state, label] = threadState(thread);
+  const time = node("small", state, label);
+  if (thread.snoozedUntil && !state) {
     time.prepend(icon("snooze"));
     time.classList.toggle("returned", !asleep(thread));
     time.title = asleep(thread) ? t("Snoozed until {time}", { time: returnLabel(thread.snoozedUntil) }) : t("Back from a snooze");
@@ -501,6 +660,18 @@ function threadRow(thread, hit) {
   time.classList.add("thread-time");
   const details = node("span", "thread-details", node("span", "", threadModel(thread)));
   if (thread.imageCount) details.append(node("small", "", icon("picture"), String(thread.imageCount)));
+  if (thread.fileCount) details.append(node("small", "", icon("attach"), String(thread.fileCount)));
+  const queued = queueOf(thread.id)?.messages.length;
+  if (queued) {
+    const count = node("small", "", icon("thread"), String(queued));
+    count.title = t("Queued messages");
+    details.append(count);
+  }
+  if (thread.project?.worktree && thread.project.branch) {
+    const branch = node("small", "thread-branch", icon("branch"), node("span", "", thread.project.branch));
+    branch.title = t("Worktree on the branch {branch}", { branch: thread.project.branch });
+    details.append(branch);
+  }
   details.append(time);
   button.append(cover, title, details);
   if (hit) button.append(node("small", "thread-snippet", hit.snippet));
@@ -537,16 +708,60 @@ function waitForSnoozed() {
 }
 
 function snoozedHeading(count, open) {
-  const button = node("button", "group-label", `${t("Snoozed")} (${count})`, icon("next"));
+  const button = node("button", "group-label snoozed-label", `${t("Snoozed")} (${count})`, icon("next"));
   button.type = "button";
   button.dataset.key = "snoozed";
   button.setAttribute("aria-expanded", String(open));
   button.onclick = (event) => {
     showSnoozed = !open;
     renderThreads();
-    if (!event.detail) find("button.group-label")?.focus();
+    if (!event.detail) find(".snoozed-label")?.focus();
   };
   return button;
+}
+
+/** Which groups are folded, and when the user removed one. This stays on the computer. */
+const savedGroups = (key, none) => {
+  try {
+    return JSON.parse(localStorage.getItem(key)) || none;
+  } catch {
+    return none;
+  }
+};
+
+/** What a folded group says about its threads. */
+const stateOf = (threads) => groupState(threads.map(([thread]) => threadState(thread)));
+
+function projectHeading(folder, label, threads, open) {
+  const state = open ? undefined : stateOf(threads);
+  const button = node("button", "group-label", icon("folder"), node("span", "", `${label} (${threads.length})`), ...(state ? [node("small", state[0], state[1])] : []), icon("next"));
+  button.type = "button";
+  button.title = folder;
+  button.setAttribute("aria-expanded", String(open));
+  const heading = node("div", "folder-group", button);
+  const focus = () => [...document.querySelectorAll(".folder-group")].find((item) => item.dataset.project === folder)?.firstChild.focus();
+  heading.dataset.project = folder;
+  heading.dataset.key = "project-" + folder;
+  button.onclick = (event) => {
+    const folded = savedGroups("foldedGroups", []).filter((item) => item !== folder);
+    localStorage.setItem("foldedGroups", JSON.stringify(open ? [...folded, folder] : folded));
+    renderThreads();
+    if (!event.detail) focus();
+  };
+  const removeIt = (event) => {
+    localStorage.setItem("removedGroups", JSON.stringify(removeGroup(conversations, savedGroups("removedGroups", {}), folder, now())));
+    renderThreads();
+    if (!event?.detail) find(".thread, .group-label")?.focus();
+  };
+  const remove = node("button", "icon-button", icon("close"));
+  remove.type = "button";
+  setLabel(remove, t("Remove group. Its threads go back to the list and keep their folder."));
+  remove.onclick = removeIt;
+  heading.append(remove);
+  const menu = (event) => openMenu(event, button, [{ icon: "close", label: t("Remove group"), note: t("Threads stay"), run: removeIt }], focus);
+  heading.addEventListener("contextmenu", menu);
+  if (apple) heading.addEventListener("keydown", (event) => { if (event.shiftKey && event.key === "F10") menu(event); });
+  return heading;
 }
 
 /** What the last search found in messages. The pages have only the titles. */
@@ -601,7 +816,7 @@ function renderThreads() {
   const next = new Map();
   const row = (thread, hit) => {
     const running = reply(thread.id) && (reply(thread.id).question ? "asks" : "runs");
-    const key = JSON.stringify([thread, hit, threadModel(thread), thread.id === active, running, asleep(thread), today]);
+    const key = JSON.stringify([thread, hit, threadModel(thread), thread.id === active, running, queueOf(thread.id)?.messages.length, asleep(thread), today]);
     const old = rows.get(thread.id);
     const item = old?.key === key ? old : { key, node: threadRow(thread, hit) };
     next.set(thread.id, item);
@@ -611,6 +826,10 @@ function renderThreads() {
   const byFolder = new Map(folders.list.map(({ id }) => [id, []]));
   let count = 0;
   const snoozed = [];
+  const removed = savedGroups("removedGroups", {});
+  const folded = savedGroups("foldedGroups", []);
+  const withGroup = shownGroups(conversations, removed);
+  const projects = new Map();
   for (const thread of [...conversations].sort((a, b) => usedAt(b) - usedAt(a))) {
     if (imagesOnly && !thread.imageCount) continue;
     const hit = query ? found.hits.get(thread.id) : undefined;
@@ -622,6 +841,13 @@ function renderThreads() {
     }
     if (byFolder.has(thread.folderId)) {
       byFolder.get(thread.folderId).push([thread, hit]);
+      continue;
+    }
+    // A folder that the user made comes before the group of the folder on the disk.
+    const project = thread.project?.folder;
+    if (!thread.pinned && withGroup.has(project)) {
+      if (!projects.has(project)) projects.set(project, []);
+      projects.get(project).push([thread, hit]);
       continue;
     }
     const days = daysAgo(usedAt(thread));
@@ -636,15 +862,19 @@ function renderThreads() {
   };
   let room = limit;
   let hidden = 0;
-  function appendDays(label, threads) {
+  function appendRoom(threads) {
     const shown = threads.slice(0, room);
     room -= shown.length;
     hidden += threads.length - shown.length;
-    if (!shown.length) return;
+    appendRows(shown);
+  }
+  function appendDays(label, threads) {
+    if (!threads.length) return;
+    if (!room) return void (hidden += threads.length);
     const heading = node("div", "group-label", label);
     heading.dataset.key = "day-" + label;
     items.push(heading);
-    appendRows(shown);
+    appendRoom(threads);
   }
   appendDays(t("Pinned"), listed.get(t("Pinned")));
   const filter = JSON.stringify([query, imagesOnly]);
@@ -653,7 +883,7 @@ function renderThreads() {
     const threads = byFolder.get(folder.id);
     if ((query || imagesOnly) && !threads.length) continue;
     const open = folders.isOpen(folder.id);
-    items.push(folders.heading(folder, threads.length, open));
+    items.push(folders.heading(folder, threads.length, open, open ? undefined : stateOf(threads)));
     if (!open) continue;
     // Keep a folder's pins at its top without duplicating them among global pins.
     threads.sort(([a], [b]) => Number(b.pinned) - Number(a.pinned));
@@ -663,6 +893,12 @@ function renderThreads() {
       more.dataset.key = "more-" + folder.id;
       items.push(more);
     }
+  }
+  const names = folderLabels([...projects.keys()]);
+  for (const [project, threads] of projects) {
+    const open = !!query || imagesOnly || !folded.includes(project);
+    items.push(projectHeading(project, names.get(project), threads, open));
+    if (open) appendRoom(threads);
   }
   for (const [label] of groups) appendDays(label, listed.get(label));
   if (hidden) items.push(moreRows(hidden));
@@ -724,14 +960,38 @@ function confirmRemoval(title, note, remove) {
   deleteDialog.showModal();
 }
 
-function confirmDelete(thread) {
-  const { title, imageCount: count } = thread;
-  const note = count
+/** A worktree with work that exists nowhere else always stays. */
+function showWorktrees(worktrees) {
+  const list = (saved) => worktrees.filter((item) => item.saved === saved).map(({ path }) => path).join("\n");
+  const [clean, kept] = [list(true), list(false)];
+  const box = find("#clean-worktrees");
+  box.hidden = !clean;
+  box.querySelector("input").checked = false;
+  box.querySelector("span").textContent = t("Also remove its worktree {path}. The branch stays, and files that Git ignores are deleted.", { path: clean });
+  find("#kept-worktrees").hidden = !kept;
+  find("#kept-worktrees").textContent = t("Its worktree has work that is saved nowhere else, so it stays in {path}", { path: kept });
+  ascThemes.guard(worktrees.length > 0, "delete");
+}
+deleteDialog.addEventListener("close", () => {
+  // The same window also asks about a folder, which has no worktrees.
+  find("#clean-worktrees").hidden = find("#kept-worktrees").hidden = true;
+  ascThemes.guard(false, "delete");
+});
+
+async function confirmDelete(thread) {
+  const worktrees = thread.project ? await ask("thread_worktrees", { id: thread.id }).catch((error) => (showError(error), [])) : [];
+  if (deleteDialog.open) return;
+  showWorktrees(worktrees);
+  const { title, imageCount: count, fileCount } = thread;
+  const note = fileCount
+    ? t("“{title}” with its screenshots and files will be removed from this computer. You cannot undo this.", { title })
+    : count
     ? t("“{title}” and its {count} screenshots will be removed from this computer. You cannot undo this.", { title, count })
     : t("“{title}” will be removed from this computer. You cannot undo this.", { title });
   confirmRemoval(t("Delete thread?"), note, async () => {
+    const cleanWorktrees = find("#clean-worktrees input").checked;
     try {
-      await ask("delete_thread", { id: thread.id });
+      await ask("delete_thread", { id: thread.id, ...(cleanWorktrees && { cleanWorktrees }) });
     } catch (error) {
       showError(error);
     }
@@ -751,9 +1011,9 @@ function duration(milliseconds) {
   return seconds < 60 ? `${seconds.toFixed(seconds < 10 ? 1 : 0)}s` : `${Math.floor(seconds / 60)}m ${Math.round(seconds % 60)}s`;
 }
 
-function replyDetails(message) {
+function replyDetails(message, index) {
   const { model, usage } = message;
-  const details = node("footer", "message-details", copyButton(() => message.text, t("Copy reply")));
+  const details = node("footer", "message-details", copyButton(() => message.text, t("Copy reply")), ...readButton(active, index, message.text));
   if (model) {
     const label = node("span", "", modelName(currentProvider(), model));
     label.dataset.model = model;
@@ -774,7 +1034,7 @@ function replyDetails(message) {
   return details;
 }
 
-function bubble(message) {
+function bubble(message, index) {
   const user = message.role === "user";
   const item = node("article", `message ${user ? "user" : "assistant"}`);
   item.setAttribute("aria-label", user ? t("You") : providerName(currentProvider()));
@@ -791,16 +1051,19 @@ function bubble(message) {
     return image;
   });
   if (pictures?.length) item.append(node("div", "message-images", ...pictures));
+  if (message.files?.length) item.append(fileList(message.files));
   if (user) {
     const { quote, text } = splitQuote(message.text);
     if (quote) item.append(node("blockquote", "quoted", quote));
     if (text) item.append(node("div", "message-text", text));
+    item.append(questionActions(active, index, message, canAct));
   } else {
+    if (message.notice) item.append(node("p", "muted small", autoNotice(message.notice)));
     if (message.answers?.length) item.append(answeredList(message.answers));
     if (message.steps?.length) item.append(stepList(message.steps, message.live));
     const idle = message.live && message.question;
     item.append(node("div", "message-text markdown", ...(message.text ? markdown(message.text) : idle || message.failed ? [] : [waiting()])));
-    if (!message.live) item.append(replyDetails(message));
+    if (!message.live) item.append(replyDetails(message, index));
   }
   if (message.failed) item.append(node("p", "failed small", user ? t("No reply. Send the question again to retry.") : message.steps?.length ? t("This reply did not finish. Changes that were already made stay.") : t("This reply did not finish.")));
   return item;
@@ -839,6 +1102,8 @@ messages.addEventListener("wheel", (event) => {
 const keepEnd = new ResizeObserver(() => { if (atEnd && transcript.children.length && !find(".found")) toBottom(); });
 keepEnd.observe(messages);
 keepEnd.observe(transcript);
+keepEnd.observe(find("#queue"));
+keepEnd.observe(find("#limit"));
 
 function renderMessages() {
   if (unread()) return;
@@ -852,14 +1117,16 @@ function renderMessages() {
   const same = drawn.id === active;
   const follow = !same || atEnd;
   const stored = savedMessages();
-  const growingReply = live && { role: "assistant", text: live.text, answers: live.answered, steps: live.steps, question: live.question, live: true };
+  const growingReply = live && { role: "assistant", text: live.text, answers: live.answered, steps: live.steps, notice: live.notice, question: live.question, live: true };
   const had = same ? drawn.items.filter((item) => !item.live).length : Infinity;
-  const items = (live ? [...stored, growingReply] : stored).map((message, index) => {
+  const items = [...stored, ...startingMessage(active, stored), ...(live ? [growingReply] : [])].map((message, index) => {
     // The text of a live reply arrives through drawStream.
-    const key = message.live ? JSON.stringify([message.answers, message.question]) : index + JSON.stringify(message);
-    const old = same && drawn.items.find((item) => item.key === key);
+    const editor = message.role === "user" && !live && editorOf(active, index, message);
+    if (editor) return { key: editor, node: editor.node };
+    const key = message.live ? JSON.stringify([message.answers, message.question, message.notice]) : index + JSON.stringify(message);
+    const old = same && drawn.items.find((item) => item.key === key && (!message.live || item.live === live));
     if (old) return old;
-    const item = { key, live: message.live, node: bubble(message) };
+    const item = { key, live: message.live && live, node: bubble(message, index) };
     const steps = item.node.querySelector(".steps");
     if (steps && (message.live || index >= had)) steps.open = !!transcript.querySelector("#stream .steps")?.open;
     if (message.live) {
@@ -878,7 +1145,11 @@ function renderMessages() {
   while (transcript.children.length > items.length) transcript.lastChild.remove();
   if (!same && canMove()) transcript.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 140, easing: "ease" });
   drawn = { id: active, items };
+  transcript.classList.toggle("busy", isBusy());
+  updateEditing();
   drawSteps();
+  renderQueue(active, !!live?.question);
+  renderLimit(conversation, { running: !!live, resends: stored.at(-1)?.role === "user", queued: !!queueOf(active) });
   if (follow) toBottom();
   renderTimeline(active, stored);
 }
@@ -920,9 +1191,20 @@ async function refresh() {
   found = { query: "", hits: new Map() };
   keepMessages(read, thread, state.messages || []);
   canAct = !!state.canAct;
+  // The browser has no way to Asc for files, so it stays with images.
+  takeAccess(canAct);
   const seen = new Set(askedHere().map(({ question }) => question.id));
   single = !state.running;
+  const before = [...replies.values()].filter(({ sending }) => sending === undefined);
   takeReplies(replies, state);
+  // A reply that is about to go away must not be read on.
+  for (const { id, edit } of replies.values()) if (edit) stopReading(id, edit.index);
+  takeQueues(state);
+  takeLimits(state);
+  // `send` does this for a reply that it waits for.
+  const ended = before.filter((live) => asked.has(live.id) && replies.get(live.id) !== live);
+  if (ended.length) refreshProviders([...new Set(ended.map(({ id }) => conversations.find((thread) => thread.id === id)?.provider).filter(Boolean))]);
+  for (const id of asked) if (!reply(id) && !queueOf(id) && !limitOf(id)?.continuesAt) asked.delete(id);
   // Asc opens a closed window when a reply needs the user.
   if (!overlay && !opened && askedHere().length) active = askedHere()[0].id;
   if (overlay && askedHere().some(({ question }) => !seen.has(question.id))) fold(false);
@@ -931,7 +1213,11 @@ async function refresh() {
   // The open thread can be deleted here or in the other window.
   const deleted = known.filter((id) => !currentIds().has(id));
   known = [...currentIds()];
-  for (const id of deleted) drafts.delete(id);
+  for (const id of deleted) {
+    dropDraft(id);
+    stopEditing(id);
+    stopReading(id);
+  }
   const closed = deleted.includes(active);
   if (closed) {
     leaveDictation();
@@ -947,6 +1233,7 @@ async function refresh() {
   if (revision === settingsRevision()) showSettings(state);
   renderAccounts();
   updateSend();
+  markRead();
   renderThreads();
   renderMessages();
   if (closed) updateComposer();
@@ -973,24 +1260,37 @@ async function addImage(file) {
   reader.readAsDataURL(file);
 }
 
+/** The browser takes one image at a time, as before. */
+function addAll(files) {
+  if (canAttach()) void addFiles(files);
+  else if (files.length) void addImage(files[0]);
+}
+
 async function takeCapture() {
   const capture = await ask("take_capture");
   const requested = overlay && await ask("overlay_requested");
+  const start = overlay && await ask("take_handoff");
   if (capture) {
     closeMenu();
     for (const modal of document.querySelectorAll("dialog[open]")) modal.close();
     closeSettings();
     if (!capture.add) {
       choose(pending);
-      draft().images = [];
+      discardFiles(draft());
+      Object.assign(draft(), { images: [], files: [] });
     }
     showError();
     attach(capture.image);
     updateComposer();
     prompt.focus();
   }
+  if (start) {
+    closeMenu();
+    for (const modal of document.querySelectorAll("dialog[open]")) modal.close();
+    startIn(start);
+  }
   if (requested) {
-    if (!capture && !reply()?.question && askedHere().length) choose(askedHere()[0].id);
+    if (!capture && !start && !reply()?.question && askedHere().length) choose(askedHere()[0].id);
     syncLook();
     useGlass();
     fold(false);
@@ -1006,8 +1306,13 @@ async function takeHandoff() {
   if (!handoff) return;
   if (handoff.settings) return openSettings(handoff.settings);
   await refresh();
-  const id = conversations.some((thread) => thread.id === handoff.id) ? handoff.id : pending;
-  if (handoff.draft.text || handoff.draft.quote || handoff.draft.images.length) drafts.set(id, { ...handoff.draft, picked: Date.now() });
+  const { text, quote, images, files, project } = handoff.draft;
+  const known = conversations.some((thread) => thread.id === handoff.id);
+  const id = known || project ? handoff.id : pending;
+  if (text || quote || images.length || files.length || (project && !known)) {
+    dropDraft(id);
+    drafts.set(id, { ...handoff.draft, picked: Date.now() });
+  }
   choose(id);
 }
 
@@ -1021,21 +1326,26 @@ function takeError() {
 
 async function send(event) {
   event.preventDefault();
-  if (dictating() && !reply()) {
+  if (dictating() && (!reply() || canQueue())) {
     const target = active;
     await finishDictation();
     if (active !== target) return;
   }
   const current = draft();
-  if (reply() || !ready(currentProvider()) || (!current.text.trim() && !current.images.length)) return;
+  if ((reply() && !canQueue()) || !ready(currentProvider()) || adding(active) || (!current.text.trim() && !current.images.length && !current.files.length)) return;
   const id = active;
-  const { text, images, quote } = current;
+  const { text, images, files, quote } = current;
+  const fileIds = files.map((file) => file.id);
   const key = currentProvider();
-  const { model, effort, picked } = current;
+  const { model, effort, picked, project } = current;
+  const folder = newFolder();
   const access = accessOf();
-  drafts.set(id, { text: "", images: [], provider: key, model, effort, picked, access });
+  drafts.set(id, { text: "", images: [], files: [], provider: key, model, effort, picked, access, project });
   showError();
-  replies.set(id, { id, text: "", answered: [], steps: [], sending: true });
+  asked.add(id);
+  // While a reply runs, Asc puts the message in the queue. This page then has no reply of its own.
+  const live = reply() ? null : { id, text: "", answered: [], steps: [], sending: true };
+  if (live) replies.set(id, live);
   // Another thread can start before Asc has saved this one.
   if (id === pending) renewPending();
   updateComposer();
@@ -1043,29 +1353,72 @@ async function send(event) {
   toBottom();
 
   try {
-    await ask("send_message", { conversationId: id, request: { provider: key, text: withQuote(quote, text), images, model, effort, ...(canAct && { access }) } });
+    await ask("send_message", { conversationId: id, request: { provider: key, text: withQuote(quote, text), images, ...(fileIds.length && { files: fileIds }), model, effort, ...(canAct && { access }), ...(folder && { project: startOf(folder, text) }) } });
   } catch (error) {
     await refresh().catch(() => {});
     const thread = conversations.find((entry) => entry.id === id);
-    const kept = thread?.failed;
-    if (!kept && !draft(id).text && !draft(id).images.length) {
-      Object.assign(draft(id), { text, images, quote });
-    }
-    if (!thread) {
+    // The thread shows a question that failed, but not one that never got into it.
+    const last = thread?.failed && (await ask("read_thread", { id }).catch(() => [])).findLast(({ role }) => role === "user");
+    const kept = last && last.text === withQuote(quote, text).trim() && String((last.files || []).map((file) => file.id)) === String(fileIds);
+    if (!kept) Object.assign(draft(id), joinMessages({ text, images, files, quote }, draft(id)));
+    // One with a folder keeps its place, or the next new thread would get the folder.
+    if (!thread && !project) {
       const next = draft(pending);
-      if (next.text || next.images.length) unsent.push(id);
+      if (next.text || next.images.length || next.files.length) unsent.push(id);
       else {
         const waits = active === pending;
         pending = id;
         if (waits) choose(id);
       }
     }
-    if (active === id || !thread) showError(error);
+    if ((active === id && !explains(id)) || !thread) showError(error);
   } finally {
-    replies.delete(id);
+    await sent(id, live, key);
+  }
+}
+
+/** A message was answered, joined the queue or failed. */
+async function sent(id, live, key) {
+  // The next message of the queue may already have a reply, so the snapshot decides.
+  if (live) {
+    live.sending = false;
     refreshProviders([key]);
-    if (active === id) updateComposer();
-    await refresh().catch(showError);
+  }
+  asked.add(id);
+  if (active === id) updateComposer();
+  await refresh().catch((error) => {
+    if (live && reply(id) === live) replies.delete(id);
+    showError(error);
+  });
+}
+
+/** Sends an edited question. Asc keeps the old messages until the model answers it. */
+async function askAgain(id, editor, { text, imageIds, files }) {
+  const { index, message } = editor;
+  const place = { index, id: message.id ?? null, count: saved.messages.length, imageIds, files: files.map((file) => file.id) };
+  const { model, effort } = draft(id);
+  const key = currentProvider();
+  const live = { id, text: "", answered: [], steps: [], sending: true, edit: { index, question: { role: "user", text, imageIds, files } } };
+  showError();
+  asked.add(id);
+  replies.set(id, live);
+  stopReading(id, index);
+  updateSend();
+  renderThreads();
+  renderMessages();
+  toBottom();
+  prompt.focus();
+  try {
+    await ask("edit_message", { conversationId: id, place, text, model, effort });
+  } catch (error) {
+    const now = await ask("read_thread", { id }).catch(() => []);
+    const accepted = now[index]?.role === "user" && now[index].id && now[index].id !== message.id;
+    live.edit = accepted ? live.edit : undefined;
+    await refresh().catch(() => {});
+    if (!accepted) reopen(id, editor);
+    if (active === id && !(accepted && explains(id))) showError(error);
+  } finally {
+    await sent(id, live, key);
   }
 }
 
@@ -1080,7 +1433,7 @@ document.addEventListener("keydown", (event) => {
     if (document.querySelector("[popover]:popover-open, dialog[open]")) return;
     if (!shell.classList.contains("collapsed")) return setSidebar(false);
     // A reply to this window stays in sight as a small bar.
-    return reply()?.sending && !folded() ? fold(true) : void hide();
+    return reply() && asked.has(active) && !folded() ? fold(true) : void hide();
   }
   // Escape closes only the dialog or the screenshot that covers the settings.
   if (event.key === "Escape" && document.querySelector("dialog[open]")) return;
@@ -1091,6 +1444,7 @@ document.addEventListener("keydown", (event) => {
     case "d": if (find("#dictate").hidden || !prompt.offsetParent) return; toggleDictation(); break;
     case "n": find("#new").click(); break;
     case "w": if (!overlay) return; void hide(); break;
+    case "j": if (!hasSide || settingsOpen() || !currentThread()) return; toggleSide(); break;
     case ",": settingsOpen() ? closeSettings() : openSettings(); break;
     default: return;
   }
@@ -1112,8 +1466,7 @@ search.addEventListener("keydown", (event) => {
 find("#cancel").addEventListener("click", stopReply);
 for (const button of ["#attach", "#empty-attach"]) find(button).addEventListener("click", () => find("#file").click());
 find("#file").addEventListener("change", (event) => {
-  const [file] = event.target.files;
-  if (file) void addImage(file);
+  addAll([...event.target.files]);
   event.target.value = "";
 });
 search.addEventListener("input", () => {
@@ -1133,11 +1486,13 @@ prompt.addEventListener("keydown", (event) => {
   }
 });
 document.addEventListener("paste", (event) => {
-  if (document.querySelector("dialog[open]") || settingsOpen() || event.target === search) return;
-  const file = [...(event.clipboardData?.items || [])].find((item) => item.type.startsWith("image/"))?.getAsFile();
-  if (file) {
+  if (document.querySelector("dialog[open]") || settingsOpen() || event.target === search || event.target.closest?.(".editing, #side")) return;
+  const image = [...(event.clipboardData?.items || [])].find((item) => item.type.startsWith("image/"))?.getAsFile();
+  const files = canAttach() ? [...(event.clipboardData?.files || [])] : [];
+  if (!files.length && image) files.push(image);
+  if (files.length) {
     event.preventDefault();
-    void addImage(file);
+    addAll(files);
   }
 });
 
@@ -1152,10 +1507,13 @@ if (overlay) {
   find("#fold").onclick = () => fold(true);
   find("#unfold").onclick = () => {
     fold(false);
+    lookAgain();
     prompt.focus();
   };
   for (const button of document.querySelectorAll("[data-hide]")) button.onclick = () => hide().catch(showError);
   find("#open-app").onclick = async () => {
+    // The file would come to a draft that is no longer here.
+    if (adding(active)) return;
     leaveDictation();
     try {
       await handOff({ id: active, draft: draft() });
@@ -1166,6 +1524,15 @@ if (overlay) {
     }
   };
   setLabel(find("#recapture"), t("Add another region to this thread"));
+  // The next chat in this card is an ordinary one again.
+  await event.listen("asc:hidden", ({ payload }) => {
+    if (payload !== nativeWindow.label || currentThread() || reply() || !draft().project) return;
+    const { text, quote, images, files } = draft();
+    const next = draft(pending);
+    if (!next.text && !next.images.length && !next.files.length) Object.assign(next, { text, quote, images, files });
+    drafts.delete(active);
+    choose(pending);
+  });
 }
 
 let drawing = 0;
@@ -1206,8 +1573,17 @@ document.addEventListener("open-thread", ({ detail: { id, index } }) => choose(i
 document.addEventListener("language-changed", () => startAgain("general"));
 
 await setupDictation(showError);
+await setupReading(leaveDictation, showError);
+/** The reply that an event belongs to. One that this page does not know yet comes with a snapshot. */
+function replyOf({ conversationId, run }) {
+  const live = reply(conversationId);
+  if (!live) return;
+  live.run ??= run;
+  if (live.run === run) return live;
+  void refresh().catch(showError);
+}
 await event.listen("asc:delta", ({ payload }) => {
-  const live = reply(payload.conversationId);
+  const live = replyOf(payload);
   if (!live) return;
   live.text += payload.text;
   if (active === payload.conversationId) {
@@ -1215,7 +1591,7 @@ await event.listen("asc:delta", ({ payload }) => {
   }
 });
 await event.listen("asc:step", ({ payload }) => {
-  const live = reply(payload.conversationId);
+  const live = replyOf(payload);
   if (!live) return;
   // One got lost while this page was opening.
   if (payload.index > live.steps.length) return void refresh().catch(showError);
@@ -1224,6 +1600,11 @@ await event.listen("asc:step", ({ payload }) => {
   const follow = atEnd;
   drawSteps();
   if (follow) toBottom();
+});
+// Nobody waits for the reply to a queued message, so its error comes this way.
+await event.listen("asc:reply-failed", async ({ payload: { conversationId, error } }) => {
+  await refresh().catch(showError);
+  if (conversationId === active && !explains(conversationId)) showError(error);
 });
 await event.listen("asc:conversations-changed", () => refresh().catch(showError));
 await event.listen("asc:capture-ready", () => takeCapture().catch(showError));

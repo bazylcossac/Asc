@@ -66,7 +66,7 @@ Gdy w Chrome lub Edge nie ma wtyczki, nad czatem wisi ostrzeżenie z przyciskiem
 
 ### Dane i ustawienia
 
-Wątki i zrzuty pozostają na komputerze i nie trafiają na serwer Asc. Dyktowanie, skrót globalny, autostart, ikona aplikacji, aktualizacje i instalacja CLI są dostępne tylko w Asc Desktop. Skopiowana odpowiedź zawiera znaczniki zamiast prywatnych wartości. Konto i sesje są pod `/dashboard/settings`.
+Wątki i zrzuty pozostają na komputerze i nie trafiają na serwer Asc. Dashboard nie pokazuje, w jakich folderach pracują wątki, i nie usunie wątku, którego [worktree](../desktop/README.md#foldery-i-git) istnieje. Dyktowanie, skrót globalny, autostart, ikona aplikacji, aktualizacje i instalacja CLI są dostępne tylko w Asc Desktop. Skopiowana odpowiedź zawiera znaczniki zamiast prywatnych wartości. Odpowiedzi można [czytać na głos](../desktop/README.md#czytanie-na-głos), gdy przeglądarka ma głos działający na komputerze. Głosy online, na przykład głosy Google w Chrome, są pomijane, bo wysyłają tekst na serwer. Konto i sesje są pod `/dashboard/settings`.
 
 **Settings → Appearance → Picture** zmienia sam obrazek, bez kolorów motywu. Wybór zostaje w tej przeglądarce i nie zmienia ikony Asc Desktop. Wybranie motywu przywraca jego obrazek.
 

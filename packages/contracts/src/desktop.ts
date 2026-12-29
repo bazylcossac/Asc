@@ -140,6 +140,7 @@ export const DASHBOARD_COMMANDS = [
   "search_threads",
   "read_image",
   "edit_thread",
+  "mark_read",
   "delete_thread",
   "provider_status",
   "sign_in",

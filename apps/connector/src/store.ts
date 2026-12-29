@@ -28,6 +28,8 @@ export interface Thread {
   effort: string | null;
   updatedAt: number;
   snoozedUntil: number | null;
+  /** The last reply ended and the user has not looked at the thread since. */
+  unread?: boolean;
   /** The session of Claude Code or Codex. */
   session?: string;
   messages: Message[];

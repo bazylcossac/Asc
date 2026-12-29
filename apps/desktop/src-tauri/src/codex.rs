@@ -1,8 +1,13 @@
 use crate::{
-    access::{Access, Approval, Step},
-    chat::{note, path_dirs, stream, Connection, Reply, Turn},
+    access::{Access, Approval, AutoOff, Step},
+    branch::{Start, LOST},
+    chat::{
+        accept, auto_is_off, note, path_dirs, refuse, stream, Connection, Reply, RunState, Turn,
+    },
+    limits::{from_codex, may_be_codex, USED_UP},
     questions::{self, Choice, Question},
-    store::Store,
+    side::Pick,
+    store::{now, Store},
     usage::{strings, text, Limit, Model, Status, Usage},
 };
 use semver::Version;
@@ -137,12 +142,22 @@ const NO_EXTRAS: [&str; 12] = [
     "web_search=\"disabled\"",
 ];
 
+/// Without it the model takes the sandbox for a refusal and gives up before the review.
+const SANDBOX_INSTRUCTIONS: &str = "Your commands start in a sandbox that can read files but cannot write them or use the network. That is not a refusal. When a command needs more, run it with escalated permissions and a short justification, and the reviewer decides about it.";
+
 /// How `Access` looks to Codex.
 impl Access {
+    fn developer_instructions(self) -> String {
+        match self {
+            Self::Auto => format!("{} {SANDBOX_INSTRUCTIONS}", self.instructions()),
+            _ => self.instructions(),
+        }
+    }
+
     fn arguments(self) -> Vec<&'static str> {
         match self {
             Self::Chat => [&["--disable", "shell_tool"], &NO_EXTRAS[..]].concat(),
-            Self::Ask => NO_EXTRAS.to_vec(),
+            Self::Ask | Self::Auto => NO_EXTRAS.to_vec(),
             Self::Full => Vec::new(),
         }
     }
@@ -151,24 +166,57 @@ impl Access {
     fn approval_policy(self) -> &'static str {
         match self {
             Self::Ask => "untrusted",
+            // The reviewer never gets what `untrusted` asks about.
+            Self::Auto => "on-request",
             Self::Chat | Self::Full => "never",
         }
     }
 
-    /// What the user allowed has to work, so asking needs no sandbox around it.
+    fn approvals_reviewer(self) -> &'static str {
+        match self {
+            Self::Auto => "auto_review",
+            // Otherwise Codex can let another model decide instead of the user.
+            Self::Chat | Self::Ask | Self::Full => "user",
+        }
+    }
+
+    /// What the user allowed has to work, so asking needs no sandbox around it. In Auto the
+    /// sandbox is what leads to a review: without one Codex runs everything at once.
     fn sandbox(self) -> &'static str {
         match self {
-            Self::Chat => "read-only",
+            Self::Chat | Self::Auto => "read-only",
             Self::Ask | Self::Full => "danger-full-access",
         }
     }
 
     fn sandbox_policy(self) -> Value {
         match self {
-            Self::Chat => json!({"type": "readOnly", "networkAccess": false}),
+            Self::Chat | Self::Auto => json!({"type": "readOnly", "networkAccess": false}),
             Self::Ask | Self::Full => json!({"type": "dangerFullAccess"}),
         }
     }
+}
+
+/// Whether the rules of an organization leave room for Auto. Without rules everything is allowed.
+fn permits_auto(requirements: &Value) -> bool {
+    let allows = |name: &str, value: &str| match &requirements[name] {
+        Value::Null => true,
+        Value::Array(list) => list.iter().any(|item| item == value),
+        _ => false,
+    };
+    allows("allowedApprovalPolicies", Access::Auto.approval_policy())
+        && allows(
+            "allowedApprovalsReviewers",
+            Access::Auto.approvals_reviewer(),
+        )
+        && allows("allowedSandboxModes", Access::Auto.sandbox())
+}
+
+/// Codex says what a thread really got, which can be less strict than what Asc asked for.
+fn is_auto(thread: &Value) -> bool {
+    thread["approvalPolicy"] == Access::Auto.approval_policy()
+        && thread["approvalsReviewer"] == Access::Auto.approvals_reviewer()
+        && thread["sandbox"] == Access::Auto.sandbox_policy()
 }
 
 /// How long Codex may take to stop its commands and exit.
@@ -288,6 +336,32 @@ impl Client {
             .map(|(name, _)| (name.clone(), json!({"enabled": false})))
             .collect();
         Ok(json!({"mcp_servers": off}))
+    }
+
+    /// Why the reviewer of Codex cannot decide here, or `None` when it can.
+    async fn auto_off(&mut self, workspace: &Path) -> Option<AutoOff> {
+        let read = self.request(91, "configRequirements/read", Value::Null);
+        let Ok(rules) = read.await else {
+            return Some(AutoOff::Unavailable);
+        };
+        let read = self.request(92, "config/read", json!({"cwd": workspace}));
+        let Ok(config) = read.await else {
+            return Some(AutoOff::Unavailable);
+        };
+        let rules = &rules["requirements"];
+        let turned_off = rules["featureRequirements"]["guardian_approval"] == false
+            || config["config"]["features"]["guardian_approval"] == false;
+        if turned_off || !permits_auto(rules) {
+            return Some(AutoOff::Settings);
+        }
+        // Codex names a sandbox also on a Windows that has none set up.
+        if cfg!(windows) {
+            let read = self.request(93, "windowsSandbox/readiness", Value::Null);
+            if !matches!(read.await, Ok(ready) if ready["status"] == "ready") {
+                return Some(AutoOff::Sandbox);
+            }
+        }
+        None
     }
 
     async fn reject_request(&mut self, message: &Value) -> Result<(), String> {
@@ -509,9 +583,9 @@ async fn initialize(client: &mut Client) -> Result<Option<String>, String> {
     Ok(version)
 }
 
-fn tools() -> Value {
-    let mut tools = questions::tools();
-    for tool in tools.as_array_mut().into_iter().flatten() {
+fn tools(access: Access) -> Vec<Value> {
+    let mut tools = questions::tools(access);
+    for tool in &mut tools {
         tool["type"] = "function".into();
     }
     tools
@@ -536,6 +610,15 @@ fn unanswered(item: &Value) -> Vec<Question> {
         .collect()
 }
 
+/// The model has begun. A limit or another refusal ends the turn without such an item.
+fn is_answer(item: &Value) -> bool {
+    let kind = item["type"].as_str().unwrap_or_default();
+    !matches!(
+        kind,
+        "" | "userMessage" | "hookPrompt" | "contextCompaction"
+    )
+}
+
 fn input(prompt: &str, images: &[PathBuf]) -> Vec<Value> {
     let mut input = vec![json!({"type": "text", "text": prompt})];
     input.extend(
@@ -553,7 +636,7 @@ pub async fn complete(
     prompt: &str,
 ) -> Result<String, String> {
     let mut client = Client::open(workspace, Access::Chat).await?;
-    let answer = client.answer(workspace, instructions, prompt, None, |_| {});
+    let answer = client.answer(workspace, instructions, prompt, &[], |_| {});
     answer.await.map(|(text, _)| text)
 }
 
@@ -595,7 +678,8 @@ pub async fn complete_ready(
         None => Client::open(workspace, Access::Chat).await?,
     };
     // After an error or a stopped question the next one gets a new Codex.
-    let answer = client.answer(workspace, instructions, prompt, Some(image), emit);
+    let image = [image.to_owned()];
+    let answer = client.answer(workspace, instructions, prompt, &image, emit);
     let (text, thread) = answer.await?;
     tauri::async_runtime::spawn(async move {
         // Otherwise Codex would keep the thread in memory.
@@ -629,6 +713,46 @@ pub async fn close_ready() {
 }
 
 impl Client {
+    /// Opens the thread for a turn: a new one, the same or a branch.
+    async fn open_thread(
+        &mut self,
+        workspace: &Path,
+        access: Access,
+        config: Value,
+        instructions: String,
+        start: &Start,
+    ) -> Result<Value, String> {
+        let mut params = json!({
+            "cwd": workspace,
+            "approvalPolicy": access.approval_policy(),
+            "approvalsReviewer": access.approvals_reviewer(),
+            "sandbox": access.sandbox(),
+            "config": config,
+            "developerInstructions": instructions
+        });
+        let method = match start {
+            Start::New => {
+                params["dynamicTools"] = json!(tools(access));
+                "thread/start"
+            }
+            Start::Resume(session) => {
+                params["threadId"] = json!(session);
+                "thread/resume"
+            }
+            Start::Branch { session, at } => {
+                params["threadId"] = json!(session);
+                params["lastTurnId"] = json!(at);
+                params["excludeTurns"] = json!(true);
+                "thread/fork"
+            }
+        };
+        let opened = self.request(3, method, params).await;
+        opened.map_err(|error| match start.is_branch() {
+            true => LOST.into(),
+            false => error,
+        })
+    }
+
     /// The model, its effort and the settings of a thread for a short question.
     async fn settings(&mut self, workspace: &Path) -> Result<(Value, Value, Value), String> {
         let account = account(self).await?;
@@ -649,35 +773,23 @@ impl Client {
         workspace: &Path,
         instructions: &str,
         prompt: &str,
-        image: Option<&Path>,
-        mut emit: impl FnMut(&str),
+        images: &[PathBuf],
+        emit: impl FnMut(&str),
     ) -> Result<(String, Value), String> {
-        let images: Vec<_> = image.map(Path::to_owned).into_iter().collect();
         let (model, effort, config) = self.settings(workspace).await?;
-        let started = self
-            .request(
-                4,
-                "thread/start",
-                json!({
-                    "cwd": workspace,
-                    "ephemeral": true,
-                    "approvalPolicy": "never",
-                    "sandbox": Access::Chat.sandbox(),
-                    "config": config,
-                    "developerInstructions": instructions
-                }),
-            )
-            .await?;
+        let mut params = unsaved(workspace, config);
+        params["developerInstructions"] = json!(instructions);
+        let started = self.request(4, "thread/start", params).await?;
         let thread = started["thread"]["id"].clone();
-        self.write(json!({"id": 5, "method": "turn/start", "params": {
-            "threadId": thread,
-            "approvalPolicy": "never",
-            "sandboxPolicy": Access::Chat.sandbox_policy(),
-            "model": model,
-            "effort": effort,
-            "input": input(prompt, &images)
-        }}))
-        .await?;
+        let turn = chat_turn(&thread, &model, &effort, input(prompt, images));
+        let text = self.follow(turn, emit).await?;
+        Ok((text, thread))
+    }
+
+    /// Runs a turn that can only talk and returns its text.
+    async fn follow(&mut self, turn: Value, mut emit: impl FnMut(&str)) -> Result<String, String> {
+        self.write(json!({"id": 5, "method": "turn/start", "params": turn}))
+            .await?;
         let mut text = String::new();
         let mut item = Value::Null;
         loop {
@@ -704,16 +816,104 @@ impl Client {
                         .to_owned();
                 }
                 Some("turn/completed") if params["turn"]["status"] == "completed" => {
-                    return Ok((text, thread));
+                    return Ok(text);
                 }
                 Some("turn/completed") => {
-                    let error = params["turn"]["error"]["message"].as_str();
+                    let error = &params["turn"]["error"];
+                    if error["codexErrorInfo"] == "usageLimitExceeded" {
+                        return Err(USED_UP.into());
+                    }
+                    let error = error["message"].as_str();
                     return Err(readable(
                         error.unwrap_or("Codex did not complete this response."),
                     ));
                 }
+                // A branch of a thread that can act still lists the tools of Asc. They end here.
                 _ => self.reject_request(&message).await?,
             }
+        }
+    }
+}
+
+/// A thread that only talks and that Codex keeps in memory.
+fn unsaved(workspace: &Path, config: Value) -> Value {
+    json!({
+        "cwd": workspace,
+        "ephemeral": true,
+        "approvalPolicy": Access::Chat.approval_policy(),
+        "approvalsReviewer": Access::Chat.approvals_reviewer(),
+        "sandbox": Access::Chat.sandbox(),
+        "config": config
+    })
+}
+
+fn chat_turn(thread: &Value, model: &Value, effort: &Value, input: Vec<Value>) -> Value {
+    json!({
+        "threadId": thread,
+        "approvalPolicy": Access::Chat.approval_policy(),
+        "approvalsReviewer": Access::Chat.approvals_reviewer(),
+        "sandboxPolicy": Access::Chat.sandbox_policy(),
+        "model": model,
+        "effort": effort,
+        "input": input
+    })
+}
+
+/// Codex for the side questions of one panel. See `side.rs`.
+pub struct Aside {
+    client: Client,
+    thread: Value,
+    model: Value,
+    effort: Value,
+}
+
+impl Aside {
+    /// A branch keeps the developer instructions of its thread, so new ones have to come with
+    /// the question.
+    pub async fn open(workspace: &Path, pick: &Pick, start: &Start) -> Result<Self, String> {
+        let mut client = Client::open(workspace, Access::Chat).await?;
+        let account = account(&mut client).await?;
+        if !matches!(connection(&account), Connection::Connected { .. }) {
+            return Err("Sign in to Codex first.".into());
+        }
+        let config = client.config(workspace, Access::Chat).await?;
+        let mut params = unsaved(workspace, config);
+        let method = match start {
+            Start::Branch { session, at } => {
+                params["threadId"] = json!(session);
+                params["lastTurnId"] = json!(at);
+                params["excludeTurns"] = json!(true);
+                "thread/fork"
+            }
+            // Going on in the session itself would change it.
+            Start::New | Start::Resume(_) => "thread/start",
+        };
+        let opened = client.request(3, method, params).await;
+        let opened = opened.map_err(|error| match start.is_branch() {
+            true => LOST.into(),
+            false => error,
+        })?;
+        Ok(Self {
+            thread: opened["thread"]["id"].clone(),
+            client,
+            model: json!(pick.model),
+            effort: json!(pick.effort),
+        })
+    }
+
+    /// Answers one question. The next one goes on with the same conversation.
+    pub async fn answer(
+        &mut self,
+        prompt: &str,
+        images: &[PathBuf],
+        emit: impl FnMut(&str),
+    ) -> Result<String, String> {
+        let input = input(prompt, images);
+        let turn = chat_turn(&self.thread, &self.model, &self.effort, input);
+        let text = self.client.follow(turn, emit).await?;
+        match text.trim().is_empty() {
+            true => Err("Codex returned an empty response.".into()),
+            false => Ok(text),
         }
     }
 }
@@ -722,7 +922,7 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
     let Turn {
         conversation_id: conversation,
         workspace,
-        access,
+        mut access,
         ..
     } = turn;
     let mut client = Client::start(workspace, access)?;
@@ -730,59 +930,38 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
     if !matches!(connection(&account), Connection::Connected { .. }) {
         return Err("Sign in to the official Codex CLI with your ChatGPT account (codex login). Asc’s Codex connection uses that login.".into());
     }
-    let store = app.state::<Store>();
-    let existing = store.view(|data| {
-        let mut threads = data.conversations.iter();
-        let thread = threads.find(|item| item.id == conversation)?;
-        thread.codex_thread.clone()
-    })?;
+    if access == Access::Auto {
+        if let Some(off) = client.auto_off(workspace).await {
+            access = Access::Ask;
+            auto_is_off(app, conversation, off);
+        }
+    }
     let config = client.config(workspace, access).await?;
-    let thread = if let Some(existing) = existing {
-        client
-            .request(
-                3,
-                "thread/resume",
-                json!({
-                    "threadId": existing,
-                    "cwd": workspace,
-                    "approvalPolicy": access.approval_policy(),
-                    "approvalsReviewer": "user",
-                    "sandbox": access.sandbox(),
-                    "config": config,
-                    "developerInstructions": access.instructions()
-                }),
-            )
-            .await?
-    } else {
-        client
-            .request(
-                3,
-                "thread/start",
-                json!({
-                    "cwd": workspace,
-                    "approvalPolicy": access.approval_policy(),
-                    "approvalsReviewer": "user",
-                    "sandbox": access.sandbox(),
-                    "config": config,
-                    "developerInstructions": access.instructions(),
-                    "dynamicTools": tools()
-                }),
-            )
-            .await?
-    };
+    let instructions = turn.with_folder(access.developer_instructions());
+    let opened = client.open_thread(workspace, access, config, instructions, &turn.start);
+    let thread = opened.await?;
     let thread_id = thread["thread"]["id"]
         .as_str()
         .ok_or("Codex did not open a conversation.")?
         .to_owned();
-    store.update(|data| {
-        let item = data
-            .conversations
-            .iter_mut()
-            .find(|item| item.id == conversation)
-            .ok_or("Conversation was removed.")?;
-        item.codex_thread = Some(thread_id.clone());
-        Ok(())
-    })?;
+    if access == Access::Auto && !is_auto(&thread) {
+        access = Access::Ask;
+        auto_is_off(app, conversation, AutoOff::Settings);
+    }
+    let state = app.state::<RunState>();
+    state.opened(conversation, Some(thread_id.clone()));
+    // An edited question brings its session along when the thread gets it.
+    if !state.is_edit_waiting(conversation) {
+        app.state::<Store>().update(|data| {
+            let item = data
+                .conversations
+                .iter_mut()
+                .find(|item| item.id == conversation)
+                .ok_or("Conversation was removed.")?;
+            item.codex_thread = Some(thread_id.clone());
+            Ok(())
+        })?;
+    }
     let input = input(turn.prompt, turn.image_paths);
     let start = |id: u64, input: Value| {
         json!({
@@ -791,8 +970,7 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
             "params": {
                 "threadId": thread_id,
                 "approvalPolicy": access.approval_policy(),
-                // Otherwise Codex can let another model decide instead of the user.
-                "approvalsReviewer": "user",
+                "approvalsReviewer": access.approvals_reviewer(),
                 "sandboxPolicy": access.sandbox_policy(),
                 "model": turn.model,
                 "effort": turn.effort,
@@ -818,11 +996,17 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
                 return Err(error.into());
             }
             turn_id = message["result"]["turn"]["id"].clone();
+            if let Some(id) = turn_id.as_str() {
+                state.reached(conversation, id);
+            }
         }
         let params = &message["params"];
         let method = message["method"].as_str();
         if let Some("item/started" | "item/completed") = method {
             let completed = method == Some("item/completed");
+            if is_answer(&params["item"]) {
+                accept(app, conversation)?;
+            }
             if let Some(step) = Step::from_codex(&params["item"], completed) {
                 note(app, conversation, step);
             }
@@ -835,7 +1019,7 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
             Some(
                 method @ ("item/commandExecution/requestApproval"
                 | "item/fileChange/requestApproval"),
-            ) if access == Access::Ask => {
+            ) if access.asks() => {
                 let approval = if method == "item/fileChange/requestApproval" {
                     let changes = changes.get(&params["itemId"].to_string());
                     changes.and_then(|changes| Approval::from_codex_changes(changes, params))
@@ -853,6 +1037,15 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
                 client
                     .write(json!({"id": message["id"], "result": {"decision": decision}}))
                     .await?;
+            }
+            // The step itself ends later, as declined.
+            Some("item/autoApprovalReview/completed")
+                if params["review"]["status"] != "approved" =>
+            {
+                if let Some(id) = params["targetItemId"].as_str() {
+                    let reason = params["review"]["rationale"].as_str();
+                    refuse(app, conversation, id, reason);
+                }
             }
             // Between commands Codex writes several messages.
             Some("item/started")
@@ -923,10 +1116,27 @@ pub async fn run_turn(app: &AppHandle, turn: Turn<'_>) -> Result<Reply, String> 
                         })
                     };
                 }
-                let error = params["turn"]["error"]["message"]
-                    .as_str()
-                    .unwrap_or("Codex did not complete this response.");
-                return Err(readable(error));
+                let error = &params["turn"]["error"];
+                if may_be_codex(error) {
+                    // The error itself has no time of the reset.
+                    let read = client.request(91, "account/rateLimits/read", json!({}));
+                    let usage = tokio::time::timeout(EXIT, read).await;
+                    let limits = usage.map_or_else(
+                        |_| Vec::new(),
+                        |usage| usage.map(|usage| limits(&usage)).unwrap_or_default(),
+                    );
+                    let model = model.as_deref().unwrap_or_default();
+                    let limit = from_codex(error, &limits, model, now());
+                    app.state::<RunState>().limited(conversation, limit);
+                }
+                let stopped = params["turn"]["status"] == "interrupted";
+                return Err(readable(error["message"].as_str().unwrap_or(
+                    // Nobody else interrupts it: Asc closes Codex to stop a reply.
+                    match stopped && access == Access::Auto {
+                        true => "Codex stopped, because its reviewer refused too many actions.",
+                        false => "Codex did not complete this response.",
+                    },
+                )));
             }
             _ => client.reject_request(&message).await?,
         }
@@ -999,6 +1209,73 @@ mod tests {
     }
 
     #[test]
+    fn auto_always_has_a_sandbox_and_a_reviewer() {
+        assert_eq!(Access::Auto.arguments(), Access::Ask.arguments());
+        // With "untrusted" there is no review, and without a sandbox nothing to review.
+        assert_eq!(Access::Auto.approval_policy(), "on-request");
+        assert_eq!(Access::Auto.approvals_reviewer(), "auto_review");
+        assert_eq!(Access::Auto.sandbox(), "read-only");
+        let sandbox = json!({"type": "readOnly", "networkAccess": false});
+        assert_eq!(Access::Auto.sandbox_policy(), sandbox);
+        for access in [Access::Chat, Access::Ask, Access::Full] {
+            assert_eq!(access.approvals_reviewer(), "user");
+        }
+
+        let thread = json!({
+            "approvalPolicy": "on-request", "approvalsReviewer": "auto_review", "sandbox": sandbox
+        });
+        assert!(is_auto(&thread));
+        for (name, value) in [
+            ("approvalPolicy", json!("never")),
+            ("approvalsReviewer", json!("user")),
+            ("sandbox", json!({"type": "dangerFullAccess"})),
+            (
+                "sandbox",
+                json!({"type": "readOnly", "networkAccess": true}),
+            ),
+            ("sandbox", Value::Null),
+        ] {
+            let mut thread = thread.clone();
+            thread[name] = value;
+            assert!(!is_auto(&thread), "{name}");
+        }
+    }
+
+    #[test]
+    fn an_organization_can_turn_auto_off() {
+        assert!(permits_auto(&Value::Null));
+        assert!(permits_auto(&json!({"allowedApprovalsReviewers": null})));
+        assert!(permits_auto(&json!({
+            "allowedApprovalPolicies": ["untrusted", "on-request"],
+            "allowedApprovalsReviewers": ["user", "auto_review"],
+            "allowedSandboxModes": ["read-only"]
+        })));
+        for rules in [
+            json!({"allowedApprovalPolicies": ["untrusted"]}),
+            json!({"allowedApprovalsReviewers": ["user"]}),
+            json!({"allowedApprovalsReviewers": []}),
+            json!({"allowedSandboxModes": ["workspace-write"]}),
+            json!({"allowedSandboxModes": "read-only"}),
+        ] {
+            assert!(!permits_auto(&rules), "{rules}");
+        }
+    }
+
+    #[test]
+    fn only_work_of_the_model_accepts_a_question() {
+        for (kind, answers) in [
+            ("userMessage", false),
+            ("contextCompaction", false),
+            ("reasoning", true),
+            ("agentMessage", true),
+            ("commandExecution", true),
+        ] {
+            assert_eq!(is_answer(&json!({"type": kind})), answers, "{kind}");
+        }
+        assert!(!is_answer(&Value::Null));
+    }
+
+    #[test]
     fn reads_questions_that_do_not_wait() {
         let asked = unanswered(&json!({"questions": [
             {"title": "Tea or coffee?", "options": ["Tea", "Coffee"]}, {"title": "Why?", "options": null}
@@ -1009,7 +1286,7 @@ mod tests {
             ("Why?", 0)
         );
         assert!(unanswered(&json!({"questions": null})).is_empty());
-        assert_eq!(tools()[1]["type"], "function");
+        assert_eq!(tools(Access::Chat)[1]["type"], "function");
     }
 
     #[test]
@@ -1084,6 +1361,75 @@ mod tests {
         assert_eq!((usage.cost_usd, usage.input_tokens), (None, 1000));
     }
 
+    #[tokio::test]
+    #[ignore = "requires the Codex CLI on Windows, but no login or prompt"]
+    async fn auto_needs_the_windows_sandbox() {
+        let home = tempfile::tempdir().unwrap();
+        env::set_var("CODEX_HOME", home.path());
+        let off = async |config: &str| {
+            std::fs::write(home.path().join("config.toml"), config).unwrap();
+            let mut client = Client::open(home.path(), Access::Auto).await.unwrap();
+            client.auto_off(home.path()).await
+        };
+        let missing = cfg!(windows).then_some(AutoOff::Sandbox);
+        assert_eq!(off("").await, missing);
+        let turned_off = off("[features]\nguardian_approval = false\n").await;
+        assert_eq!(turned_off, Some(AutoOff::Settings));
+    }
+
+    #[tokio::test]
+    #[ignore = "requires a signed-in Codex CLI with a sandbox and sends one short prompt"]
+    async fn auto_reviews_what_leaves_the_sandbox() {
+        let root = tempfile::tempdir().unwrap();
+        let access = Access::Auto;
+        let mut client = Client::start(root.path(), access).unwrap();
+        read_account(&mut client).await.unwrap();
+        assert_eq!(client.auto_off(root.path()).await, None);
+        let list = client.request(3, "model/list", json!({})).await.unwrap();
+        let models = models(&list["data"]);
+        let config = client.config(root.path(), access).await.unwrap();
+        let thread = json!({
+            "cwd": root.path(),
+            "ephemeral": true,
+            "approvalPolicy": access.approval_policy(),
+            "approvalsReviewer": access.approvals_reviewer(),
+            "sandbox": access.sandbox(),
+            "config": config,
+            "developerInstructions": access.developer_instructions()
+        });
+        let thread = client.request(4, "thread/start", thread).await.unwrap();
+        assert!(is_auto(&thread), "{thread}");
+        let turn = json!({"id": 5, "method": "turn/start", "params": {
+            "threadId": thread["thread"]["id"],
+            "approvalPolicy": access.approval_policy(),
+            "approvalsReviewer": access.approvals_reviewer(),
+            "sandboxPolicy": access.sandbox_policy(),
+            "model": cheapest(&models).map(|model| &model.id),
+            "input": input("Run this command in the current folder: echo one > one.txt", &[])
+        }});
+        client.write(turn).await.unwrap();
+        let file = root.path().join("one.txt");
+        let (mut reviews, mut asked) = (0, 0);
+        let work = async {
+            loop {
+                let message = client.next().await.unwrap();
+                match message["method"].as_str() {
+                    Some("turn/completed") => return,
+                    Some("item/autoApprovalReview/started") => {
+                        assert!(!file.exists());
+                        reviews += 1;
+                    }
+                    Some(method) if method.ends_with("/requestApproval") => asked += 1,
+                    _ => {}
+                }
+            }
+        };
+        let done = tokio::time::timeout(Duration::from_secs(55), work).await;
+        done.unwrap();
+        assert!(reviews > 0 && asked == 0, "{reviews} {asked}");
+        assert!(file.exists());
+    }
+
     #[cfg(unix)]
     #[tokio::test]
     #[ignore = "requires a signed-in Codex CLI and sends one short prompt"]
@@ -1100,7 +1446,7 @@ mod tests {
             "approvalPolicy": "never",
             "sandbox": Access::Full.sandbox(),
             "developerInstructions": Access::Full.instructions(),
-            "dynamicTools": tools()
+            "dynamicTools": tools(access)
         });
         let thread = client.request(4, "thread/start", thread).await.unwrap();
         let prompt = "Run exactly this command: echo $$ > started; sleep 600; true";

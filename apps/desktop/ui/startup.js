@@ -1,9 +1,9 @@
 // Runs before the first paint, so the window never opens in another theme, picture or size.
+ascThemes.start();
 const theme = localStorage.getItem("theme") || "dark";
-document.documentElement.dataset.theme = theme;
 // The same choice as in showScene() of appearance.js, which takes over once the modules run.
 const ownScene = localStorage.getItem("iconSceneTheme") !== theme;
-const scene = ownScene ? theme : localStorage.getItem("lastIcon") || localStorage.getItem("appIcon") || "meadow";
+const scene = ascThemes.scene || (ownScene ? theme : localStorage.getItem("lastIcon") || localStorage.getItem("appIcon") || "meadow");
 document.documentElement.dataset.scene = scene;
 document.documentElement.style.setProperty("--scene", `url("scenes/${scene}.webp")`);
 // The overlay is the same chat as a small card over other apps.

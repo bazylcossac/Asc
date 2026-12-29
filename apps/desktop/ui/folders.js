@@ -1,210 +1,61 @@
-import { t, told } from "./i18n.js";
-import { openMenu } from "./menu.js";
-import { hidePeek } from "./peek.js";
-import { icon, node } from "./providers.js";
+/** New threads and those that work in a folder. No part of the page is needed here, so the tests can use it. */
 
-const find = (selector) => document.querySelector(selector);
-const nav = find("#threads");
+const parts = (path) => path.split(/[\\/]+/).filter(Boolean);
+export const folderName = (path) => parts(path).at(-1) || path;
 
-export function setupFolders({ save, render, showError, confirm }) {
-  const collapsed = new Set();
-  const filtered = new Set();
-  let closed = collapsed;
-  const dialog = find("#folder-dialog");
-  const input = find("#folder-name");
-  const error = find("#folder-error");
-  const create = find("#new-folder");
-  let folders = [];
-
-  function nameFolder(folder, thread) {
-    find("#folder-title").textContent = folder ? t("Rename folder") : t("New folder");
-    input.value = folder?.name || "";
-    error.hidden = true;
-    dialog.showModal();
-    input.select();
-    find("#folder-form").onsubmit = async (event) => {
-      event.preventDefault();
-      const submit = event.currentTarget.querySelector("[type=submit]");
-      if (submit.disabled) return;
-      submit.disabled = true;
-      const name = input.value.trim();
-      try {
-        await save(folder ? { kind: "rename", id: folder.id, name } : { kind: "create", name, thread });
-        dialog.close();
-        const saved = folders.find((item) => item.name === name);
-        if (saved) headingOf(saved.id)?.scrollIntoView({ block: "nearest" });
-      } catch (reason) {
-        error.textContent = told(reason);
-        error.hidden = false;
-        input.select();
-      } finally {
-        submit.disabled = false;
-      }
-    };
-  }
-  create.onclick = () => nameFolder();
-  find("#dismiss-folder").onclick = () => dialog.close();
-
-  const headingOf = (id) => nav.querySelector(`.folder-row[data-folder="${id}"]`);
-  function move(thread, folder) {
-    collapsed.delete(folder);
-    filtered.delete(folder);
-    save({ kind: "move", thread, folder }).catch(showError);
-  }
-
-  function menu(thread) {
-    return {
-      icon: "folder", label: t("Move to folder"),
-      items: [
-        { icon: "folder-add", label: t("New folder"), run: () => nameFolder(null, thread.id) },
-        ...(thread.folderId ? [{ icon: "back", label: t("Remove from folder"), run: () => move(thread.id, null) }] : []),
-        ...(folders.length ? ["line"] : []),
-        ...folders.map(({ id, name }) => ({
-          label: name, checked: thread.folderId === id, run: () => move(thread.id, id),
-        })),
-      ],
-    };
-  }
-
-  function heading(folder, count, open) {
-    const { id, name } = folder;
-    const toggle = node("button", "folder-toggle", icon("next"), icon("folder"),
-      node("span", "", name), node("small", "", String(count)));
-    toggle.title = name;
-    toggle.setAttribute("aria-expanded", String(open));
-    toggle.onclick = (event) => {
-      if (open) closed.add(id);
-      else closed.delete(id);
-      render();
-      if (!event.detail) headingOf(id)?.querySelector("button").focus();
-    };
-    const options = node("button", "icon-button folder-options", icon("dots"));
-    options.title = t("Folder options");
-    options.setAttribute("aria-label", options.title);
-    options.setAttribute("aria-haspopup", "menu");
-    const row = node("div", "folder-row", toggle, options);
-    row.dataset.folder = id;
-    row.dataset.key = "folder-" + id;
-    options.onclick = row.oncontextmenu = (event) => {
-      openMenu(event, options, [
-        { icon: "rename", label: t("Rename…"), run: () => nameFolder(folder) },
-        { icon: "delete", label: t("Delete…"), danger: true, run: () =>
-          confirm(t("Delete folder?"), t("Threads in “{name}” will be kept.", { name }),
-            () => save({ kind: "delete", id }).catch(showError)) },
-      ], () => headingOf(id)?.querySelector(".folder-options").focus());
-    };
-    return row;
-  }
-
-  setupDrag(move, (thread) => nameFolder(null, thread));
-  return {
-    set(list) {
-      folders = list ?? [];
-      create.hidden = !list;
-    },
-    get list() { return folders; },
-    menu, heading,
-    filter(active) {
-      filtered.clear();
-      closed = active ? filtered : collapsed;
-    },
-    isOpen: (id) => !closed.has(id),
-  };
+/** A name for each folder. Two with the same name also get the folders above them that differ. */
+export function folderLabels(paths) {
+  const all = [...new Set(paths)];
+  const end = (path, count) => parts(path).slice(-count).join("/") || path;
+  return new Map(all.map((path) => {
+    const others = all.filter((other) => other !== path);
+    let count = 1;
+    while (count < parts(path).length && others.some((other) => end(other, count) === end(path, count))) count++;
+    return [path, end(path, count)];
+  }));
 }
 
-// A webview may take native drag events for file drops. Capture the pointer only
-// after it travels far enough to distinguish a drag from opening a conversation.
-function setupDrag(move, create) {
-  const label = find("#results-label");
-  const add = find("#new-folder");
-  let drag;
-  let frame;
-  let target;
+/**
+ * The folders that have a group in the list. `removed` has the time when the user took one away.
+ * It comes back when a thread chooses the folder after that.
+ */
+export function shownGroups(threads, removed) {
+  const used = threads.filter(({ project }) => project && !(project.since <= removed[project.folder]));
+  return new Set(used.map(({ project }) => project.folder));
+}
 
-  function track() {
-    const { x, y, preview, from } = drag;
-    const box = nav.getBoundingClientRect();
-    preview.style.left = Math.min(x + 12, innerWidth - preview.offsetWidth - 8) + "px";
-    preview.style.top = Math.min(y + 10, innerHeight - preview.offsetHeight - 8) + "px";
-    if (x >= box.left && x <= box.right && y >= box.top && y <= box.bottom) {
-      const speed = y < box.top + 32 ? -8 : y > box.bottom - 48 ? 8 : 0;
-      if (speed) nav.scrollTop += speed;
-    }
-    const over = document.elementFromPoint(x, y)?.closest("#new-folder, #results-label, [data-folder], .group-label");
-    let next = over;
-    if (over?.dataset.folder) {
-      if (over.dataset.folder === from) next = null;
-    } else if (over !== add && (!from || over?.dataset.key === "snoozed")) next = null;
-    if (next !== target) {
-      target?.classList.remove("drop-target");
-      target = next;
-      target?.classList.add("drop-target");
-    }
-  }
+/** Without the folders that no thread uses any more. */
+export function removeGroup(threads, removed, folder, now) {
+  const used = new Set(threads.map(({ project }) => project?.folder));
+  return Object.fromEntries([...Object.entries(removed).filter(([other]) => used.has(other)), [folder, Math.floor(now)]]);
+}
 
-  function follow() {
-    track();
-    frame = requestAnimationFrame(follow);
-  }
+const URGENT = ["running asks", "running", "running failed", "running done"];
+/** What a folded group says: the state of the thread that needs the user most. */
+export const groupState = (states) => states.filter(([kind]) => kind).sort(([a], [b]) => URGENT.indexOf(a) - URGENT.indexOf(b))[0];
 
-  function finish(event) {
-    if (!drag || (event?.pointerId != null && event.pointerId !== drag.pointer)) return;
-    const { pointer, preview, thread, row } = drag;
-    const drop = event?.type === "pointerup" && preview;
-    if (drop) {
-      drag.x = event.clientX;
-      drag.y = event.clientY;
-      track();
-    }
-    drag = null;
-    if (!preview) return;
-    cancelAnimationFrame(frame);
-    if (nav.hasPointerCapture(pointer)) nav.releasePointerCapture(pointer);
-    preview.remove();
-    row.classList.remove("drag-source");
-    label.classList.remove("drop-out");
-    const destination = target;
-    target?.classList.remove("drop-target");
-    target = null;
-    if (drop && destination === add) create(thread);
-    else if (drop && destination) move(thread, destination.dataset.folder || null);
-  }
+/** A branch named after the first words of the message, in letters that every system takes. */
+export function branchName(text) {
+  const plain = text.toLowerCase().replace(/ł/g, "l").replace(/ß/g, "ss").normalize("NFD").replace(/\p{M}/gu, "");
+  // Longer pieces are often keys or addresses.
+  const words = plain.split(/[^\p{L}\p{N}]+/u).filter((word) => /^[a-z]{2,14}$/.test(word));
+  return words.slice(0, 4).join("-") || "work";
+}
 
-  nav.addEventListener("dragstart", (event) => event.preventDefault());
-  nav.addEventListener("pointerdown", (event) => {
-    const button = event.target.closest(".thread");
-    if (drag || add.hidden || !button || event.button || !event.isPrimary) return;
-    const row = button.parentElement;
-    drag = { thread: button.dataset.id, row, from: row.dataset.folder, pointer: event.pointerId,
-      x: event.clientX, y: event.clientY };
-  });
-  document.addEventListener("pointermove", (event) => {
-    if (!drag || drag.pointer !== event.pointerId) return;
-    if (!(event.buttons & 1)) return finish();
-    if (!drag.preview) {
-      if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 6) return;
-      nav.setPointerCapture(drag.pointer);
-      hidePeek();
-      drag.row.classList.add("drag-source");
-      drag.preview = node("div", "drag-thread", icon("thread"), node("span", "", drag.row.querySelector(".thread-title").textContent));
-      document.body.append(drag.preview);
-      if (drag.from) {
-        label.dataset.drop = t("Remove from folder");
-        label.classList.add("drop-out");
-      }
-      frame = requestAnimationFrame(follow);
-    }
-    drag.x = event.clientX;
-    drag.y = event.clientY;
-  });
-  document.addEventListener("pointerup", finish);
-  document.addEventListener("pointercancel", finish);
-  nav.addEventListener("lostpointercapture", (event) => { if (event.target === nav) finish(event); });
-  window.addEventListener("blur", finish);
-  document.addEventListener("keydown", (event) => {
-    if (event.key !== "Escape" || !drag?.preview) return;
-    event.preventDefault();
-    event.stopPropagation();
-    finish();
-  }, true);
+/** A message that nobody wrote yet. A new thread has no folder and no access of its own here. */
+export const emptyDraft = (choice) => ({ text: "", images: [], files: [], ...choice });
+
+/** The access that a new thread starts with, from what the user picked last. */
+export const lastAccess = (saved) => ["ask", "auto", "full"].includes(saved) ? saved : "chat";
+
+/** The unsent thread that the same button opened before. */
+export function draftFor(drafts, { folder, path, fresh }, isUnsent) {
+  const same = ({ project }) => project && project.folder === folder && project.path === path && !!project.fresh === !!fresh;
+  return [...drafts].find(([id, draft]) => same(draft) && isUnsent(id))?.[0];
+}
+
+/** What Asc gets with the first message. A fresh worktree has its branch from the message. */
+export function startOf({ folder, path, fresh }, text) {
+  if (fresh) return { folder, branch: branchName(text) };
+  return { folder, ...(path !== folder && { worktree: path }) };
 }

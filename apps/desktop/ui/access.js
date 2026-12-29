@@ -1,3 +1,4 @@
+import { lastAccess } from "./folders.js";
 import { t } from "./i18n.js";
 import { icon, node } from "./providers.js";
 
@@ -8,15 +9,21 @@ const popup = document.querySelector("#access-popup");
 const modes = {
   chat: { symbol: "thread", name: t("Chat only"), note: t("Answers without access to your computer.") },
   ask: { symbol: "shield", name: t("Ask every time"), note: t("Works on your computer and asks before every command, file or change.") },
+  auto: { symbol: "auto", name: t("Auto"), note: t("Works on your computer while a second model decides which actions may run, and it can be wrong.") },
   full: { symbol: "terminal", name: t("Full access"), note: t("Runs commands and changes files without asking.") },
+};
+/** Why a thread in Auto asked about everything. */
+const autoOff = {
+  settings: t("Asc asks before every action, because your settings or your organization turn Auto off."),
+  model: t("Asc asks before every action, because this model does not work with Auto. Choose another model to use it."),
+  sandbox: t("Asc asks before every action, because Auto needs the Windows sandbox of Codex. Set it up in Codex first."),
 };
 let host;
 
+export const autoNotice = (reason) => Object.hasOwn(autoOff, reason) ? autoOff[reason] : t("Asc asks before every action, because Auto is not available right now. An update of the CLI can help.");
+
 /** The last pick, which every new thread starts with. The windows share it, and it stays on this computer. */
-export function newAccess() {
-  const saved = localStorage.getItem("access");
-  return Object.hasOwn(modes, saved) ? saved : "chat";
-}
+export const newAccess = () => lastAccess(localStorage.getItem("access"));
 
 /** `host` gives the current choice, tells if the thread already has one, and takes a new one. */
 export function setupAccess(options) {

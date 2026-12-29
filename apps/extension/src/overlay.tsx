@@ -1,6 +1,8 @@
 import { createElement } from "react";
 import { createRoot } from "react-dom/client";
 import { isRecord } from "@asc/contracts";
+import "@desktop/vendor/katex-fonts.css";
+import mathStyles from "@desktop/vendor/katex.css?inline";
 import desktopStyles from "@desktop/style.css?inline";
 import themes from "@desktop/themes.css?inline";
 import App from "./App";
@@ -12,7 +14,7 @@ function run() {
   // The page of the app is the element with this class. The document itself keeps the light
   // color scheme of the frame around it, because it would not be transparent with another one.
   style.textContent =
-    (desktopStyles + themes).replaceAll(":root", ".asc-root") + styles;
+    (mathStyles + desktopStyles + themes).replaceAll(":root", ".asc-root") + styles;
   document.head.append(style);
   const root = createRoot(document.getElementById("root")!);
   let accountVersion = 0;

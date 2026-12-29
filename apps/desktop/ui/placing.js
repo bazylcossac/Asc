@@ -9,7 +9,7 @@ const card = find("#stand-in");
 const bar = find("#bar");
 const isBar = label === "place-bar";
 
-document.documentElement.dataset.theme = localStorage.getItem("theme") || "dark";
+ascThemes.start();
 bar.hidden = !isBar;
 card.hidden = isBar;
 

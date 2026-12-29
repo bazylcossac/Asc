@@ -3,26 +3,36 @@
 mod access;
 mod account;
 mod app_icon;
+mod branch;
 mod bridge;
 mod capture;
 mod chat;
 mod claude;
 mod codex;
+mod custom_themes;
 mod dashboard;
 mod dictation;
+mod edit;
 mod escape;
+mod files;
+mod followup;
+mod git;
 mod glass;
 mod hold;
 mod install;
 mod language;
+mod limits;
 mod overlay;
 mod placing;
+mod project;
 mod questions;
+mod queue;
 #[cfg(target_os = "macos")]
 mod region;
 #[cfg(windows)]
 mod region_windows;
 mod retention;
+mod side;
 mod store;
 mod suggestions;
 mod synced;
@@ -33,7 +43,7 @@ mod usage;
 
 use app_icon::TRAY_ID;
 use serde::Serialize;
-use std::{error::Error, sync::Mutex};
+use std::{collections::HashMap, error::Error, sync::Mutex};
 use store::{Settings, Store};
 use tauri::{
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -48,6 +58,11 @@ fn wayland() -> bool {
     cfg!(target_os = "linux")
         && (std::env::var("XDG_SESSION_TYPE").is_ok_and(|session| session == "wayland")
             || std::env::var_os("WAYLAND_DISPLAY").is_some())
+}
+
+/// In one place, because the macro may stand in the program only once.
+fn context() -> tauri::Context {
+    tauri::generate_context!()
 }
 
 pub fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
@@ -65,7 +80,8 @@ pub fn open_chat(app: &AppHandle) -> Result<WebviewWindow, Box<dyn Error>> {
         .title("Asc")
         .icon(settings.icon().image()?)?
         .initialization_script(synced::first_look(&settings))
-        .background_color(tauri::window::Color(6, 6, 7, 255))
+        .initialization_script(custom_themes::first_look(app))
+        .background_color(custom_themes::window_color(app))
         .inner_size(1080., 740.)
         .min_inner_size(570., 460.)
         .center();
@@ -92,6 +108,10 @@ struct Snapshot {
     notice: Option<String>,
     autostart: bool,
     running: Vec<chat::Running>,
+    /// The messages that wait. A page in the browser has no queue.
+    queues: Option<HashMap<uuid::Uuid, queue::Shown>>,
+    /// The threads whose last reply ended because of a limit. A page in the browser gets none.
+    limits: Option<HashMap<uuid::Uuid, limits::Shown>>,
     /// New threads here can work on the computer. Those from the browser only chat.
     can_act: bool,
     shortcut_error: Option<String>,
@@ -117,15 +137,20 @@ fn snapshot(window: WebviewWindow, thread: Option<uuid::Uuid>) -> Result<Snapsho
 
 fn state_for(app: &AppHandle, label: &str, thread: Option<uuid::Uuid>) -> Result<Snapshot, String> {
     let store = app.state::<Store>();
+    let running = app.state::<chat::RunState>();
+    let can_act = !dashboard::is_page(label);
+    // A message that leaves the queue meanwhile is then in both, and the page shows one.
+    let queues = can_act.then(|| app.state::<queue::Queues>().list(&running));
     let (data, messages) = store.view(|data| {
         let open = data
             .conversations
             .iter()
             .find(|item| Some(item.id) == thread);
-        (data.into(), open.map(|item| item.messages.clone()))
+        (
+            threads::Overview::of(data, can_act),
+            open.map(|item| item.messages.clone()),
+        )
     })?;
-    let running = app.state::<chat::RunState>();
-    let can_act = !dashboard::is_page(label);
     Ok(Snapshot {
         version: env!("CARGO_PKG_VERSION"),
         data,
@@ -134,6 +159,8 @@ fn state_for(app: &AppHandle, label: &str, thread: Option<uuid::Uuid>) -> Result
         notice: (label == "main").then(|| store.take_notice()).flatten(),
         autostart: app.autolaunch().is_enabled().unwrap_or(false),
         running: running.list(!can_act),
+        queues,
+        limits: can_act.then(|| app.state::<limits::Limits>().list()),
         can_act,
         shortcut_error: app
             .state::<ShortcutStatus>()
@@ -245,8 +272,17 @@ fn replace_registration<T>(
 fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
     #[cfg(windows)]
     app_icon::taskbar::separate(&app.config().identifier);
+    app.manage(custom_themes::Themes::load(
+        app.path().app_local_data_dir()?,
+    ));
     let store = Store::load(app.path().app_local_data_dir()?).map_err(std::io::Error::other)?;
     let settings = store.settings().map_err(std::io::Error::other)?;
+    let queues = queue::Queues::load(&store).map_err(std::io::Error::other)?;
+    if let Err(error) = files::clean(&store, &queues) {
+        eprintln!("Asc could not delete unsent files: {error}");
+    }
+    app.manage(queues);
+    app.manage(limits::Limits::load(&store).map_err(std::io::Error::other)?);
     app.manage(store);
     let shortcut_error = if wayland() {
         Some("Wayland: add asc-desktop --capture in your system’s keyboard shortcuts. Capture is also available in the menu.".into())
@@ -280,6 +316,11 @@ fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
             "quick" => {
                 let _ = overlay::open(app);
             }
+            "dark" => {
+                if let Err(error) = custom_themes::use_dark(app) {
+                    eprintln!("Could not switch to the dark theme: {error}");
+                }
+            }
             "quit" => app.exit(0),
             _ => {}
         })
@@ -311,6 +352,7 @@ fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
     bridge::start(app.handle());
     account::sync(app.handle());
     retention::start(app.handle());
+    limits::start(app.handle());
     let handle = app.handle().clone();
     updates::start(&handle);
     if !updated && std::env::args().any(|arg| arg == "--capture") {
@@ -326,6 +368,9 @@ fn setup(app: &mut tauri::App, updated: bool) -> Result<(), Box<dyn Error>> {
 fn main() {
     if bridge::started_by_browser() {
         bridge::relay();
+    }
+    if files::started_to_read() {
+        files::read_and_exit();
     }
     // An update restarts Asc with the old arguments, but the user clicked in the window.
     let updated = updates::just_installed();
@@ -348,13 +393,17 @@ fn main() {
             Some(vec!["--background"]),
         ))
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_dialog::init())
         .manage(capture::Selection::default())
         .manage(chat::RunState::default())
         .manage(overlay::Overlay::default())
+        .manage(files::Drafts::default())
         .manage(escape::Held::default())
         .manage(placing::Placing::default())
         .manage(questions::Secrets::default())
         .manage(suggestions::Suggesting::default())
+        .manage(followup::Followups::default())
+        .manage(side::Side::default())
         .manage(dashboard::Pages::default())
         .manage(account::AccountState::default())
         .manage(install::InstallState::default())
@@ -396,12 +445,18 @@ fn main() {
             if let tauri::WindowEvent::Focused(_) = event {
                 escape::sync(window.app_handle());
             }
+            if let tauri::WindowEvent::DragDrop(event) = event {
+                files::dragged(window, event);
+            }
         })
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Destroyed => {
                 dictation::leave(window.app_handle(), window.label());
                 updates::forget_draft(window.app_handle(), window.label());
                 placing::closed(window.app_handle(), window.label());
+                if window.label() == "main" {
+                    window.state::<side::Side>().close();
+                }
             }
             tauri::WindowEvent::Focused(true) if window.label() == "main" => {
                 account::sync_if_old(window.app_handle());
@@ -417,9 +472,7 @@ fn main() {
             // The page stays loaded, so the next capture opens at once.
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                dictation::leave(window.app_handle(), window.label());
-                let _ = window.hide();
-                escape::sync(window.app_handle());
+                let _ = overlay::put_away(window.app_handle(), window.label());
             }
             tauri::WindowEvent::Focused(true) => {
                 overlay::focused(window.app_handle(), window.label());
@@ -448,6 +501,7 @@ fn main() {
             overlay::hide_overlay,
             overlay::switch_card,
             overlay::open_in_app,
+            overlay::open_beside,
             overlay::take_handoff,
             placing::start_placing,
             placing::placing_ready,
@@ -464,12 +518,18 @@ fn main() {
             chat::search_threads,
             chat::edit_thread,
             chat::edit_folder,
+            chat::mark_read,
             chat::delete_thread,
             retention::count_old_threads,
             retention::set_keep_days,
             chat::provider_status,
             chat::sign_in,
             synced::save_settings,
+            custom_themes::custom_themes,
+            custom_themes::save_custom_theme,
+            custom_themes::use_custom_theme,
+            custom_themes::delete_custom_theme,
+            custom_themes::export_custom_theme,
             install::install_command,
             install::install_cli,
             account::asc_account,
@@ -479,7 +539,28 @@ fn main() {
             account::asc_sign_out,
             questions::answer_question,
             questions::fill_secrets,
+            project::pick_folder,
+            project::refresh_folder,
+            project::pull_request,
+            project::thread_worktrees,
+            files::take_drop,
+            files::attach_file,
+            files::discard_files,
+            files::read_file,
+            files::open_file,
+            edit::edit_message,
+            queue::edit_queued,
+            queue::remove_queued,
+            queue::resume_queue,
+            limits::continue_at_reset,
+            limits::cancel_continue,
+            limits::snooze_until_reset,
             suggestions::suggest_questions,
+            followup::suggest_followup,
+            followup::stop_followup,
+            side::ask_side,
+            side::stop_side,
+            side::close_side,
             dictation::start_dictation,
             dictation::stop_dictation,
             dictation::dictation_languages,
@@ -489,13 +570,16 @@ fn main() {
             updates::note_draft,
             updates::open_link,
         ])
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("could not start Asc Desktop");
     app.run(|app, event| match event {
         tauri::RunEvent::ExitRequested {
             code: None, api, ..
         } => api.prevent_exit(),
-        tauri::RunEvent::Exit => app.state::<chat::RunState>().stop_before_exit(),
+        tauri::RunEvent::Exit => {
+            app.state::<side::Side>().close();
+            app.state::<chat::RunState>().stop_before_exit();
+        }
         #[cfg(target_os = "macos")]
         tauri::RunEvent::Reopen { .. } => {
             let _ = open_chat(app);

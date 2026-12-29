@@ -194,6 +194,15 @@ describe("the chat of the connector", () => {
     expect(saved.find(thread)?.messages).toHaveLength(2);
   });
 
+  test("marks a reply until the user looks at it", async () => {
+    const { chat, id, send, snapshot } = await make();
+    const unread = async () => (await snapshot()).data.conversations[0].unread;
+    await send();
+    expect(await unread()).toBe(true);
+    await chat.run("mark_read", { id });
+    expect(await unread()).toBe(false);
+  });
+
   test("names of models cannot be read as flags", () => {
     expect(readChoice("claude-opus-5-6[1m]")).toBe("claude-opus-5-6[1m]");
     expect(readChoice(null)).toBeNull();

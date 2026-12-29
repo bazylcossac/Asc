@@ -18,6 +18,8 @@ const viewer = find("#viewer");
 const narrow = matchMedia("(max-width: 850px)");
 let wanted = localStorage.getItem("shots") !== "closed";
 let covering = false;
+/** The open thread has a Git bar over its screenshots. */
+let bar = { on: false };
 let images = new Map();
 let turns = [];
 let drawn = "";
@@ -103,12 +105,17 @@ rail.addEventListener("focusout", hideCard);
 
 function layout(animate = false) {
   const shots = turns.some(({ imageIds }) => imageIds.length);
-  const open = shots && (narrow.matches ? covering : wanted);
+  const open = (shots || bar.on) && (narrow.matches ? covering : wanted);
   const change = () => {
     shell.classList.toggle("with-shots", open);
     panel.hidden = !open;
+    find("#git-bar").hidden = !bar.on;
+    for (const part of panel.querySelectorAll(".section-title, #shots-list")) part.hidden = !shots;
   };
-  toggle.hidden = !shots;
+  toggle.hidden = !shots && !bar.on;
+  toggle.title = !bar.on ? t("Screenshots in this thread") : shots ? t("Git and screenshots in this thread") : t("Git in this thread");
+  for (const part of [toggle, panel]) part.setAttribute("aria-label", toggle.title);
+  toggle.querySelector("use").setAttribute("href", shots ? "#i-picture" : "#i-branch");
   toggle.setAttribute("aria-pressed", String(open));
   if (open === shell.classList.contains("with-shots")) return change();
   if (animate) slide(["#transcript", ".compose-area"].map(find), change);
@@ -129,15 +136,23 @@ narrow.addEventListener("change", () => {
   layout();
 });
 
+/** Shows or hides the Git bar. Its column opens once when the open thread gets a repository. */
+export function showBar(id, on) {
+  if (bar.id === id && bar.on === on) return;
+  if (bar.id === id && on) wanted = true;
+  bar = { id, on };
+  layout();
+}
+
 /** Draws the rail and the screenshots of the open thread. */
 export function renderTimeline(id, saved) {
   const used = new Set(saved.flatMap(({ imageIds }) => imageIds));
   images = new Map([...images].filter(([image]) => used.has(image)));
   if (overlay) return;
-  turns = saved.flatMap(({ role, text, imageIds }, index) => {
+  turns = saved.flatMap(({ role, text, imageIds, files = [] }, index) => {
     if (role !== "user") return [];
     const { quote, text: question } = splitQuote(text);
-    return [{ index, text: (question.trim() || quote).slice(0, 240), imageIds }];
+    return [{ index, text: (question.trim() || quote || files.map(({ name }) => name).join(", ")).slice(0, 240), imageIds }];
   });
   const key = JSON.stringify([id, turns]);
   if (key === drawn) return mark();
