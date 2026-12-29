@@ -1,9 +1,13 @@
 import { t, told } from "./i18n.js";
 import { markdown } from "./markdown.js";
+import { folderName } from "./folders.js";
 import { icon, node } from "./providers.js";
 
 const form = document.querySelector("#question");
 const apple = navigator.platform.startsWith("Mac");
+/** The question of Asc for a folder. Rust sends it in English. */
+const FOLDER = "Which folder should I work in?";
+const folderQuestion = () => t("Which folder should I work in?");
 /** What Asc calls a question that the model gave no name. */
 const names = ["Question", "Private value"];
 let card;
@@ -105,11 +109,36 @@ function pick(index) {
 
 function update() {
   const { question, entry } = current();
-  for (const [index, row] of form.querySelectorAll(".choice").entries()) {
+  for (const [index, row] of form.querySelectorAll(".choice:not(.other-folder)").entries()) {
     const chosen = entry.picked.has(question.options[index].label) && (question.multiSelect || !entry.text.trim());
     row.setAttribute("aria-pressed", String(chosen));
   }
   form.querySelector("[type=submit]").disabled = !answerOf(question, entry).length;
+}
+
+/** The dialog of the system. Asc answers the question itself with the folder from there. */
+async function pickFolder() {
+  if (card.busy) return;
+  const shown = card;
+  shown.busy = true;
+  clearTimeout(shown.timer);
+  let failed = "";
+  try {
+    if (await shown.actions.folder(shown.pending.id)) return;
+  } catch (error) {
+    failed = told(error);
+  }
+  if (card !== shown) return;
+  shown.busy = false;
+  if (failed) form.append(node("p", "failed small", failed));
+  form.querySelector(".other-folder")?.focus();
+}
+
+function folderRow(option) {
+  const text = node("span", "", node("strong", "", folderName(option.label)), node("small", "folder-path", option.label));
+  text.title = option.label;
+  if (option.description) text.append(node("small", "folder-branch", icon("branch"), option.description));
+  return text;
 }
 
 /** A click meant for the previous action must not allow this one. */
@@ -169,10 +198,10 @@ function draw(focus) {
   const { question, entry } = current();
   if (question.approval) return drawApproval(question.approval);
   form.classList.remove("approval");
-  const { secret } = question;
+  const { secret, folder } = question;
   const last = card.index === questions.length - 1;
 
-  const head = node("div", "question-head", icon(secret ? "key" : "question"), node("strong", "", names.includes(question.header) ? t(question.header) : question.header || t("Question")));
+  const head = node("div", "question-head", icon(secret ? "key" : folder ? "folder" : "question"), node("strong", "", folder ? folderQuestion() : names.includes(question.header) ? t(question.header) : question.header || t("Question")));
   if (secret) {
     head.append(node("span", "private", icon("shield"), t("Hidden from the model")));
   } else {
@@ -182,19 +211,21 @@ function draw(focus) {
 
   const body = node("div", "question-body");
   // The reason for a private value stays plain text, so it cannot hide a link.
-  body.append(node("div", secret ? "muted" : "markdown", ...(secret ? [question.question] : markdown(question.question))));
+  if (!folder) body.append(node("div", secret ? "muted" : "markdown", ...(secret ? [question.question] : markdown(question.question))));
+  if (question.reason) body.append(node("div", "muted small", t("The model says: {reason}", { reason: question.reason })));
   if (secret) body.append(node("p", "muted small", t("Asc keeps the value until you quit and fills it in when you copy code from the reply.")));
-  if (question.options.length) {
+  if (question.options.length || folder) {
     const rows = question.options.map((option, index) => {
-      const text = node("span", "", node("strong", "", option.label));
-      if (option.description && option.description !== option.label) text.append(node("small", "", option.description));
+      const text = folder ? folderRow(option) : node("span", "", node("strong", "", option.label));
+      if (!folder && option.description && option.description !== option.label) text.append(node("small", "", option.description));
       const row = button("choice", "", () => pick(index), node("i", question.multiSelect ? "box" : "dot"), text);
       if (index < 9) row.append(node("kbd", "", String(index + 1)));
       return row;
     });
+    if (folder) rows.push(button("choice other-folder", "", pickFolder, icon("open"), node("span", "", t("Choose another folder…")), node("kbd", "", String(rows.length + 1))));
     const group = node("div", "choices", ...rows);
     group.setAttribute("role", "group");
-    group.setAttribute("aria-label", question.question);
+    group.setAttribute("aria-label", folder ? folderQuestion() : question.question);
     body.append(group);
   }
 
@@ -258,7 +289,12 @@ document.addEventListener("keydown", (event) => {
   // A bare digit types in the answer field, so Alt selects there.
   if (typing ? target === own && event.altKey : !event.altKey) {
     const digit = Number(/^(?:Digit|Numpad)([1-9])$/.exec(event.code)?.[1]);
-    if (digit && digit <= current().question.options.length) {
+    const { options, folder } = current().question;
+    if (folder && digit === options.length + 1) {
+      event.preventDefault();
+      return void pickFolder();
+    }
+    if (digit && digit <= options.length) {
       event.preventDefault();
       return pick(digit - 1);
     }
@@ -269,5 +305,5 @@ document.addEventListener("keydown", (event) => {
 /** Questions already answered in this reply. */
 export function answeredList(items) {
   return node("ul", "answered", ...items.map(({ question, answer }) =>
-    node("li", "", node("span", "", question), node("strong", answer == null ? "muted" : "", answer == null ? t("Skipped") : ["Saved privately", "Allowed", "Not allowed"].includes(answer) ? t(answer) : answer))));
+    node("li", "", node("span", "", question === FOLDER ? folderQuestion() : question), node("strong", answer == null ? "muted" : "", answer == null ? t("Skipped") : ["Saved privately", "Allowed", "Not allowed"].includes(answer) ? t(answer) : answer))));
 }

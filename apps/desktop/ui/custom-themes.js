@@ -26,7 +26,7 @@ const themeOf = (id) => library.themes.find((theme) => theme.id === id);
 function protect() {
   const { current } = ascThemes;
   const unclear = !!current && faint(current).length > 0;
-  for (const [part, on] of [["#question", current], ["#access-trigger", unclear], ["#access-popup", unclear], ["#settings-view", unclear]]) {
+  for (const [part, on] of [["#question", current], ["#delete-dialog", current], ["#access-trigger", unclear], ["#access-popup", unclear], ["#settings-view", unclear]]) {
     if (on) find(part).dataset.theme = current.appearance;
     else delete find(part).dataset.theme;
   }

@@ -89,7 +89,7 @@ Motyw może pochodzić od obcej osoby, a model z dostępem do komputera prosi w 
 
 1. **CSS nie sięga do pola wiadomości.** Tam są pytania modelu, przycisk **Allow**, prywatne wartości i wybór dostępu. Reguły działają wewnątrz `@scope` obejmującego tylko wymienione wyżej części okna. Menu, okna dialogowe i ustawienia też są poza zasięgiem. To samo dotyczy listy działań modelu i udzielonych zgód w rozmowie.
 2. **CSS nie może niczego położyć na wierzchu.** Każda z tych części ma `contain: paint`, więc przeglądarka przycina jej zawartość do jej własnego prostokąta, także elementy z `position: fixed`.
-3. **Podczas prośby o zgodę lub prywatną wartość CSS jest wyłączony w całym oknie.**
+3. **Podczas prośby o zgodę lub prywatną wartość CSS jest wyłączony w całym oknie.** Tak samo jest przy usuwaniu wątku, który ma worktree.
 4. **Prośba ma zwykłe kolory motywu Dark lub Light**, więc nie ukryją jej też kolory z pliku. Wybór dostępu dostaje je wtedy, gdy kolory motywu są za mało czytelne.
 5. **Motyw niczego nie wczytuje.** Asc sprawdza CSS przy imporcie i zapisie, a potem każdą regułę po odczytaniu jej przez przeglądarkę. Polityka CSP aplikacji zostaje bez zmian i blokuje obce adresy niezależnie od tego.
 

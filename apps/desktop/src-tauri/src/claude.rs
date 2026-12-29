@@ -162,9 +162,15 @@ impl OwnRules {
     }
 }
 
+/// Commits and pull requests are the user's, so Claude Code does not add itself to them.
+fn settings(mut settings: Value) -> String {
+    settings["attribution"] = json!({"commit": "", "pr": "", "sessionUrl": false});
+    settings.to_string()
+}
+
 /// How `Access` looks to Claude Code. Only Auto uses the rules.
 fn access_arguments(access: Access, own: &OwnRules) -> Vec<String> {
-    let rules = json!({"permissions": {"deny": own.deny, "ask": own.ask}}).to_string();
+    let rules = settings(json!({"permissions": {"deny": own.deny, "ask": own.ask}}));
     let own = |arguments: &[&str]| arguments.iter().map(|&it| it.to_owned()).collect();
     match access {
         Access::Chat => own(&NO_TOOLS),
@@ -172,7 +178,7 @@ fn access_arguments(access: Access, own: &OwnRules) -> Vec<String> {
             // Without the rule Claude Code reads the working folder, here the whole home
             // folder, without asking. Without the empty sources the user's own rules for the
             // terminal would allow commands here too.
-            let rules = json!({"permissions": {"ask": ASK_TOOLS}}).to_string();
+            let rules = settings(json!({"permissions": {"ask": ASK_TOOLS}}));
             own(&[
                 "--tools",
                 &ASK_TOOLS.join(","),
@@ -210,6 +216,8 @@ fn access_arguments(access: Access, own: &OwnRules) -> Vec<String> {
             "stdio",
             "--disallowedTools",
             "AskUserQuestion,EnterPlanMode,ExitPlanMode",
+            "--settings",
+            &settings(json!({})),
         ]),
     }
 }
@@ -623,7 +631,7 @@ fn note_steps(app: &AppHandle, thread: Uuid, message: &Value) {
 }
 
 /// Asc serves its tools as an MCP server over the CLI's own input and output.
-async fn answer_mcp(app: &AppHandle, thread: Uuid, message: &Value) -> Value {
+async fn answer_mcp(app: &AppHandle, turn: &Turn<'_>, message: &Value) -> Value {
     let params = &message["params"];
     let result = match message["method"].as_str() {
         Some("initialize") => json!({
@@ -631,10 +639,11 @@ async fn answer_mcp(app: &AppHandle, thread: Uuid, message: &Value) -> Value {
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "asc", "version": env!("CARGO_PKG_VERSION")}
         }),
-        Some("tools/list") => json!({"tools": questions::tools()}),
+        Some("tools/list") => json!({"tools": questions::tools(turn.access)}),
         Some("tools/call") => {
             let name = params["name"].as_str().unwrap_or_default();
-            let result = questions::call(app, thread, name, &params["arguments"]).await;
+            let result =
+                questions::call(app, turn.conversation_id, name, &params["arguments"]).await;
             let failed = result.is_err();
             let text = result.unwrap_or_else(|error| error);
             json!({"content": [{"type": "text", "text": text}], "isError": failed})
@@ -658,7 +667,7 @@ async fn answer_control(
         _ => &Value::Null,
     };
     let response = if request["subtype"] == "mcp_message" {
-        let reply = answer_mcp(app, turn.conversation_id, &request["message"]).await;
+        let reply = answer_mcp(app, turn, &request["message"]).await;
         json!({"subtype": "success", "request_id": id, "response": {"mcp_response": reply}})
     } else if request["subtype"] == "can_use_tool" && turn.access.acts() {
         let tool = request["tool_name"].as_str().unwrap_or_default();
@@ -819,6 +828,14 @@ async fn remaining(running: &mut Session, lines: &mut Output) -> Option<Vec<Limi
 const NOT_STRICT: &str =
     "Claude Code left Auto and could not ask about every action, so Asc stopped it.";
 
+/// The tools of Asc run without a question of Claude Code. They ask the user themselves.
+fn own_tools(access: Access) -> String {
+    let tools = questions::tools(access);
+    let names = tools.iter().filter_map(|tool| tool["name"].as_str());
+    let names: Vec<_> = names.map(|name| format!("mcp__asc__{name}")).collect();
+    names.join(",")
+}
+
 /// Starts Claude Code for one reply. It gets the question later.
 fn open(
     turn: &Turn<'_>,
@@ -835,11 +852,11 @@ fn open(
         "--include-partial-messages",
         "--disable-slash-commands",
         "--append-system-prompt",
-        &turn.access.instructions(),
+        &turn.with_folder(turn.access.instructions()),
         "--mcp-config",
         r#"{"mcpServers":{"asc":{"type":"sdk","name":"asc"}}}"#,
         "--allowedTools",
-        "mcp__asc__ask_user,mcp__asc__request_secret",
+        &own_tools(turn.access),
     ]);
     // Users may need longer for an answer than a tool usually takes. Zero turns off a limit.
     command.envs([
@@ -1237,7 +1254,17 @@ mod tests {
         for tool in ASK_TOOLS {
             assert!(ask.contains(&format!("\"{tool}\"")), "{tool}");
         }
-        assert!(arguments(Access::Full).contains("bypassPermissions"));
+        let full = arguments(Access::Full);
+        assert!(full.contains("bypassPermissions"));
+        // The commits are the user's.
+        assert!(ask.contains("attribution") && full.contains("attribution"));
+        assert_eq!(
+            own_tools(Access::Chat),
+            "mcp__asc__ask_user,mcp__asc__request_secret"
+        );
+        assert!(
+            own_tools(Access::Full).ends_with(",mcp__asc__choose_folder,mcp__asc__new_worktree")
+        );
     }
 
     #[test]

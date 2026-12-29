@@ -9,6 +9,7 @@ use crate::{
     chat::{self, Begun, RunGuard, RunState},
     files::{self, Drafts, File},
     overlay::Overlay,
+    project::Project,
     store::{now, Conversation, Data, Provider, Store},
     titles,
 };
@@ -47,6 +48,9 @@ pub struct Outgoing {
     /// The choice for a new thread. A saved thread keeps its own.
     #[serde(flatten, with = "crate::access::saved")]
     pub access: Access,
+    /// The folder for a new thread. A saved thread keeps its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<Project>,
 }
 
 #[derive(Clone, Default)]
@@ -110,6 +114,7 @@ fn adopt(store: &Store, thread: Uuid, message: &Outgoing) -> Result<(), String> 
         model: message.model.clone(),
         effort: message.effort.clone(),
         updated_at: Some(now()),
+        project: message.project.clone(),
         ..Default::default()
     };
     store.update(|data| {

@@ -1,9 +1,9 @@
 //! Questions a provider asks during a reply, and values it may use but never read.
 
 use crate::{
-    access::{Approval, Outcome},
+    access::{Access, Approval, Outcome},
     chat::{self, RunState},
-    dashboard, overlay,
+    dashboard, overlay, project,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -14,10 +14,10 @@ use uuid::Uuid;
 const MAX_ANSWER: usize = 16_000;
 const MAX_QUESTIONS: usize = 8;
 
-/// The only tools in an Asc chat. Neither touches the user's files or the network.
-pub fn tools() -> Value {
-    json!([
-        {
+/// The tools of Asc. The two that every thread has touch neither files nor the network.
+pub fn tools(access: Access) -> Vec<Value> {
+    let mut tools = vec![
+        json!({
             "name": "ask_user",
             "description": "Asks the user up to 4 short questions and waits for the answers. Use it when the answer depends on a choice only the user can make. The user can also type their own answer, so do not add an \"Other\" option. Never ask for passwords, tokens or keys here.",
             "inputSchema": {
@@ -45,8 +45,8 @@ pub fn tools() -> Value {
                 }},
                 "required": ["questions"]
             }
-        },
-        {
+        }),
+        json!({
             "name": "request_secret",
             "description": "Asks the user for one password, token, key or other private value in a protected field. You get a placeholder to write in your answer, never the value. Use it when a command or file you write needs such a value.",
             "inputSchema": {
@@ -57,8 +57,12 @@ pub fn tools() -> Value {
                 },
                 "required": ["label", "reason"]
             }
-        }
-    ])
+        }),
+    ];
+    if access.acts() {
+        tools.extend(project::tools());
+    }
+    tools
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -84,6 +88,12 @@ pub struct Question {
     /// Set by Asc only. The user allows or refuses this action.
     #[serde(skip_deserializing)]
     pub approval: Option<Approval>,
+    /// Set by Asc only. The options are folders, and the card can open the system dialog.
+    #[serde(skip_deserializing)]
+    pub folder: bool,
+    /// Set by Asc only. What the model says about a question of Asc.
+    #[serde(skip_deserializing)]
+    pub reason: Option<String>,
 }
 
 impl From<Approval> for Question {
@@ -192,6 +202,7 @@ pub async fn call(
             let placeholder = app.state::<Secrets>().save(label, value)?;
             Ok(format!("Saved. Write {placeholder} exactly where the value belongs, preferably in a code block. Asc fills in the value when the user copies the code. You cannot read it, and the user does not need to replace it by hand."))
         }
+        "choose_folder" | "new_worktree" => project::call(app, thread, tool, input).await,
         _ => Err("Asc chats do not have this tool.".into()),
     }
 }
@@ -283,11 +294,33 @@ mod tests {
     #[test]
     fn a_model_cannot_mark_its_own_question_as_private() {
         let question: Question = serde_json::from_value(
-            json!({"question": "Password?", "secret": true, "approval": {"action": "read", "detail": "a"}, "multiSelect": true, "options": [{"label": "A"}]}),
+            json!({"question": "Password?", "secret": true, "approval": {"action": "read", "detail": "a"}, "folder": true, "reason": "Asc says", "multiSelect": true, "options": [{"label": "A"}]}),
         )
         .unwrap();
         assert!(!question.secret && question.approval.is_none() && question.multi_select);
+        assert!(!question.folder && question.reason.is_none());
         assert_eq!(question.options[0].description, "");
+    }
+
+    #[test]
+    fn only_a_thread_that_acts_can_ask_for_a_folder() {
+        let names = |access| {
+            let tools = tools(access);
+            let names = tools
+                .iter()
+                .map(|tool| tool["name"].as_str().unwrap().to_owned());
+            names.collect::<Vec<_>>()
+        };
+        assert_eq!(names(Access::Chat), ["ask_user", "request_secret"]);
+        for access in [Access::Ask, Access::Auto, Access::Full] {
+            let expected = [
+                "ask_user",
+                "request_secret",
+                "choose_folder",
+                "new_worktree",
+            ];
+            assert_eq!(names(access), expected);
+        }
     }
 
     #[test]
