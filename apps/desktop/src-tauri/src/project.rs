@@ -223,13 +223,25 @@ pub fn name(path: &str) -> String {
     parts.next().unwrap_or(path).to_owned()
 }
 
+/// True when `name` is in the text as a word of its own. Both are in small letters.
+fn has_word(text: &str, name: &str) -> bool {
+    text.match_indices(name).any(|(start, _)| {
+        let before = text[..start].chars().next_back();
+        let after = text[start + name.len()..].chars().next();
+        ![before, after]
+            .into_iter()
+            .flatten()
+            .any(char::is_alphanumeric)
+    })
+}
+
 /// True when the user wrote the name of this folder in the chat themselves.
 fn was_named(path: &Path, thread: &Conversation) -> bool {
     let name = name(&path.to_string_lossy()).to_lowercase();
     let messages = thread.messages.iter().filter(|it| it.role == "user");
     // A quote is a part of a reply.
     let mut lines = messages.flat_map(|it| it.text.lines().filter(|line| !line.starts_with('>')));
-    name.chars().count() > 2 && lines.any(|line| line.to_lowercase().contains(&name))
+    name.chars().count() > 2 && lines.any(|line| has_word(&line.to_lowercase(), &name))
 }
 
 fn worktrees_in(root: &Path) -> PathBuf {
@@ -729,6 +741,9 @@ mod tests {
         };
         assert!(was_named(Path::new("/home/me/shop"), &thread));
         assert!(!was_named(Path::new("/home/me/payroll"), &thread));
+        // A part of another word is no name.
+        assert!(!was_named(Path::new("/home/me/change"), &thread));
+        assert!(has_word("open c:\\work\\żółw, please", "żółw"));
         thread.messages.push(message("user", "is it ok"));
         assert!(!was_named(Path::new("/home/me/ok"), &thread));
     }

@@ -978,13 +978,11 @@ async fn process_message(
     };
     // Before the thread gets the message, so a missing file leaves it in the draft or the queue.
     let (prompt, documents) = files::compose(store.root(), provider, &files, question)?;
-    // The worktree of a new thread is made now, when the user really starts it.
+    // The worktree of a new thread is made now, when the user really starts it. Stop waits until
+    // Git is done, so no half of a worktree stays behind.
     let begins = existing.is_none() || project.as_ref().is_some_and(Project::is_waiting);
     let project = match project {
-        Some(project) if begins => tokio::select! {
-            _ = &mut cancelled => return Err("Response cancelled.".into()),
-            project = project.ready(store.root()) => Some(project?),
-        },
+        Some(project) if begins => Some(project.ready(store.root()).await?),
         project => project,
     };
     // A queued message has its pictures on the disk, and keeps them for another try.
