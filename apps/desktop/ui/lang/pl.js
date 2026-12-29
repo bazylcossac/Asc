@@ -844,4 +844,12 @@ export default (globalThis.ascWords ??= {}).pl = {
   "The reviewer says: {reason}": "Uzasadnienie oceny: {reason}",
   "Codex stopped, because its reviewer refused too many actions.": "Codex przerwał pracę, bo sprawdzający ją model odrzucił zbyt wiele działań.",
   "Claude Code left Auto and could not ask about every action, so Asc stopped it.": "Claude Code wyszedł z trybu automatycznego i nie mógł pytać o każde działanie, więc Asc go zatrzymał.",
+  "Edit question": "Edytuj pytanie",
+  "Copy question": "Kopiuj pytanie",
+  "The {count} messages after this question will be removed.": { one: "Wiadomość po tym pytaniu zniknie.", few: "{count} wiadomości po tym pytaniu znikną.", many: "{count} wiadomości po tym pytaniu zniknie.", other: "{count} wiadomości po tym pytaniu zniknie." },
+  "Files that were already changed and commands that already ran stay as they are.": "Zmienione już pliki i wykonane polecenia zostaną tak, jak są.",
+  "Wait until the reply ends and the queue is empty.": "Poczekaj, aż odpowiedź się skończy, a kolejka będzie pusta.",
+  "This thread has changed. Look at it again before you edit the question.": "Ten wątek się zmienił. Spójrz na niego jeszcze raz, zanim zmienisz pytanie.",
+  "Send or remove the queued messages before you edit a question.": "Wyślij lub usuń wiadomości z kolejki, zanim zmienisz pytanie.",
+  "The question was not sent.": "Pytanie nie zostało wysłane.",
 };

@@ -844,4 +844,12 @@ export default (globalThis.ascWords ??= {}).zh = {
   "The reviewer says: {reason}": "审查理由：{reason}",
   "Codex stopped, because its reviewer refused too many actions.": "负责审查的模型拒绝了太多操作，Codex 已停止。",
   "Claude Code left Auto and could not ask about every action, so Asc stopped it.": "Claude Code 退出了自动模式，且无法在每次操作前询问，因此 Asc 将其停止。",
+  "Edit question": "编辑问题",
+  "Copy question": "复制问题",
+  "The {count} messages after this question will be removed.": { other: "此问题之后的 {count} 条消息将被删除。" },
+  "Files that were already changed and commands that already ran stay as they are.": "已更改的文件和已运行的命令会保持原样。",
+  "Wait until the reply ends and the queue is empty.": "请等待回复结束且队列清空。",
+  "This thread has changed. Look at it again before you edit the question.": "此对话已更改。编辑问题前请再查看一次。",
+  "Send or remove the queued messages before you edit a question.": "编辑问题前，请先发送或移除队列中的消息。",
+  "The question was not sent.": "问题未发送。",
 };

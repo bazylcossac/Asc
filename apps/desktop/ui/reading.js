@@ -19,9 +19,9 @@ function show(button) {
 }
 const draw = () => document.querySelectorAll(".read-aloud").forEach(show);
 
-/** Without a thread it stops any reply. */
-export function stopReading(thread = current?.thread) {
-  if (!current || current.thread !== thread) return;
+/** Without a thread it stops any reply, and with an index only one from there on. */
+export function stopReading(thread = current?.thread, from = 0) {
+  if (!current || current.thread !== thread || current.index < from) return;
   current = undefined;
   speech.cancel();
   draw();
@@ -56,7 +56,7 @@ function next(session) {
   speech.speak(words);
 }
 
-function start(reply, thread, text) {
+function start(reply, thread, index, text) {
   const stopped = !!current;
   leaveMicrophone();
   takeSound();
@@ -65,7 +65,7 @@ function start(reply, thread, text) {
   const voice = pickVoice(all, code, navigator.languages);
   if (!voice) return draw();
   const anyDefault = all.length > 1 && all.every((one) => one.default && one.localService === true);
-  const session = current = { reply, thread, voice, anyDefault, parts: split(text, code) };
+  const session = current = { reply, thread, index, voice, anyDefault, parts: split(text, code) };
   draw();
   // Older WebKit reports the end of a stopped text a moment later, and would end this one.
   if (stopped) setTimeout(() => next(session), 150);
@@ -80,7 +80,7 @@ export function readButton(thread, index, reply) {
   button.className = "icon-button read-aloud";
   button.type = "button";
   button.dataset.reply = `${thread} ${index}`;
-  button.onclick = () => button.dataset.reply === current?.reply ? stopReading() : start(button.dataset.reply, thread, text);
+  button.onclick = () => button.dataset.reply === current?.reply ? stopReading() : start(button.dataset.reply, thread, index, text);
   show(button);
   return [button];
 }

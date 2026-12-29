@@ -361,6 +361,20 @@ button.file:not(:disabled):hover { border-color: var(--edge); background: var(--
 .message.user .quoted { margin: 2px 0; }
 .quoted + .message-text { margin-top: 7px; }
 .message-images + .quoted { margin-top: 8px; }
+/* Next to the question, where the row has room anyway. */
+.message.user:not(.queued) { position: relative; }
+.question-actions { position: absolute; right: 100%; bottom: 3px; display: flex; padding-right: 4px; opacity: 0; transition: opacity .12s ease; }
+.message:hover > .question-actions, .question-actions:focus-within { opacity: 1; }
+.busy .edit-question { display: none; }
+@media (hover: none) { .question-actions { opacity: 1; } }
+.message.editing { width: 100%; outline: 1px solid var(--edge); outline-offset: -1px; }
+.message.editing textarea { min-height: 27px; max-height: 40vh; padding: 3px 0; overflow-y: auto; }
+.message.editing :is(.message-images, .message-files) + textarea { margin-top: 6px; }
+.message.editing .message-images img { max-height: 84px; }
+.message.editing .message-files { margin: 0; }
+.edit-note { margin: 4px 0 0; color: var(--secondary); }
+.message.editing .actions { margin-top: 8px; }
+.message.editing .button { min-height: 28px; }
 /* It lies in the scrolled area, so it moves with the text it belongs to. */
 .reply-button { position: absolute; z-index: 1; gap: 5px; min-height: 28px; padding: 3px 10px 3px 8px; font-size: 12px; box-shadow: 0 2px 8px #0005; animation: rise .14s var(--ease-out); --rise: 3px; }
 button.reply-button:not(:disabled):hover { background: color-mix(in srgb, var(--panel), var(--foreground) 8%); }

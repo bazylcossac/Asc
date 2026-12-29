@@ -1031,6 +1031,28 @@ async fn process_message(
     if let Some(earlier) = &earlier {
         files.clone_from(&earlier.files);
     }
+    let asked = Message {
+        id: Some(id),
+        role: "user".into(),
+        text: text.clone(),
+        image_ids,
+        files: files.clone(),
+        ..Default::default()
+    };
+    if let Some(earlier) = &earlier {
+        // Every window shows it from now on, also during the checks below.
+        let edit = Edit {
+            index: earlier.kept.len(),
+            question: asked.clone(),
+            model: model.clone(),
+            effort: effort.clone(),
+            retold: false,
+            accepted: false,
+        };
+        let state = app.state::<RunState>();
+        state.with(conversation_id, |run| run.edit = Some(edit));
+        let _ = app.emit("asc:conversations-changed", ());
+    }
     if provider == Provider::Claude {
         tokio::select! {
             _ = &mut cancelled => return Err("Response cancelled.".into()),
@@ -1041,7 +1063,8 @@ async fn process_message(
             }
         }
     }
-    let image_paths: Vec<_> = image_ids.iter().map(|id| store.image_path(*id)).collect();
+    let pictures = asked.image_ids.iter();
+    let image_paths: Vec<_> = pictures.map(|id| store.image_path(*id)).collect();
     let question = match text.as_str() {
         "" => files::request(image_paths.len(), files.len()),
         text => text,
@@ -1051,26 +1074,6 @@ async fn process_message(
     // A queued message has its pictures on the disk, and keeps them for another try.
     let new_images = !images.is_empty();
     let saved = write_images(images, &image_paths).await;
-    let question = Message {
-        id: Some(id),
-        role: "user".into(),
-        text: text.clone(),
-        image_ids,
-        files: files.clone(),
-        ..Default::default()
-    };
-    if let Some(earlier) = &earlier {
-        let edit = Edit {
-            index: earlier.kept.len(),
-            question: question.clone(),
-            model: model.clone(),
-            effort: effort.clone(),
-            retold: false,
-            accepted: false,
-        };
-        let state = app.state::<RunState>();
-        state.with(conversation_id, |run| run.edit = Some(edit));
-    }
     let written = saved.and_then(|()| {
         // The thread gets an edited question in `accept`.
         if earlier.is_some() {
@@ -1098,7 +1101,7 @@ async fn process_message(
             conversation.unread = false;
             // A question sent again after a limit takes the place of the failed one.
             conversation.messages.retain(|item| item.id != Some(id));
-            conversation.messages.push(question);
+            conversation.messages.push(asked);
             data.conversations.insert(0, conversation);
             Ok(())
         })

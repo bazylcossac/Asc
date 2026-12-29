@@ -844,4 +844,12 @@ export default (globalThis.ascWords ??= {}).ja = {
   "The reviewer says: {reason}": "審査の理由：{reason}",
   "Codex stopped, because its reviewer refused too many actions.": "審査するモデルが多くの操作を拒否したため、Codex は停止しました。",
   "Claude Code left Auto and could not ask about every action, so Asc stopped it.": "Claude Code が自動モードを抜け、操作ごとに確認できなかったため、Asc が停止しました。",
+  "Edit question": "質問を編集",
+  "Copy question": "質問をコピー",
+  "The {count} messages after this question will be removed.": { other: "この質問より後の {count} 件のメッセージは削除されます。" },
+  "Files that were already changed and commands that already ran stay as they are.": "すでに変更されたファイルと実行済みのコマンドは元に戻りません。",
+  "Wait until the reply ends and the queue is empty.": "回答が終わり、キューが空になるまでお待ちください。",
+  "This thread has changed. Look at it again before you edit the question.": "このスレッドは変更されています。質問を編集する前にもう一度確認してください。",
+  "Send or remove the queued messages before you edit a question.": "質問を編集する前に、キューのメッセージを送信するか削除してください。",
+  "The question was not sent.": "質問は送信されませんでした。",
 };
