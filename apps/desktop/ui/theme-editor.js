@@ -99,24 +99,6 @@ const baseRow = (key, title) => colorRow(`theme-${key}-base`, title, {
   write: (value) => { open.theme[key] = value.slice(0, 7); },
 });
 
-/** A piece of a conversation, with the same classes, so colors and custom CSS show here too. */
-function sample() {
-  const word = (kind, text) => node("span", kind && `hl-${kind}`, text);
-  const code = node("code", "", word("keyword", "const"), " total = ", word("title", "add"), "(", word("number", "2"), ", ", word("string", '"3"'), "); ", word("comment", "// 5"));
-  const link = node("a", "", "example.com");
-  const box = node("div", "message-text markdown", node("p", "", t("Colors and custom CSS show here before you save."), " ", link),
-    node("div", "code-block", node("div", "code-head", "JavaScript"), node("pre", "", code)));
-  const send = node("span", "button primary", t("Send"));
-  const stop = node("span", "button secondary", t("Stop"));
-  const area = node("div", "theme-sample", node("div", "workspace", node("div", "messages", node("div", "transcript",
-    node("div", "message user", node("div", "message-text", t("How does my theme look?"))),
-    node("div", "message assistant", box)))),
-  node("div", "theme-sample-foot", node("span", "muted", t("Ask anything")), node("span", "error", t("Error")), node("span", "spacer"), stop, send));
-  area.inert = true;
-  area.setAttribute("aria-hidden", "true");
-  return area;
-}
-
 function build() {
   const back = button(icon("back"), "icon-button", cancel);
   back.title = t("Back to Appearance");
@@ -179,7 +161,6 @@ function build() {
   help.id = "css-help";
   const rescue = node("p", "muted small", t("If a theme hides something, press {keys} or use the menu of the Asc icon to switch to Dark.", { keys: navigator.platform.startsWith("Mac") ? "⇧⌘D" : "Ctrl+Shift+D" }));
 
-  const example = sample();
   const wish = wishCard({
     // Nothing on the page is worth keeping before the first change.
     draft: () => open && (open.id || open.isNew || plain(open.theme) !== open.before) ? open.theme : undefined,
@@ -197,13 +178,13 @@ function build() {
       setting("theme-scene", t("Landscape and app icon"), scene))),
     group(t("Colors"), node("div", "card theme-colors", ...base.map(({ row }) => row), more)),
     group(t("Custom CSS"), css, cssWarning, help));
-  const section = node("section", "", node("div", "panel-head", back, title, button(t("Cancel"), "button secondary", cancel), save), result, wish.card, notes, example,
+  const section = node("section", "", node("div", "panel-head", back, title, button(t("Cancel"), "button secondary", cancel), save), result, wish.card, notes,
     node("div", "group", node("div", "card", setting("theme-title", t("Name"), name)), warning),
     byHand, rescue);
   section.dataset.panel = PANEL;
   section.hidden = true;
   document.querySelector("#settings-view").append(section);
-  return { title, save, example, result, notes, name, appearance, scene, css, warning, cssWarning, more, byHand, wish, rows: [...base, ...all] };
+  return { title, save, result, notes, name, appearance, scene, css, warning, cssWarning, more, byHand, wish, rows: [...base, ...all] };
 }
 
 /** Shows the draft in the window and on the page. */
@@ -212,8 +193,6 @@ function update() {
   const { theme } = open;
   ascThemes.wear(theme);
   showScene();
-  // The page around it can have plain colors, see protect() in custom-themes.js.
-  for (const [token, value] of Object.entries(colors(theme))) page.example.style.setProperty("--" + token, value);
   page.appearance.value = theme.appearance;
   page.scene.value = theme.scene ?? "";
   for (const row of page.rows) row.show();

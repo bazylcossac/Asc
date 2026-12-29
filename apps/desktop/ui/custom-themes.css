@@ -17,12 +17,6 @@
 .theme-colors details > .setting:not(summary) { border-top: 1px solid var(--border); }
 .css-field { min-height: 130px; max-height: none; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 12px; background: var(--panel); font: 12px/1.55 var(--mono); resize: vertical; }
 .css-field:focus-visible { border-color: var(--focus); }
-.theme-sample { overflow: hidden; border: 1px solid var(--edge); border-radius: 14px; background: var(--background); color: var(--foreground); }
-.theme-sample .workspace { display: block; }
-.theme-sample .messages { height: 214px; overflow: hidden; }
-.theme-sample .transcript { width: 100%; padding: 14px 18px; gap: 12px; font-size: 13px; }
-.theme-sample-foot { display: flex; align-items: center; gap: 8px; margin: 0 12px 12px; padding: 7px 7px 7px 14px; border: 1px solid var(--edge); border-radius: 16px; background: var(--panel); }
-.theme-sample-foot .error { background: none; }
 
 .wish { display: grid; gap: 8px; }
 .wish-box { padding: 10px; border: 1px solid var(--edge); border-radius: 18px; background: var(--panel); }

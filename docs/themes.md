@@ -9,7 +9,7 @@ W Asc Desktop możesz zrobić własny motyw, zmienić go, wyeksportować do plik
 - Potem w tym samym polu opisujesz poprawki, na przykład „ciemniej”. **Undo** wraca do wersji sprzed zmiany.
 - **Import a file** otwiera plik motywu. Skopiowany plik możesz też wkleić do pola.
 - W **Adjust by hand** zmienisz wszystko sam: kolory, krajobraz i CSS.
-- Podgląd obejmuje od razu całe okno. **Cancel** przywraca poprzedni motyw. Jeśli wyjdziesz z edytora inaczej, szkic czeka do następnego otwarcia, ale tylko do zamknięcia aplikacji.
+- Nowe kolory widać od razu w całym oknie, a tło rozmowy i resztę CSS w rozmowie po zapisaniu. **Cancel** przywraca poprzedni motyw. Jeśli wyjdziesz z edytora inaczej, szkic czeka do następnego otwarcia, ale tylko do zamknięcia aplikacji.
 - Wybierasz trzy kolory: tło, akcent i tekst. Resztę Asc tworzy sam i dba o jej czytelność. Pojedyncze kolory zmienisz w **All colors**, a strzałka obok przywraca kolor tworzony przez Asc.
 - Gdy tekst ma kontrast poniżej 4,5:1, edytor ostrzega, ale pozwala zapisać motyw.
 - **Landscape and app icon** wybiera krajobraz i ikonę jednego z wbudowanych motywów. Bez wyboru krajobraz jest taki jak w Ciemnym lub Jasnym, a ikona zostaje bez zmian.
@@ -24,7 +24,7 @@ Odpowiedź przechodzi te same kontrole co plik od obcej osoby. Kolor, którego A
 
 ## Gdy motyw coś zasłoni
 
-**Ctrl+Shift+D** (na Macu **Cmd+Shift+D**) przełącza na wbudowany motyw Dark. To samo robi pozycja **Switch to the dark theme** w menu ikony Asc w zasobniku, na które żaden motyw nie ma wpływu. Własny motyw zostaje na liście i można go poprawić, bo jego CSS nie działa w ustawieniach. Gdy jego kolory są za mało czytelne, ustawienia mają zwykłe kolory motywu Dark lub Light, a kolory motywu widać tylko w podglądzie.
+**Ctrl+Shift+D** (na Macu **Cmd+Shift+D**) przełącza na wbudowany motyw Dark. To samo robi pozycja **Switch to the dark theme** w menu ikony Asc w zasobniku, na które żaden motyw nie ma wpływu. Własny motyw zostaje na liście i można go poprawić, bo jego CSS nie działa w ustawieniach. Gdy jego kolory są za mało czytelne, ustawienia mają zwykłe kolory motywu Dark lub Light.
 
 ## Format pliku
 
