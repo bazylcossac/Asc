@@ -554,7 +554,7 @@ textarea:focus-visible { outline: none; }
 .composer-settings { container-type: inline-size; display: flex; align-items: center; gap: 2px; margin-top: -3px; }
 #composer:is([hidden], .dictating) + .composer-settings, .composer-settings:has(#effort-trigger[hidden]) .divider { display: none; }
 .composer-settings .picker { font-size: 12.5px; min-height: 32px; padding-inline: 9px; }
-.composer-settings #model-trigger { color: var(--accent); }
+.composer-settings #model-trigger { color: var(--foreground); }
 .composer-settings #access-trigger { margin-left: auto; flex: none; }
 .composer-settings .picker .icon:last-child { color: inherit; }
 .composer-settings .picker .icon:last-child:not(:first-child) { opacity: .72; }

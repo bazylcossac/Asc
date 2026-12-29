@@ -248,6 +248,38 @@ fn was_named(path: &Path, thread: &Conversation) -> bool {
     name.chars().count() > 2 && lines.any(|line| has_word(&line.to_lowercase(), &name))
 }
 
+/// True when the repository was made after the thread got its folder, by `git init` or a clone.
+fn made_since(repository: &Path, since: u64) -> bool {
+    let made = std::fs::symlink_metadata(repository.join(".git")).ok();
+    let made = made
+        .filter(|it| it.is_dir())
+        .and_then(|it| it.created().ok());
+    let made = made.and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok());
+    made.is_some_and(|time| time.as_secs() >= since)
+}
+
+/// The repository that this thread made in its folder. The user may have picked the desktop and
+/// asked for a new project there, and the model does not always say where it went. The thread has
+/// to name it, because something else can make a repository in the same place.
+fn made_here(project: &Project, thread: &Conversation) -> Option<PathBuf> {
+    let replies = thread.messages.iter().filter(|it| it.role == "assistant");
+    let said: Vec<_> = replies
+        .flat_map(|it| std::iter::once(&it.text).chain(it.steps.iter().map(|step| &step.detail)))
+        .map(|text| text.to_lowercase())
+        .collect();
+    let named = |path: &Path| {
+        let name = name(&path.to_string_lossy()).to_lowercase();
+        said.iter().any(|text| has_word(text, &name))
+    };
+    let entries = std::fs::read_dir(project.path()).ok()?.flatten();
+    let folders = entries.filter(|it| it.file_type().is_ok_and(|kind| kind.is_dir()));
+    let mut made = folders
+        .map(|it| it.path())
+        .filter(|path| made_since(path, project.since) && named(path));
+    // With two of them only the user knows which one they mean.
+    made.next().filter(|_| made.next().is_none())
+}
+
 fn worktrees_in(root: &Path) -> PathBuf {
     let folder = root.join(WORKTREES);
     match folder.canonicalize() {
@@ -385,8 +417,12 @@ async fn choose_folder(
     let (current, known, others) = store.view(|data| {
         let thread = thread(data, id);
         let current = thread.and_then(|it| Some(it.project.as_ref()?.path().to_owned()));
+        let since = thread.and_then(|it| Some(it.project.as_ref()?.since));
         let known = named.as_ref().is_some_and(|path| {
-            current.as_ref() == Some(path) || thread.is_some_and(|it| was_named(path, it))
+            let inside = current.as_ref().is_some_and(|it| path.starts_with(it));
+            current.as_ref() == Some(path)
+                || (inside && since.is_some_and(|since| made_since(path, since)))
+                || thread.is_some_and(|it| was_named(path, it))
         });
         (current, known, recent(data))
     })?;
@@ -466,7 +502,7 @@ async fn describe(project: &Project, access: Access) -> String {
             };
             format!("It is a Git repository {place}, with {} changed files that are in no commit.\n\n{GUIDE}{confirm}", state.changes)
         }
-        Ok(None) => "It is not a Git repository. Make it one only when the user asks.".into(),
+        Ok(None) => "It is not a Git repository. Make it one only when the user asks. After you make or clone a repository in a folder inside it, call choose_folder with the path of that repository, so the thread moves there. It asks the user nothing then.".into(),
         Err(error) => format!("Git cannot read it: {error}\nTell the user, and do not change the settings of Git for it yourself."),
     };
     format!("{start}\n{git}")
@@ -546,7 +582,8 @@ pub async fn pick_folder(window: WebviewWindow, id: Uuid) -> Result<bool, String
     run.answer(id, Some(vec![vec![answer]])).map(|()| true)
 }
 
-/// Looks at the branch again. The windows get it with the list of threads when it changed.
+/// Looks at the branch again, and for a repository that the thread has made in its folder. The
+/// windows get it with the list of threads when it changed.
 #[tauri::command]
 pub async fn refresh_folder(window: WebviewWindow, id: Uuid) -> Result<(), String> {
     require_chat(&window)?;
@@ -555,6 +592,25 @@ pub async fn refresh_folder(window: WebviewWindow, id: Uuid) -> Result<(), Strin
         return Ok(());
     };
     let branch = git::branch(project.path()).await;
+    if branch.is_none() {
+        let store = app.state::<Store>();
+        let thread = store.view(|data| thread(data, id).cloned())?;
+        let place = project.clone();
+        // A disk that sleeps can take a moment.
+        let look = move || made_here(&place, &thread?);
+        let made = tauri::async_runtime::spawn_blocking(look).await;
+        if let Some(path) = made.map_err(|error| error.to_string())? {
+            if let Some(branch) = git::branch(&path).await {
+                let worktrees = worktrees_in(store.root());
+                return change(app, id, |saved| {
+                    if saved.path() == project.path() {
+                        saved.enter(path, None, &worktrees);
+                        saved.branch = Some(branch);
+                    }
+                });
+            }
+        }
+    }
     if branch != project.branch {
         change(app, id, |saved| {
             if saved.path() == project.path() {
@@ -751,6 +807,43 @@ mod tests {
         assert!(has_word("open c:\\work\\żółw, please", "żółw"));
         thread.messages.push(message("user", "is it ok"));
         assert!(!was_named(Path::new("/home/me/ok"), &thread));
+    }
+
+    #[test]
+    fn a_thread_finds_the_repository_it_made_in_its_folder() {
+        let root = tempfile::tempdir().unwrap();
+        let desktop = real(root.path());
+        let make = |name: &str| fs::create_dir_all(desktop.join(name).join(".git")).unwrap();
+        let project = Project {
+            folder: desktop.clone(),
+            since: now(),
+            ..Default::default()
+        };
+        let reply = |text: &str, command: &str| Message {
+            role: "assistant".into(),
+            text: text.into(),
+            steps: vec![Step::new("1", Action::Command, command)],
+            ..Default::default()
+        };
+        let mut thread = Conversation {
+            messages: vec![reply("Done.", "git init C:\\Desktop\\Shop")],
+            ..Default::default()
+        };
+        fs::create_dir(desktop.join("docs")).unwrap();
+        make("other");
+        assert_eq!(made_here(&project, &thread), None, "nobody named it");
+        make("shop");
+        let shop = desktop.join("shop");
+        assert_eq!(made_here(&project, &thread), Some(shop.clone()));
+        assert!(made_since(&shop, project.since) && !made_since(&shop, now() + 60));
+        // One that was there before the choice is not the work of this thread.
+        let later = Project {
+            since: now() + 60,
+            ..project.clone()
+        };
+        assert_eq!(made_here(&later, &thread), None);
+        thread.messages.push(reply("I also made `other`.", ""));
+        assert_eq!(made_here(&project, &thread), None, "two are no answer");
     }
 
     #[tokio::test]
