@@ -1,5 +1,5 @@
 use crate::{
-    access::{resolve, Access, AutoOff, Origin, Outcome, Step, APP_ONLY},
+    access::{self, resolve, Access, AutoOff, Origin, Outcome, Step, APP_ONLY},
     branch::{self, Start},
     capture, claude, codex,
     edit::{self, Edit, Place},
@@ -37,7 +37,7 @@ const MAX_PROMPT: usize = 32_000;
 const MAX_IMAGES: usize = 8;
 const REPLY_SECONDS: u32 = 240;
 /// Work on the computer, such as a build, takes longer than an answer.
-const WORK_SECONDS: u32 = 60 * 60;
+pub const WORK_SECONDS: u32 = 60 * 60;
 
 /// Every reply is a program of its own. A page could otherwise start them without an end.
 const MAX_RUNS: usize = 8;
@@ -361,26 +361,6 @@ impl Run {
         (run, receiver)
     }
 
-    /// Adds a step or brings a known one up to date, and gives its place in the list.
-    fn note(&mut self, step: Step) -> usize {
-        let place = self.steps.iter().position(|known| known.id == step.id);
-        match place {
-            Some(index) => {
-                // The provider reports a refused action as a failed one.
-                let known = std::mem::replace(&mut self.steps[index], step);
-                if known.outcome == Outcome::Refused {
-                    self.steps[index].outcome = Outcome::Refused;
-                    self.steps[index].reason = known.reason;
-                }
-                index
-            }
-            None => {
-                self.steps.push(step);
-                self.steps.len() - 1
-            }
-        }
-    }
-
     fn cancel(&mut self) {
         if let Some(sender) = self.cancel.take() {
             let _ = sender.send(());
@@ -515,7 +495,7 @@ struct Noted {
 /// Keeps one action of the model and shows it in every open chat of Asc.
 pub fn note(app: &AppHandle, conversation_id: Uuid, step: Step) {
     let noted = app.state::<RunState>().with(conversation_id, |run| {
-        let index = run.note(step);
+        let index = access::keep(&mut run.steps, step);
         (run.id, index, run.steps[index].clone())
     });
     if let Some((run, index, step)) = noted {
@@ -1214,6 +1194,7 @@ async fn process_message(
             conversation.updated_at = Some(now());
             conversation.snoozed_until = None;
             conversation.unread = false;
+            conversation.browser_wrote |= origin == Origin::Browser;
             if begins {
                 conversation.project = project.clone();
             }
@@ -1588,7 +1569,11 @@ mod tests {
             let command = serde_json::json!({"command": id});
             Step::from_claude(id, "Bash", &command).unwrap()
         };
-        let note = |step: Step| state.with(thread, |run| run.note(step)).unwrap();
+        let note = |step: Step| {
+            state
+                .with(thread, |run| access::keep(&mut run.steps, step))
+                .unwrap()
+        };
         let ended = |id, outcome| Step {
             outcome,
             ..step(id)

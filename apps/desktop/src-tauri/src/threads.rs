@@ -27,6 +27,8 @@ pub struct Entry {
     folder_id: Option<Uuid>,
     provider: Provider,
     access: Access,
+    /// A side question can get full access.
+    may_act_aside: bool,
     model: Option<String>,
     effort: Option<String>,
     updated_at: Option<u64>,
@@ -64,6 +66,7 @@ impl From<&Conversation> for Entry {
             folder_id: thread.folder_id,
             provider: thread.provider,
             access: thread.access,
+            may_act_aside: thread.may_act_aside(),
             model: thread.model.clone(),
             effort: thread.effort.clone(),
             updated_at: thread.updated_at,

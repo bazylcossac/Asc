@@ -554,14 +554,14 @@ textarea:focus-visible { outline: none; }
 .composer-settings { container-type: inline-size; display: flex; align-items: center; gap: 2px; margin-top: -3px; }
 #composer:is([hidden], .dictating) + .composer-settings, .composer-settings:has(#effort-trigger[hidden]) .divider { display: none; }
 .composer-settings .picker { font-size: 12.5px; min-height: 32px; padding-inline: 9px; }
-.composer-settings #model-trigger { color: var(--foreground); }
-.composer-settings #access-trigger { margin-left: auto; flex: none; }
+.composer-settings :is(#model-trigger, #side-model) { color: var(--foreground); }
+.composer-settings :is(#access-trigger, #side-access) { margin-left: auto; flex: none; }
 .composer-settings .picker .icon:last-child { color: inherit; }
 .composer-settings .picker .icon:last-child:not(:first-child) { opacity: .72; }
 .effort-bars { display: flex; align-items: end; gap: 2px; flex: none; }
 .effort-bars i { width: 2px; border-radius: 1px; background: currentColor; }
 @container (max-width: 470px) {
-  .composer-settings #access-trigger span { display: none; }
+  .composer-settings :is(#access-trigger, #side-access) span { display: none; }
   .composer-settings .picker { padding-inline: 6px; gap: 5px; }
 }
 @container (max-width: 390px) {
@@ -654,9 +654,9 @@ textarea:focus-visible { outline: none; }
 .picker select { position: absolute; inset: 0; width: 100%; opacity: 0; cursor: pointer; }
 .picker:has(select:focus-visible) { outline: 2px solid var(--focus); outline-offset: -2px; }
 .picker:has(select[aria-expanded=true]) { background: var(--active); }
-#access-trigger > .icon:first-child { width: 14px; height: 14px; }
+:is(#access-trigger, #side-access) > .icon:first-child { width: 14px; height: 14px; }
 #access-trigger:disabled { opacity: 1; background: none; }
-#access-trigger[data-access=full], .access-option[data-access=full] > .icon:first-child { color: var(--warn); }
+#access-trigger[data-access=full], #side-access[data-access=full], .access-option[data-access=full] > .icon:first-child { color: var(--warn); }
 .divider { width: 1px; height: 15px; margin-inline: 4px; background: var(--edge); flex: none; }
 .spacer { flex: 1; }
 #attach .icon { width: 17px; height: 17px; }
@@ -915,6 +915,8 @@ dialog::backdrop { background: #0007; }
 .side-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px 0 8px; font-size: 13px; line-height: 1.6; }
 .side-list .message.user { max-width: 90%; padding: 7px 12px; }
 .side .notice { flex: none; }
+.side .composer-settings { flex: none; margin: -6px 0 -8px; }
+.side .composer-settings .picker { padding-inline: 5px; gap: 4px; }
 .side .composer { flex: none; padding: 7px 7px 7px 9px; border-radius: 18px; }
 .side-field { display: flex; align-items: flex-end; }
 .side-field textarea { flex: 1; min-width: 0; min-height: 32px; padding: 5px 4px; font-size: 13px; }

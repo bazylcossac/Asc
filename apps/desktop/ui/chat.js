@@ -191,6 +191,8 @@ const accessOf = () => currentThread()?.access || (canAct ? draft().access || ne
 setupAccess({
   state: () => ({ access: accessOf(), locked: !!currentThread() || !!reply(), available: canAct }),
   choose(access) {
+    // Every new thread starts with it.
+    localStorage.setItem("access", access);
     draft().access = access;
     updateSend();
     prompt.focus();
@@ -280,7 +282,8 @@ setupReply(messages, setQuote, hasSide ? askAside : undefined);
 setupSide(() => {
   const { model, effort } = draft();
   const provider = currentProvider();
-  return { id: currentThread()?.id, provider, model, effort, ready: ready(provider), running: !!reply() };
+  const { id, mayActAside } = currentThread() || {};
+  return { id, provider, model, effort, mayAct: mayActAside, ready: ready(provider), running: !!reply() };
 });
 setupQueue({
   draft,

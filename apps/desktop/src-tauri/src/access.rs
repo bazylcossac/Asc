@@ -258,6 +258,28 @@ impl Step {
     }
 }
 
+/// What a CLI says about its actions while it answers.
+pub enum Report {
+    /// It can also bring a known step up to date.
+    Started(Step),
+    Ended(String, Outcome),
+}
+
+/// Adds a step or brings a known one up to date, and gives its place in the list.
+pub fn keep(steps: &mut Vec<Step>, step: Step) -> usize {
+    let Some(index) = steps.iter().position(|known| known.id == step.id) else {
+        steps.push(step);
+        return steps.len() - 1;
+    };
+    // The provider reports a refused action as a failed one.
+    let known = std::mem::replace(&mut steps[index], step);
+    if known.outcome == Outcome::Refused {
+        steps[index].outcome = Outcome::Refused;
+        steps[index].reason = known.reason;
+    }
+    index
+}
+
 /// The path of a changed file. A sign marks one that is new or gone.
 fn codex_file(change: &Value) -> String {
     let kind = &change["kind"];

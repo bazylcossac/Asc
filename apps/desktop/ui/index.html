@@ -226,7 +226,8 @@
             <button id="side-close" class="icon-button" type="button" aria-label="Close" title="Close (Esc)"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
           </header>
           <div id="side-talk" class="side-talk">
-            <p class="muted small">Ask about this thread without adding to it. Nothing here is saved, and the model cannot act on the computer. It uses your plan like any other question.</p>
+            <p class="muted small">Ask about this thread without adding to it. Nothing here is saved. It uses your plan like any other question.</p>
+            <p id="side-acts" class="muted small" hidden>With full access the model runs commands and changes files without asking. These changes stay when you close the panel.</p>
             <p id="side-running" class="muted small" hidden>The model does not see the reply that is still being written.</p>
             <div id="side-list" class="side-list" aria-live="polite"></div>
           </div>
@@ -242,6 +243,11 @@
               <button id="side-send" class="icon-button primary" type="submit" aria-label="Send" title="Send (Enter)"><svg class="icon" aria-hidden="true"><use href="#i-up"/></svg></button>
             </div>
           </form>
+          <div class="composer-settings">
+            <button id="side-model" class="picker" type="button" popovertarget="model-popup" aria-haspopup="dialog" aria-expanded="false" title="Choose model"></button>
+            <button id="side-effort" class="picker" type="button" popovertarget="effort-popup" aria-haspopup="menu" aria-expanded="false" title="Reasoning effort" hidden></button>
+            <button id="side-access" class="picker" type="button" popovertarget="access-popup" aria-haspopup="menu" aria-expanded="false" title="Access to your computer"></button>
+          </div>
         </aside>
       </main>
       <aside id="shots" class="shots chat-only" aria-label="Screenshots in this thread" hidden>

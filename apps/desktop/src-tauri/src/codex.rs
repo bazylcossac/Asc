@@ -1,5 +1,5 @@
 use crate::{
-    access::{Access, Approval, AutoOff, Step},
+    access::{Access, Approval, AutoOff, Report, Step},
     branch::{Start, LOST},
     chat::{
         accept, auto_is_off, note, path_dirs, refuse, stream, Connection, Reply, RunState, Turn,
@@ -649,7 +649,7 @@ pub async fn compose(
 ) -> Result<String, String> {
     let start = Start::New;
     let mut aside = Aside::with(workspace, &Pick::default(), &start, Some(instructions)).await?;
-    aside.answer(prompt, images, |_| {}).await
+    aside.answer(prompt, images, |_| {}, |_| {}).await
 }
 
 /// Starting Codex takes longer than its first words, so one stays ready between screenshots.
@@ -789,17 +789,24 @@ impl Client {
         emit: impl FnMut(&str),
     ) -> Result<(String, Value), String> {
         let (model, effort, config) = self.settings(workspace).await?;
-        let mut params = unsaved(workspace, config);
+        let mut params = unsaved(workspace, Access::Chat, config);
         params["developerInstructions"] = json!(instructions);
         let started = self.request(4, "thread/start", params).await?;
         let thread = started["thread"]["id"].clone();
-        let turn = chat_turn(&thread, &model, &effort, input(prompt, images));
-        let text = self.follow(turn, emit).await?;
+        let input = input(prompt, images);
+        let turn = short_turn(&thread, Access::Chat, &model, &effort, input);
+        let text = self.follow(turn, emit, |_| {}).await?;
         Ok((text, thread))
     }
 
-    /// Runs a turn that can only talk and returns its text.
-    async fn follow(&mut self, turn: Value, mut emit: impl FnMut(&str)) -> Result<String, String> {
+    /// Runs a turn without a thread in Asc and returns its text. `work` gets the actions on the
+    /// computer.
+    async fn follow(
+        &mut self,
+        turn: Value,
+        mut emit: impl FnMut(&str),
+        mut work: impl FnMut(Report),
+    ) -> Result<String, String> {
         self.write(json!({"id": 5, "method": "turn/start", "params": turn}))
             .await?;
         let mut text = String::new();
@@ -812,7 +819,13 @@ impl Client {
                 }
             }
             let params = &message["params"];
-            match message["method"].as_str() {
+            let method = message["method"].as_str();
+            if let Some("item/started" | "item/completed") = method {
+                let completed = method == Some("item/completed");
+                let step = Step::from_codex(&params["item"], completed);
+                step.map(Report::Started).into_iter().for_each(&mut work);
+            }
+            match method {
                 Some("item/agentMessage/delta") => {
                     if item != params["itemId"] {
                         item = params["itemId"].clone();
@@ -847,24 +860,30 @@ impl Client {
     }
 }
 
-/// A thread that only talks and that Codex keeps in memory.
-fn unsaved(workspace: &Path, config: Value) -> Value {
+/// A thread that Codex keeps only in memory.
+fn unsaved(workspace: &Path, access: Access, config: Value) -> Value {
     json!({
         "cwd": workspace,
         "ephemeral": true,
-        "approvalPolicy": Access::Chat.approval_policy(),
-        "approvalsReviewer": Access::Chat.approvals_reviewer(),
-        "sandbox": Access::Chat.sandbox(),
+        "approvalPolicy": access.approval_policy(),
+        "approvalsReviewer": access.approvals_reviewer(),
+        "sandbox": access.sandbox(),
         "config": config
     })
 }
 
-fn chat_turn(thread: &Value, model: &Value, effort: &Value, input: Vec<Value>) -> Value {
+fn short_turn(
+    thread: &Value,
+    access: Access,
+    model: &Value,
+    effort: &Value,
+    input: Vec<Value>,
+) -> Value {
     json!({
         "threadId": thread,
-        "approvalPolicy": Access::Chat.approval_policy(),
-        "approvalsReviewer": Access::Chat.approvals_reviewer(),
-        "sandboxPolicy": Access::Chat.sandbox_policy(),
+        "approvalPolicy": access.approval_policy(),
+        "approvalsReviewer": access.approvals_reviewer(),
+        "sandboxPolicy": access.sandbox_policy(),
         "model": model,
         "effort": effort,
         "input": input
@@ -875,6 +894,7 @@ fn chat_turn(thread: &Value, model: &Value, effort: &Value, input: Vec<Value>) -
 pub struct Aside {
     client: Client,
     thread: Value,
+    access: Access,
     model: Value,
     effort: Value,
 }
@@ -892,13 +912,13 @@ impl Aside {
         start: &Start,
         instructions: Option<&str>,
     ) -> Result<Self, String> {
-        let mut client = Client::open(workspace, Access::Chat).await?;
+        let mut client = Client::open(workspace, pick.access).await?;
         let account = account(&mut client).await?;
         if !matches!(connection(&account), Connection::Connected { .. }) {
             return Err("Sign in to Codex first.".into());
         }
-        let config = client.config(workspace, Access::Chat).await?;
-        let mut params = unsaved(workspace, config);
+        let config = client.config(workspace, pick.access).await?;
+        let mut params = unsaved(workspace, pick.access, config);
         let method = match start {
             Start::Branch { session, at } => {
                 params["threadId"] = json!(session);
@@ -920,6 +940,7 @@ impl Aside {
         Ok(Self {
             thread: opened["thread"]["id"].clone(),
             client,
+            access: pick.access,
             model: json!(pick.model),
             effort: json!(pick.effort),
         })
@@ -931,10 +952,11 @@ impl Aside {
         prompt: &str,
         images: &[PathBuf],
         emit: impl FnMut(&str),
+        work: impl FnMut(Report),
     ) -> Result<String, String> {
         let input = input(prompt, images);
-        let turn = chat_turn(&self.thread, &self.model, &self.effort, input);
-        let text = self.client.follow(turn, emit).await?;
+        let turn = short_turn(&self.thread, self.access, &self.model, &self.effort, input);
+        let text = self.client.follow(turn, emit, work).await?;
         match text.trim().is_empty() {
             true => Err("Codex returned an empty response.".into()),
             false => Ok(text),

@@ -12,11 +12,22 @@ const savedFavorites = () => JSON.parse(localStorage.getItem("favorites") || "[]
 const favorites = new Set(savedFavorites());
 let tab = "codex";
 let showOlder = false;
+/** The message has a choice, and so has the side question. They share the menus. */
+let main;
+const others = new Map();
+/** The one whose menu is open or was the last. */
 let host;
+/** The button that opened each menu. */
+const openers = new Map();
 
-/** `host` gives the current choice, the locked provider of a saved thread and a setter. */
+/** `options` give the current choice, the locked provider of a saved thread and a setter. */
 export function setupPicker(options) {
-  host = options;
+  main = host = options;
+}
+
+/** A second place for the choice, with buttons of its own. */
+export function addPicker(options, model, effort) {
+  others.set(model, options).set(effort, options);
 }
 
 function place(panel, trigger) {
@@ -39,7 +50,16 @@ function place(panel, trigger) {
 
 for (const trigger of document.querySelectorAll("[popovertarget]")) {
   const panel = document.getElementById(trigger.getAttribute("popovertarget"));
+  // This comes before the browser opens the menu.
+  trigger.addEventListener("click", () => {
+    openers.set(panel, trigger);
+    host = others.get(trigger) || main;
+  });
+}
+for (const panel of new Set([...document.querySelectorAll("[popovertarget]")].map((trigger) => document.getElementById(trigger.getAttribute("popovertarget"))))) {
   panel.addEventListener("beforetoggle", (event) => {
+    const trigger = openers.get(panel);
+    trigger.setAttribute("aria-expanded", String(event.newState === "open"));
     if (event.newState !== "open") return;
     if (panel === popup) {
       tab = host.choice().provider;
@@ -53,7 +73,6 @@ for (const trigger of document.querySelectorAll("[popovertarget]")) {
     requestAnimationFrame(() => { if (panel.matches(":popover-open")) place(panel, trigger); });
   });
   panel.addEventListener("toggle", (event) => {
-    trigger.setAttribute("aria-expanded", String(event.newState === "open"));
     if (event.newState !== "open") return;
     if (panel === popup) search.focus();
     else panel.querySelector("[aria-checked=true]")?.focus();
@@ -63,7 +82,7 @@ window.addEventListener("resize", () => {
   for (const panel of document.querySelectorAll("[popover]:popover-open")) {
     if (!overlay) panel.hidePopover();
     // A menu opened at the pointer has no trigger and stays where it is.
-    else if (find(`[popovertarget=${panel.id}]`)) place(panel, find(`[popovertarget=${panel.id}]`));
+    else if (openers.has(panel)) place(panel, openers.get(panel));
   }
 });
 
@@ -249,15 +268,18 @@ function effortBars(level) {
   return bars;
 }
 
-export function renderTriggers() {
-  const { provider, model, effort } = host.choice();
+/** Shows a choice on its two buttons. */
+export function renderChoice({ provider, model, effort }, models, efforts) {
   const current = modelOf(provider, model);
-  find("#model-trigger").replaceChildren(logo(provider), node("span", "", modelName(provider, model)), icon("down"));
-  const efforts = find("#effort-trigger");
+  models.replaceChildren(logo(provider), node("span", "", modelName(provider, model)), icon("down"));
   efforts.hidden = !current?.efforts.length;
   const level = effort || current?.defaultEffort;
   efforts.replaceChildren(effortBars(level), node("span", "", level ? effortName(level) : t("Effort")), icon("down"));
-  const percent = contextPercent(sumUsage(host.messages()).last);
+}
+
+export function renderTriggers() {
+  renderChoice(main.choice(), find("#model-trigger"), find("#effort-trigger"));
+  const percent = contextPercent(sumUsage(main.messages()).last);
   const ring = find("#context-trigger");
   ring.style.setProperty("--used", percent === null ? 0 : Math.max(2, percent));
   ring.dataset.tone = percent >= 90 ? "low" : percent >= 75 ? "warn" : "";

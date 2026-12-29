@@ -18,6 +18,10 @@ const autoOff = {
   model: t("Asc asks before every action, because this model does not work with Auto. Choose another model to use it."),
   sandbox: t("Asc asks before every action, because Auto needs the Windows sandbox of Codex. Set it up in Codex first."),
 };
+/** The message has an access, and so has the side question. They share the menu. */
+let main;
+let other;
+/** The one whose menu is open or was the last. */
 let host;
 
 export const autoNotice = (reason) => Object.hasOwn(autoOff, reason) ? autoOff[reason] : t("Asc asks before every action, because Auto is not available right now. An update of the CLI can help.");
@@ -25,35 +29,51 @@ export const autoNotice = (reason) => Object.hasOwn(autoOff, reason) ? autoOff[r
 /** The last pick, which every new thread starts with. The windows share it, and it stays on this computer. */
 export const newAccess = () => lastAccess(localStorage.getItem("access"));
 
-/** `host` gives the current choice, tells if the thread already has one, and takes a new one. */
+/** `options` give the current choice, tell if the thread already has one, and take a new one. */
 export function setupAccess(options) {
-  host = options;
+  main = host = options;
+  trigger.addEventListener("click", () => { host = main; });
+}
+
+/** A second place for the choice, with a button of its own. `only` names the modes that it has. */
+export function addAccess(options, button) {
+  other = options;
+  button.addEventListener("click", () => { host = other; });
+}
+
+/** Shows an access on its button, and returns what it says. */
+export function renderMode(button, access, locked) {
+  const { symbol, name, note } = modes[access] || modes.chat;
+  button.dataset.access = access;
+  button.replaceChildren(icon(symbol), node("span", "", name), ...(locked ? [] : [icon("down")]));
+  button.title = `${name}. ${note}`;
+  button.setAttribute("aria-label", `${t("Access to your computer")}: ${name}`);
 }
 
 /** The browser cannot start such a thread, but it can show one. */
 export function renderAccess() {
-  const { access, locked, available } = host.state();
-  const { symbol, name, note } = modes[access] || modes.chat;
+  const { access, locked, available } = main.state();
   trigger.hidden = !available && access === "chat";
   trigger.disabled = locked || !available;
-  trigger.dataset.access = access;
-  trigger.replaceChildren(icon(symbol), node("span", "", name), ...(trigger.disabled ? [] : [icon("down")]));
-  trigger.title = trigger.disabled ? `${name}. ${note} ${t("Start a new thread to change this.")}` : `${name}. ${note}`;
-  trigger.setAttribute("aria-label", `${t("Access to your computer")}: ${name}`);
+  renderMode(trigger, access, trigger.disabled);
+  if (trigger.disabled) trigger.title += ` ${t("Start a new thread to change this.")}`;
 }
 
 function renderModes() {
-  const { access } = host.state();
-  popup.replaceChildren(node("div", "popup-title", t("Access to your computer")), ...Object.entries(modes).map(([key, { symbol, name, note }]) => {
+  const { access, only = Object.keys(modes), refused } = host.state();
+  popup.replaceChildren(node("div", "popup-title", t("Access to your computer")), ...only.map((key) => {
+    const { symbol, name } = modes[key];
+    const off = refused && key !== "chat";
+    const note = off ? refused : modes[key].note;
     const row = node("button", "option-main access-option", icon(symbol), node("span", "", node("strong", "", name), node("small", "", note)));
     row.type = "button";
+    row.disabled = !!off;
     row.dataset.access = key;
     row.setAttribute("role", "menuitemradio");
     row.setAttribute("aria-checked", String(key === access));
     if (key === access) row.append(icon("check"));
     row.onclick = () => {
       popup.hidePopover();
-      localStorage.setItem("access", key);
       host.choose(key);
     };
     return row;

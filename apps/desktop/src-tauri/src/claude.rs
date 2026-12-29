@@ -1,5 +1,5 @@
 use crate::{
-    access::{Access, Approval, AutoOff, Outcome, Step},
+    access::{Access, Approval, AutoOff, Outcome, Report, Step},
     branch::{Start, LOST},
     chat::{
         accept, auto_is_off, note, path_dirs, refuse, settle, stream, Connection, Reply, RunState,
@@ -602,11 +602,6 @@ impl Response {
 }
 
 /// What one message says about actions on the computer. Those of a subagent count too.
-enum Report {
-    Started(Step),
-    Ended(String, Outcome),
-}
-
 fn reports(message: &Value) -> Vec<Report> {
     let blocks = message["message"]["content"].as_array();
     let blocks = blocks.into_iter().flatten();
@@ -701,7 +696,7 @@ pub async fn complete(
     prompt: &str,
 ) -> Result<String, String> {
     let mut short = Short::start(workspace, instructions)?;
-    short.answer(prompt, &[], |_| {}).await
+    short.answer(prompt, &[], |_| {}, |_| {}).await
 }
 
 /// Like `complete`, but for work that the small model does badly.
@@ -712,7 +707,7 @@ pub async fn compose(
     images: &[PathBuf],
 ) -> Result<String, String> {
     let mut short = Short::with(workspace, instructions, "sonnet", "medium")?;
-    short.answer(prompt, images, |_| {}).await
+    short.answer(prompt, images, |_| {}, |_| {}).await
 }
 
 /// The Claude Code started for the next screenshot. It answers only once.
@@ -725,7 +720,8 @@ const UNUSED: Duration = Duration::from_secs(60);
 /// Starts Claude Code before the question is known. Nothing is sent to the model.
 pub async fn prepare(workspace: &Path, instructions: &str) -> Result<(), String> {
     let mut short = Short::start(workspace, instructions)?;
-    short.write(&control("start", "initialize")).await?;
+    let start = control("start", "initialize");
+    short.process.write(&start).await?;
     let start = STARTS.fetch_add(1, Ordering::Relaxed) + 1;
     *READY.lock().map_err(|error| error.to_string())? = Some(short);
     tauri::async_runtime::spawn(async move {
@@ -755,18 +751,20 @@ pub async fn complete_ready(
     emit: impl FnMut(&str),
 ) -> Result<String, String> {
     let mut kept = READY.lock().ok().and_then(|mut ready| ready.take());
-    let running = |short: &mut Short| matches!(short.child.try_wait(), Ok(None));
-    let mut short = match kept.take_if(running) {
+    let mut short = match kept.take_if(Short::is_running) {
         Some(short) => short,
         None => Short::start(workspace, instructions)?,
     };
     let image = [image.to_owned()];
-    short.answer(prompt, &image, emit).await
+    short.answer(prompt, &image, emit, |_| {}).await
 }
 
-/// What a side question gets: no tools, and nothing that the user set up. See `side.rs`.
+/// What a side question gets. Without full access it has no tools, and nothing that the user set
+/// up. See `side.rs`.
 fn side_arguments(pick: &Pick, start: &Start) -> Vec<String> {
-    let mut arguments = [&NO_TOOLS[..], &UNSAVED].concat();
+    let access = access_arguments(pick.access, &OwnRules::default());
+    let mut arguments = access.iter().map(String::as_str).collect::<Vec<_>>();
+    arguments.extend(UNSAVED);
     for (name, value) in [("--model", &pick.model), ("--effort", &pick.effort)] {
         if let Some(value) = value {
             arguments.extend([name, value]);
@@ -776,16 +774,48 @@ fn side_arguments(pick: &Pick, start: &Start) -> Vec<String> {
     arguments.into_iter().map(str::to_owned).collect()
 }
 
-/// Claude Code that only talks and saves no session. It ends when this is dropped.
+/// Refuses what a program without a thread asks. Nobody can answer it there. Even with full
+/// access Claude Code asks when a rule of the user says so.
+fn refusal(message: &Value) -> String {
+    let id = &message["request_id"];
+    let response = match message["request"]["subtype"] == "can_use_tool" {
+        true => json!({"subtype": "success", "request_id": id, "response": {
+            "behavior": "deny",
+            "message": "The settings of the user ask about this action, and nobody can be asked here. Do not reach the same result in another way."
+        }}),
+        false => {
+            json!({"subtype": "error", "request_id": id, "error": "Unsupported request in Asc chat"})
+        }
+    };
+    json!({"type": "control_response", "response": response}).to_string() + "\n"
+}
+
+/// Claude Code that saves no session. It only talks, unless a side question has full access. It
+/// ends when this is dropped.
 pub struct Short {
-    child: Child,
-    input: ChildStdin,
+    process: Session,
     lines: Output,
+    /// It can run commands, which it has to stop before it ends.
+    acts: bool,
     /// Claude Code refuses a branch before anything else.
     may_be_lost: bool,
 }
 
+impl Drop for Short {
+    fn drop(&mut self) {
+        if !self.acts {
+            // Killed at once, so it uses nothing more of the plan.
+            self.process.0.take();
+        }
+    }
+}
+
 impl Short {
+    fn is_running(&mut self) -> bool {
+        let process = self.process.0.as_mut();
+        process.is_some_and(|(child, _)| matches!(child.try_wait(), Ok(None)))
+    }
+
     fn start(workspace: &Path, instructions: &str) -> Result<Self, String> {
         Self::with(workspace, instructions, "haiku", "low")
     }
@@ -811,9 +841,17 @@ impl Short {
     /// Starts Claude Code for a side question. A branch keeps the system prompt of its session,
     /// so the instructions have to come with the question.
     pub fn aside(workspace: &Path, pick: &Pick, start: &Start) -> Result<Self, String> {
-        let mut command = command(workspace)?;
+        let acts = pick.access.acts();
+        let mut command = match acts {
+            true => own_command(workspace)?,
+            false => command(workspace)?,
+        };
+        // The end of such a task would begin a turn between two questions, and its result would
+        // look like the next answer.
+        command.env("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS", "1");
         command.args(STREAM).args(side_arguments(pick, start));
         let mut short = Self::spawn(command)?;
+        short.acts = acts;
         short.may_be_lost = start.is_branch();
         Ok(short)
     }
@@ -823,29 +861,27 @@ impl Short {
             .stdin(Stdio::piped())
             .spawn()
             .map_err(|error| error.to_string())?;
+        let input = child.stdin.take().ok_or("No input.")?;
+        let output = child.stdout.take().ok_or("No output.")?;
         Ok(Self {
-            input: child.stdin.take().ok_or("No input.")?,
-            lines: BufReader::new(child.stdout.take().ok_or("No output.")?).lines(),
-            child,
+            process: Session(Some((child, input))),
+            lines: BufReader::new(output).lines(),
+            acts: false,
             may_be_lost: false,
         })
     }
 
-    async fn write(&mut self, text: &str) -> Result<(), String> {
-        let written = self.input.write_all(text.as_bytes()).await;
-        written.map_err(|error| error.to_string())
-    }
-
     /// Answers one question. The next one goes on with the same conversation. `emit` gets the
-    /// text written so far.
+    /// text written so far, and `work` the actions on the computer.
     pub async fn answer(
         &mut self,
         prompt: &str,
         images: &[PathBuf],
         mut emit: impl FnMut(&str),
+        mut work: impl FnMut(Report),
     ) -> Result<String, String> {
         let message = user_message(prompt, &read_images(images)?);
-        let sent = self.write(&format!("{message}\n")).await;
+        let sent = self.process.write(&format!("{message}\n")).await;
         if sent.is_err() && self.may_be_lost {
             return Err(LOST.into());
         }
@@ -860,6 +896,11 @@ impl Short {
             .map_err(|error| error.to_string())?
         {
             let message = serde_json::from_str::<Value>(&line).unwrap_or_default();
+            if message["type"] == "control_request" {
+                self.process.write(&refusal(&message)).await?;
+                continue;
+            }
+            reports(&message).into_iter().for_each(&mut work);
             match message["type"].as_str() {
                 Some("result") if self.may_be_lost => return Err(LOST.into()),
                 Some("system" | "stream_event" | "assistant") => self.may_be_lost = false,
@@ -1231,7 +1272,7 @@ mod tests {
     fn a_side_question_has_no_tools_and_saves_nothing() {
         let pick = Pick {
             model: Some("haiku".into()),
-            effort: None,
+            ..Default::default()
         };
         let start = Start::Branch {
             session: "s".into(),
@@ -1245,6 +1286,29 @@ mod tests {
              --fork-session --resume-session-at m"
         );
         assert!(!arguments.contains("--mcp-config") && !arguments.contains("allowedTools"));
+
+        // With full access it has its tools, and still no session of its own.
+        let pick = Pick {
+            access: Access::Full,
+            ..pick
+        };
+        let arguments = side_arguments(&pick, &start).join(" ");
+        assert!(arguments.contains("--permission-mode bypassPermissions"));
+        assert!(!arguments.contains("--tools"));
+        assert!(arguments.contains("--no-session-persistence"));
+        assert!(arguments.contains("--fork-session"));
+    }
+
+    #[test]
+    fn nobody_answers_a_side_question_about_an_action() {
+        let ask = |subtype: &str| {
+            let request = json!({"request_id": "1", "request": {"subtype": subtype}});
+            serde_json::from_str::<Value>(&refusal(&request)).unwrap()["response"].clone()
+        };
+        let denied = ask("can_use_tool");
+        assert_eq!(denied["request_id"], "1");
+        assert_eq!(denied["response"]["behavior"], "deny");
+        assert_eq!(ask("mcp_message")["subtype"], "error");
     }
 
     #[test]

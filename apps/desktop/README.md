@@ -139,12 +139,16 @@ W oknie aplikacji można dopytać o coś z rozmowy, nic do niej nie dodając, na
 
 Model zna rozmowę do ostatniej skończonej odpowiedzi z chwili pierwszego pytania w panelu, także gdy wątek właśnie odpowiada. Nic z panelu nie trafia do wątku: ani do `conversations.json`, wyszukiwania, tytułu, zużycia wątku, kolejki i propozycji pytań, ani do sesji CLI, więc model nie będzie tego później pamiętać. Pytanie korzysta z planu jak każde inne. Długi wątek trzeba przy pierwszym pytaniu przeczytać w całości, bo odgałęzienie bez narzędzi nie korzysta z pamięci podręcznej wątku. Przy wyczerpanym limicie panel mówi o tym i oddaje pytanie do pola, ale niczego nie planuje.
 
-Pytanie na boku zawsze ma tylko dostęp Chat, nawet w wątku z pełnym dostępem. Model nie może zmieniać plików, uruchamiać poleceń, wybierać folderów ani prosić o zgodę:
+Pod polem są te same przyciski co w wątku: model, poziom rozumowania i dostęp do komputera. Model i poziom idą za wątkiem, dopóki użytkownik nie wybierze innych. Wybór działa tylko w panelu tego wątku i trwa do zamknięcia Asc. Dostawca zostaje ten sam co w wątku.
+
+Dostęp zaczyna się zawsze od **Chat only**, nawet w wątku z pełnym dostępem. Model nie może wtedy zmieniać plików, uruchamiać poleceń, wybierać folderów ani prosić o zgodę:
 
 - **Claude Code:** `--resume`, `--fork-session` i `--no-session-persistence` z pustą listą narzędzi.
 - **Codex:** `thread/fork` z `ephemeral`, piaskownicą tylko do odczytu i wyłączonymi narzędziami. Odgałęzienie pamięta nazwy narzędzi Asc z wątku, ale Asc odrzuca ich wywołania.
 
-Oba programy zachowują w odgałęzieniu dawne instrukcje systemowe, dlatego zasady pytania na boku stoją w samym pytaniu. Program działa, dopóki panel jest otwarty. Po zatrzymaniu, błędzie lub zmianie modelu następne pytanie zaczyna nowe odgałęzienie i dostaje wcześniejsze pytania z panelu jako tekst. Gdy sesji nie można odgałęzić, Asc podaje wiadomości wątku jako tekst, tak jak przy edycji.
+Po wybraniu **Full access** model uruchamia polecenia i zmienia pliki bez pytania, z tymi samymi ustawieniami co wątek z pełnym dostępem. Zaczyna w folderze domowym i zna folder wątku. Panel pokazuje listę tego, co zrobił, a zmiany na komputerze zostają po jego zamknięciu. Odpowiedź może wtedy trwać do godziny zamiast czterech minut. Trybów **Ask every time** i **Auto** panel nie ma, bo ich pytania o zgodę należą do wątku. Gdy zgody wymagają własne ustawienia Claude Code użytkownika, Asc odmawia. Pełnego dostępu nie ma też w wątku z wiadomościami z przeglądarki, bo mogła je napisać strona internetowa. Asc zapisuje to przy wątku od wersji z tym wyborem, a wcześniej tylko wtedy, gdy wątek zaczął się w przeglądarce.
+
+Oba programy zachowują w odgałęzieniu dawne instrukcje systemowe, dlatego zasady pytania na boku stoją w samym pytaniu. Program działa, dopóki panel jest otwarty. Po zatrzymaniu, błędzie lub zmianie modelu, poziomu albo dostępu następne pytanie zaczyna nowe odgałęzienie i dostaje wcześniejsze pytania z panelu jako tekst. Gdy sesji nie można odgałęzić, Asc podaje wiadomości wątku jako tekst, tak jak przy edycji.
 
 Panel jest jeden. Zamyka go przejście do innego wątku, usunięcie wątku, zamknięcie okna i wyjście z Asc, a trwająca odpowiedź się wtedy kończy. Odpowiedź na boku zajmuje jedno z 8 miejsc na odpowiedzi naraz. Nakładka, rozszerzenie i dashboard jej nie mają, a Asc odrzuca stamtąd takie polecenia. Kod jest w `src-tauri/src/side.rs` i `ui/side.js`. Testy z prawdziwymi programami wysyłają kilka krótkich pytań i sprawdzają, że wątek i jego sesja się nie zmieniły: `cargo test --locked side_questions_change_nothing -- --ignored`.
 

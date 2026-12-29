@@ -169,6 +169,10 @@ pub struct Conversation {
     /// It began in the browser extension or the dashboard.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_browser: bool,
+    /// A message came from there, also in a thread that began in the app. A web page could have
+    /// written it, so no model that can act may read this thread.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub browser_wrote: bool,
     /// The choice for the next message. `None` follows the provider's default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -193,6 +197,11 @@ pub struct Conversation {
 }
 
 impl Conversation {
+    /// Whether a side question here may work on the computer. See `browser_wrote`.
+    pub fn may_act_aside(&self) -> bool {
+        !self.from_browser && !self.browser_wrote
+    }
+
     /// The session of its provider.
     pub fn session(&self) -> Option<String> {
         match self.provider {

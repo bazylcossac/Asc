@@ -1,10 +1,13 @@
+import { addAccess, renderMode } from "./access.js";
 import { inBrowser } from "./appearance.js";
 import { t, told } from "./i18n.js";
 import { copyButton, growingMarkdown, markdown } from "./markdown.js";
 import { overlay } from "./overlay.js";
+import { addPicker, renderChoice } from "./picker.js";
 import { icon, node, outOfUsage, providerName, refreshProviders } from "./providers.js";
 import { joinMessages, withQuote } from "./quote.js";
 import { readButton, stopReading } from "./reading.js";
+import { stepList } from "./steps.js";
 
 const { core, event } = window.__TAURI__;
 const find = (selector) => document.querySelector(selector);
@@ -20,6 +23,24 @@ export const hasSide = !overlay && !inBrowser;
 let page;
 /** The open panel. Its questions are nowhere else, so they go away with it. */
 let open;
+/**
+ * What the user picked in the panel of each thread, until Asc closes. The model follows the thread
+ * before that. The access never does: a question about a word needs no computer.
+ */
+const picks = new Map();
+
+function choice() {
+  const { id, provider, model, effort, mayAct } = page();
+  const { access = "chat", ...picked } = picks.get(id) || {};
+  return { provider, model, effort, ...picked, access: mayAct ? access : "chat" };
+}
+
+function pick(change) {
+  const { id } = page();
+  picks.set(id, { ...picks.get(id), ...change });
+  showForm();
+  field.focus();
+}
 
 /** The reset time of a used-up limit arrives after the error, so this is drawn again. */
 function showError(error = "", provider) {
@@ -42,6 +63,10 @@ function showForm() {
   const { ready, running } = page();
   // The first question decides what the model knows.
   if (!list.children.length) find("#side-running").hidden = !running;
+  const picked = choice();
+  renderChoice(picked, find("#side-model"), find("#side-effort"));
+  renderMode(find("#side-access"), picked.access);
+  find("#side-acts").hidden = picked.access === "chat";
   find("#side-stop").hidden = !open?.live;
   find("#side-send").hidden = !!open?.live;
   find("#side-send").disabled = !ready || !field.value.trim();
@@ -113,6 +138,16 @@ function waiting(provider) {
   return dots;
 }
 
+/** Shows what the model does on the computer, and leaves the list as open as it was. */
+function drawSteps(live, running) {
+  if (!live.steps.length) return;
+  const list = stepList(live.steps, running);
+  list.open = !!live.list?.open;
+  if (live.list) live.list.replaceWith(list);
+  else live.answer.before(list);
+  live.list = list;
+}
+
 /** Draws the text that a reply has so far, once in a frame. */
 function draw(live) {
   live.frame ||= requestAnimationFrame(() => {
@@ -138,7 +173,8 @@ function reason(error, provider) {
 }
 
 async function send() {
-  const { provider, model, effort, ready } = page();
+  const { ready } = page();
+  const { provider, model, effort, access } = choice();
   const text = field.value.trim();
   if (!open || open.live || !ready || !text) return;
   const here = open;
@@ -148,7 +184,7 @@ async function send() {
   question.setAttribute("aria-label", t("You"));
   const reply = node("article", "message assistant", answer);
   reply.setAttribute("aria-label", providerName(provider));
-  const live = here.live = { id: crypto.randomUUID(), text: "", drawn: "", answer, grow: growingMarkdown(answer) };
+  const live = here.live = { id: crypto.randomUUID(), text: "", drawn: "", steps: [], answer, grow: growingMarkdown(answer) };
   field.value = "";
   setQuote();
   showError();
@@ -157,17 +193,22 @@ async function send() {
   showForm();
 
   try {
-    const whole = await core.invoke("ask_side", { conversationId, id: live.id, text: withQuote(quote, text), model, effort });
+    const { text: whole, steps } = await core.invoke("ask_side", { conversationId, id: live.id, text: withQuote(quote, text), model, effort, access });
     if (open !== here) return;
     follow(() => {
+      live.steps = steps;
+      drawSteps(live);
       answer.replaceChildren(...markdown(whole));
       reply.append(node("footer", "message-details", copyButton(() => whole, t("Copy reply")), ...readButton(here.key, here.count++, whole)));
     });
   } catch (error) {
     if (open !== here) return;
-    if (live.text) follow(() => {
+    if (live.text || live.steps.length) follow(() => {
+      // The program stopped its commands before it ended.
+      live.steps = live.steps.map((step) => step.outcome === "running" ? { ...step, outcome: "stopped" } : step);
+      drawSteps(live);
       answer.replaceChildren(...markdown(live.text));
-      reply.append(node("p", "failed small", t("This reply did not finish.")));
+      reply.append(node("p", "failed small", live.steps.length ? t("This reply did not finish. Changes that were already made stay.") : t("This reply did not finish.")));
     });
     else {
       // The question comes back in front of what was written in the meantime.
@@ -192,6 +233,20 @@ export function setupSide(state) {
   page = state;
   opener.hidden = !hasSide;
   if (!hasSide) return;
+  addPicker({
+    choice,
+    locked: () => page().provider,
+    choose: ({ model, effort }) => pick({ model, effort }),
+  }, find("#side-model"), find("#side-effort"));
+  addAccess({
+    // The modes that ask need a thread for their questions.
+    state: () => ({
+      access: choice().access,
+      only: ["chat", "full"],
+      refused: page().mayAct ? "" : t("This thread has messages from the browser, so a side question in it cannot get full access."),
+    }),
+    choose: (access) => pick({ access }),
+  }, find("#side-access"));
   opener.title = `${t("Ask on the side")} (${document.body.classList.contains("apple") ? "⌘" : "Ctrl+"}J)`;
   opener.onclick = () => open ? closeSide() : askAside();
   // The focus stays in the message, so it comes back there.
@@ -225,10 +280,15 @@ export function setupSide(state) {
   });
   // A page that loaded again has lost its panel.
   core.invoke("close_side").catch(console.error);
-  void event.listen("asc:side", ({ payload: { id, text } }) => {
+  void event.listen("asc:side", ({ payload: { id, text, steps } }) => {
     // The panel closed before Asc began to answer.
     if (!open) return void core.invoke("close_side").catch(console.error);
     if (open.live?.id !== id) return;
+    if (steps) follow(() => {
+      open.live.steps = steps;
+      drawSteps(open.live, true);
+    });
+    if (text === undefined) return;
     open.live.text = text;
     draw(open.live);
   });
