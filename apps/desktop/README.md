@@ -172,11 +172,23 @@ W nowym wątku obok modelu wybierasz, co Codex albo Claude Code może zrobić. W
 | --- | --- |
 | **Chat only** | Tylko odpowiada. Nie ma poleceń, plików ani serwerów MCP. |
 | **Ask every time** | Działa na komputerze, ale każde polecenie, odczyt pliku i zmianę pokazuje najpierw w miejscu pola wiadomości. Wykonuje je dopiero po **Allow**. Przycisk działa po sekundzie, a przy długiej treści dopiero po przewinięciu do jej końca. Enter nie zatwierdza. Decyzje zostają w wątku. |
+| **Auto** | Działa na komputerze, a o działaniach zamiast Ciebie decyduje drugi model tego samego dostawcy. Może się mylić. Gdy Claude Code nie rozstrzygnie działania sam, dostajesz to samo pytanie o zgodę. To, co zablokuje bez pytania, jest na liście działań jako niedozwolone, z powodem, jeśli go podał. |
 | **Full access** | Uruchamia polecenia, zmienia pliki i korzysta z sieci bez pytania. Używa też serwerów MCP i ustawień z konfiguracji danego CLI. |
 
-W dwóch ostatnich trybach model zaczyna w katalogu domowym i ma do 60 minut na odpowiedź. **Stop** i zamknięcie Asc kończą też uruchomione polecenia, ale nie cofają zmian. Na macOS system może przy pierwszym użyciu zapytać, czy Asc może otworzyć Biurko, Dokumenty lub Pobrane. Wątki sprzed tego wyboru są w trybie **Chat only**.
+W trzech ostatnich trybach model ma do 60 minut na odpowiedź. **Stop** i zamknięcie Asc kończą też uruchomione polecenia, ale nie cofają zmian. Na macOS system może przy pierwszym użyciu zapytać, czy Asc może otworzyć Biurko, Dokumenty lub Pobrane. Wątki sprzed tego wyboru są w trybie **Chat only**.
+
+W **Ask every time** i **Full access** model zaczyna w katalogu domowym. W **Auto** Codex też, a Claude Code w pustym katalogu `auto` w danych Asc.
 
 W **Ask every time** Asc wyłącza to, co nie pyta o zgodę: serwery MCP, wtyczki i wyszukiwanie w sieci Codexa. Reguły uprawnień Claude Code z ustawień użytkownika też tam nie działają. Wyjątkiem są własne reguły Codexa z `~/.codex/rules`: polecenie, na które pozwalają, może wykonać się bez pytania.
+
+W **Auto** obowiązują te same ograniczenia co w **Ask every time**: bez serwerów MCP, wtyczek i wyszukiwania w sieci Codexa. Bez pytania może się wykonać:
+
+- **Claude Code:** odczyt i przeszukiwanie plików, polecenia, które tylko czytają, zmiany w pustym katalogu startowym oraz wszystko, na co zgodzi się model sprawdzający (tryb `auto` Claude Code). W katalogu startowym Claude Code zmienia pliki bez sprawdzania, dlatego nie jest nim katalog domowy. Po kilku blokadach z rzędu Claude Code pyta Ciebie. Z ustawień użytkownika (`~/.claude/settings.json`) działają tylko reguły, które zaostrzają: `permissions.deny` i `permissions.ask`. Reguły `allow` i sekcja `autoMode` nie działają.
+- **Codex:** polecenia w piaskownicy, która pozwala czytać cały dysk, ale nie zapisywać ani korzystać z sieci, oraz wszystko poza nią, na co zgodzi się model sprawdzający (`approvalsReviewer: auto_review`). Ten model zgadza się albo odmawia i sam nie przekazuje decyzji Tobie. Polecenie dozwolone w `~/.codex/rules` może się wykonać bez sprawdzania, tak jak w **Ask every time**. Zasada `untrusted` nie działa z modelem sprawdzającym, a `on-request` bez piaskownicy wykonuje wszystko od razu, więc te ustawienia muszą iść w parze.
+
+Gdy **Auto** nie działa, Asc pyta o każde działanie jak w **Ask every time** i pisze w wątku dlaczego. Dzieje się tak, gdy CLI jest za stare, model lub konto nie ma tego trybu, wyłączają go ustawienia użytkownika (`disableAutoMode` w Claude Code, `features.guardian_approval` w Codexie) lub organizacji albo Codex nie ma skonfigurowanej piaskownicy Windows. Claude Code zaczyna w trybie, który pyta, i dostaje wiadomość dopiero po potwierdzeniu **Auto**. Gdy wyjdzie z niego w trakcie odpowiedzi, Asc włącza pytanie o wszystko. Przy Codeksie Asc sprawdza też, jakie zasady wątek naprawdę dostał.
+
+W `conversations.json` i `queue.json` wątek w **Auto** ma `"access": "ask"` i osobne pole `"auto": true`. Starsza wersja Asc uznałaby nieznany tryb za uszkodzoną historię, a tak po prostu pyta o każde działanie.
 
 Pytania z rozszerzenia i dashboardu mają zawsze tryb **Chat only**. Nie można z nich pisać w wątku z dostępem do komputera, bo tekst ze strony zostałby w historii, którą model czyta przed następnym poleceniem. Dashboard pokazuje taki wątek, ale nie widzi pytań o zgodę, nie odpowiada na nie i nie zatrzymuje odpowiedzi.
 
@@ -184,7 +196,7 @@ Nad odpowiedzią jest zwinięta lista działań modelu: poleceń, zmienionych pl
 
 Wzory w LaTeX-u Asc rysuje w odpowiedzi: `$...$`, `$$...$$`, `\(...\)`, `\[...\]` i bloki ```` ```math ````. Kwoty, na przykład „$5 and $10”, i kod zostają tekstem. Dopóki koniec wzoru nie nadejdzie, widać jego źródło. Tak samo jest przy wzorze z błędem, dłuższym niż 5000 znaków, z własnymi definicjami (`\newcommand`, `\def`), z linkiem lub z obrazem. Skopiowanie odpowiedzi albo jej zaznaczonej części daje oryginalny TeX. Długi wzór przewija się w poziomie. Kod jest w `ui/math.js`, a rysuje KaTeX z `ui/vendor`, bez sieci. Używamy jego HTML z własnymi fontami zamiast samego MathML, bo Chromium nie obsługuje w MathML między innymi wyrównania kolumn, `\cancel` i `\boxed`, a wygląd zależałby od fontów w systemie. Z tego samego kodu korzystają dashboard i rozszerzenie.
 
-Tryby i opis działań są w `src-tauri/src/access.rs`, a ustawienia obu CLI w `codex.rs` i `claude.rs`. Testy z prawdziwymi programami wysyłają po jednym krótkim zapytaniu: `cargo test --locked asking_runs -- --ignored`, `cargo test --locked full_access -- --ignored` oraz bez zapytania `cargo test --locked a_chat_starts_none -- --ignored`.
+Tryby i opis działań są w `src-tauri/src/access.rs`, a ustawienia obu CLI w `codex.rs` i `claude.rs`. Testy z prawdziwymi programami wysyłają po jednym krótkim zapytaniu: `cargo test --locked asking_runs -- --ignored`, `cargo test --locked auto_reviews -- --ignored`, `cargo test --locked full_access -- --ignored` oraz bez zapytania `cargo test --locked a_chat_starts_none -- --ignored` i `cargo test --locked auto_needs_the_windows -- --ignored`.
 
 ## Pytania modelu i prywatne wartości
 

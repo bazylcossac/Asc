@@ -547,6 +547,7 @@ textarea:focus-visible { outline: none; }
 .steps code { padding: 0; background: none; font-size: 11.5px; }
 .steps li code { max-height: 90px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .steps small { color: var(--error); }
+.steps li p { grid-column: 2 / -1; margin: 0; color: var(--muted); overflow-wrap: anywhere; }
 .message .steps .failed { color: inherit; }
 .steps .stopped small { color: var(--muted); }
 .step-kind { color: var(--muted); line-height: 0; padding-top: 2px; }

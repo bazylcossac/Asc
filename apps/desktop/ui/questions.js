@@ -133,7 +133,7 @@ function allowAfterReading(allow, code, hint) {
 }
 
 /** One action that waits for a yes. Enter does nothing here, because it could belong to a message in progress. */
-function drawApproval({ action, detail, folder, reason }) {
+function drawApproval({ action, detail, folder, reason, review }) {
   const [symbol, title] = actions[action];
   const lines = detail.split("\n").map((line) => {
     const sign = action === "change" && { "+": "added", "-": "removed" }[line[0]];
@@ -145,6 +145,7 @@ function drawApproval({ action, detail, folder, reason }) {
   const body = node("div", "question-body", code);
   if (folder) body.append(node("div", "muted small", t("Folder: {folder}", { folder })));
   if (reason) body.append(node("div", "muted small", t("The model says: {reason}", { reason })));
+  if (review) body.append(node("div", "muted small", t("The reviewer says: {reason}", { reason: review })));
   const hint = node("div", "muted small", t("Scroll to the end to allow this."));
   hint.hidden = true;
   body.append(hint);

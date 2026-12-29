@@ -17,6 +17,14 @@ describe("replies in the chat window", () => {
     expect(replies.get("b").question).toBeNull();
   });
 
+  test("say in the middle of a reply that Auto is off", () => {
+    const replies = new Map();
+    takeReplies(replies, { running: [running("a")] });
+    expect(replies.get("a").notice).toBeUndefined();
+    takeReplies(replies, { running: [running("a", { notice: "model" })] });
+    expect(replies.get("a").notice).toBe("model");
+  });
+
   test("keep the text that arrived after the snapshot was made", () => {
     const replies = new Map([["a", { id: "a", text: "longer text" }]]);
     takeReplies(replies, { running: [running("a", { text: "longer" })] });
