@@ -250,7 +250,9 @@ button.group-label:hover { color: var(--foreground); }
 .folder-group > .icon-button .icon { width: 12px; height: 12px; }
 .folder-group:hover > .icon-button, .folder-group > .icon-button:focus-visible { opacity: 1; }
 :is(.thread-row, .folder-group) + .folder-group, .folder-group + div.group-label { margin-top: 8px; }
-.thread-details .thread-branch { flex: 0 1 auto; min-width: 0; }
+/* A long branch gives way to the model and the time. */
+.thread-details:has(.thread-branch) > span { flex: 0 0 auto; max-width: 50%; }
+.thread-details .thread-branch { flex: 1 1 0; min-width: 0; }
 .thread-branch .icon { flex: none; }
 .thread-branch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #no-threads { padding: 4px 8px; }
