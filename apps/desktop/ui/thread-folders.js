@@ -131,11 +131,14 @@ function setupDrag(move, create) {
       const speed = y < box.top + 32 ? -8 : y > box.bottom - 48 ? 8 : 0;
       if (speed) nav.scrollTop += speed;
     }
-    const over = document.elementFromPoint(x, y)?.closest("#new-folder, #results-label, [data-folder], .group-label");
+    const over = document.elementFromPoint(x, y)?.closest("#new-folder, #results-label, [data-folder], [data-key=snoozed], #threads");
     let next = over;
     if (over?.dataset.folder) {
       if (over.dataset.folder === from) next = null;
-    } else if (over !== add && (!from || over?.dataset.key === "snoozed")) next = null;
+    } else if (over !== add) {
+      // Anywhere else in the list takes the thread out of its folder.
+      next = from && over && over.dataset.key !== "snoozed" ? label : null;
+    }
     if (next !== target) {
       target?.classList.remove("drop-target");
       target = next;

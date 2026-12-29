@@ -552,20 +552,6 @@ function timeLabel(seconds) {
   return formatTime(time, today ? { hour: "2-digit", minute: "2-digit" } : { month: "short", day: "numeric" });
 }
 
-/** How many midnights ago the thread was last used. Old threads without a time count as older. */
-function daysAgo(seconds) {
-  if (!seconds) return Infinity;
-  const midnight = (time) => new Date(time).setHours(0, 0, 0, 0);
-  // A day of a clock change is an hour shorter or longer.
-  return Math.max(0, Math.round((midnight(Date.now()) - midnight(seconds * 1000)) / 86_400_000));
-}
-const groups = [
-  [t("Today"), (days) => days === 0],
-  [t("Yesterday"), (days) => days === 1],
-  [t("Last 7 days"), (days) => days < 7],
-  [t("Older"), () => true],
-];
-
 const SNOOZES = [...[3, 6, 12, 24].map((count) => [count, t("{count} hours", { count })]), [168, t("{count} days", { count: 7 })]];
 const now = () => Date.now() / 1000;
 const asleep = (thread) => thread.snoozedUntil > now();
@@ -817,7 +803,8 @@ function renderThreads() {
     next.set(thread.id, item);
     return item.node;
   };
-  const listed = new Map([t("Pinned"), ...groups.map(([label]) => label)].map((label) => [label, []]));
+  const pinned = [];
+  const loose = [];
   const byFolder = new Map(folders.list.map(({ id }) => [id, []]));
   let count = 0;
   const snoozed = [];
@@ -844,9 +831,7 @@ function renderThreads() {
       projects.get(project).push([thread, hit]);
       continue;
     }
-    const days = daysAgo(usedAt(thread));
-    const label = thread.pinned ? t("Pinned") : groups.find(([, fits]) => fits(days))[0];
-    listed.get(label).push([thread, hit]);
+    (thread.pinned ? pinned : loose).push([thread, hit]);
   }
   // The row under the card is about to be replaced.
   hidePeek();
@@ -862,15 +847,12 @@ function renderThreads() {
     hidden += threads.length - shown.length;
     appendRows(shown);
   }
-  function appendDays(label, threads) {
-    if (!threads.length) return;
-    if (!room) return void (hidden += threads.length);
-    const heading = node("div", "group-label", label);
-    heading.dataset.key = "day-" + label;
+  if (pinned.length) {
+    const heading = node("div", "group-label", t("Pinned"));
+    heading.dataset.key = "pinned";
     items.push(heading);
-    appendRoom(threads);
+    appendRoom(pinned);
   }
-  appendDays(t("Pinned"), listed.get(t("Pinned")));
   if (lastQuery !== query) folders.filter(query);
   for (const folder of folders.list) {
     const threads = byFolder.get(folder.id);
@@ -893,7 +875,13 @@ function renderThreads() {
     items.push(projectHeading(project, names.get(project), threads, open));
     if (open) appendRoom(threads);
   }
-  for (const [label] of groups) appendDays(label, listed.get(label));
+  // A line keeps the threads without a folder apart from the last group.
+  if (items.length && loose.length && room) {
+    const line = node("div", "list-line");
+    line.dataset.key = "line";
+    items.push(line);
+  }
+  appendRoom(loose);
   if (hidden) items.push(moreRows(hidden));
   // A search shows what it found, also among the snoozed threads.
   const open = showSnoozed || !!query;

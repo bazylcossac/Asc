@@ -233,6 +233,7 @@ html:not(.overlay) #threads { padding-bottom: 62px; scroll-padding-bottom: 62px;
 .group-label { gap: 8px; padding-right: 8px; }
 .group-label::after { content: ""; flex: 1; height: 1px; background: var(--border); }
 .thread-row + .group-label { margin-top: 8px; }
+.list-line { height: 1px; margin: 8px; background: var(--border); }
 button.group-label { width: 100%; border-radius: 8px; text-align: left; }
 button.group-label:hover { color: var(--foreground); }
 .group-label .icon { width: 12px; height: 12px; transition: transform .16s var(--ease-out); }
