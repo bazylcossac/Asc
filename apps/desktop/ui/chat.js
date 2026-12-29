@@ -1483,12 +1483,7 @@ if (overlay) {
   find("#show-sidebar use").setAttribute("href", "#i-thread");
   setLabel(find("#show-sidebar"), t("Threads"));
   find("#overlay-new").onclick = () => find("#new").click();
-  find("#fold").onclick = () => fold(true);
-  find("#unfold").onclick = () => {
-    fold(false);
-    lookAgain();
-    prompt.focus();
-  };
+  document.addEventListener("unfolded", lookAgain);
   for (const button of document.querySelectorAll("[data-hide]")) button.onclick = () => hide().catch(showError);
   find("#open-app").onclick = async () => {
     // The file would come to a draft that is no longer here.

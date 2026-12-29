@@ -1030,7 +1030,7 @@ dialog::backdrop { background: #0007; }
 /* A menu made the card taller. The message stays at its bottom, and the menu fills the rest. */
 .overlay .shell.grown .workspace { flex: 1; }
 .overlay .shell.grown .compose-area { margin-top: auto; }
-.overlay.folded .pill { display: flex; align-items: center; gap: 4px; width: max-content; max-width: 300px; height: 40px; padding: 0 6px 0 14px; border: 1px solid var(--edge); border-radius: 20px; background: var(--background); box-shadow: 0 3px 11px #00000059; user-select: none; }
+.overlay.folded .pill { display: flex; align-items: center; gap: 4px; width: max-content; max-width: min(300px, 100%); height: 40px; padding: 0 6px 0 14px; border: 1px solid var(--edge); border-radius: 20px; background: var(--background); box-shadow: 0 3px 11px #00000059; user-select: none; }
 .pill .brand { flex: none; margin-right: 4px; }
 
 /* Liquid Glass. The system draws the panes under the page, so the page only adds text and light fills. */
@@ -1048,7 +1048,7 @@ dialog::backdrop { background: #0007; }
 .overlay.glass .suggestions button { background: var(--hover); border-color: var(--border); }
 /* A menu can lie over text of the page, which the system's glass cannot blur. */
 .overlay.glass .popup { border-radius: 18px; border-color: transparent; background: color-mix(in srgb, var(--panel) 55%, transparent); backdrop-filter: blur(24px) saturate(1.6); box-shadow: none; }
-#unfold { display: flex; align-items: center; gap: 8px; min-width: 0; height: 28px; padding: 0 9px; border-radius: 8px; font-weight: 500; }
+#unfold { display: flex; flex: 1 1 auto; align-items: center; gap: 8px; min-width: 0; height: 28px; padding: 0 9px; border-radius: 8px; font-weight: 500; }
 #unfold span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pill i { display: none; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
 .pill[data-state=working] i { display: block; animation: pulse 1.2s infinite; }

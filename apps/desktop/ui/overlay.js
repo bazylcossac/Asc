@@ -2,15 +2,18 @@ import { t } from "./i18n.js";
 
 const { invoke } = window.__TAURI__.core;
 const { listen } = window.__TAURI__.event;
-const { label } = window.__TAURI__.window.getCurrentWindow();
+const appWindow = window.__TAURI__.window.getCurrentWindow();
+const { label } = appWindow;
 const find = (selector) => document.querySelector(selector);
 const root = document.documentElement;
 const card = find(".shell");
 const pill = find("#pill");
+const unfold = find("#unfold");
 const prompt = find("#prompt");
 /** Room for the shadow around the card. The shadow of the glass is wider. */
 const margin = () => root.classList.contains("glass") ? 26 : 14;
 let fitted = "";
+let foldedWidth = 0;
 let busy = false;
 
 /** True in the small window over other apps, false in the desktop window. */
@@ -62,7 +65,7 @@ export function fit(reveal = false) {
   const box = (folded() ? pill : card).getBoundingClientRect();
   let { bottom } = box;
   for (const menu of document.querySelectorAll(".popup:popover-open")) bottom = Math.max(bottom, menu.offsetTop + menu.offsetHeight);
-  const width = Math.ceil((box.width + 2 * margin()) * zoom);
+  const width = Math.ceil(((foldedWidth || box.width) + 2 * margin()) * zoom);
   const height = Math.ceil((bottom + margin()) * zoom);
   const under = glass(zoom);
   const size = JSON.stringify([width, height, margin() * zoom, folded(), under]);
@@ -99,6 +102,9 @@ function shrink() {
 export function fold(value) {
   if (folded() === value) return;
   root.classList.toggle("folded", value);
+  // Keep the bar under the pointer even if the answer or the thread title changes mid-drag.
+  foldedWidth = value ? Math.ceil(pill.getBoundingClientRect().width) : 0;
+  pill.style.width = value ? foldedWidth + "px" : "";
   if (!value) pill.dataset.state = busy ? "working" : "";
   fit();
 }
@@ -116,12 +122,63 @@ export function showStatus({ running, asking, name, title }) {
   find("#pill-status").textContent = { asks: t("{provider} has a question", { provider: name }), working: t("{provider} is answering…", { provider: name }), ready: t("Reply ready") }[state] || title;
 }
 
+function setupBars() {
+  const titlebar = find(".titlebar");
+  const open = () => {
+    fold(false);
+    document.dispatchEvent(new CustomEvent("unfolded"));
+    prompt.focus();
+  };
+  find("#fold").onclick = () => fold(true);
+
+  // Tauri starts a drag on the first press and maximizes on the second. In the
+  // overlay, wait for movement so a double-click can fold or unfold instead.
+  let firstBar;
+  let dragged = false;
+  for (const bar of [titlebar, pill]) {
+    for (const part of [bar, ...bar.querySelectorAll("[data-tauri-drag-region]")]) {
+      part.removeAttribute("data-tauri-drag-region");
+    }
+    bar.onpointerdown = (down) => {
+      const button = down.target.closest("button");
+      if (down.button !== 0 || !down.isPrimary || (button && button !== unfold)) return;
+      dragged = false;
+      const handle = button || bar;
+      handle.setPointerCapture(down.pointerId);
+      handle.onpointermove = (move) => {
+        if (move.pointerId !== down.pointerId || !(move.buttons & 1)) return;
+        if (Math.hypot(move.clientX - down.clientX, move.clientY - down.clientY) < 4) return;
+        dragged = true;
+        handle.releasePointerCapture(down.pointerId);
+        appWindow.startDragging().catch(console.error);
+      };
+      handle.onlostpointercapture = () => { handle.onpointermove = null; };
+    };
+    // A single click on the folded title already opens the chat. The second
+    // click can land on the newly exposed titlebar, even on one of its buttons.
+    bar.onmousedown = (event) => {
+      if (event.detail === 1) firstBar = bar;
+      if (event.detail === 2 && firstBar !== bar) event.preventDefault();
+    };
+    bar.addEventListener("click", (event) => {
+      if (event.detail === 2 && firstBar !== bar) event.stopPropagation();
+    }, true);
+    bar.ondblclick = (event) => {
+      if (firstBar !== bar || dragged || event.target.closest("button")) return;
+      if (bar === pill) open();
+      else fold(true);
+    };
+  }
+  unfold.onclick = (event) => { if (!dragged || !event.detail) open(); };
+}
+
 if (overlay) {
+  setupBars();
   let cards = 1;
   listen("asc:card-focused", ({ payload: [focused, open] }) => {
     cards = open;
     // Typing and the next Tab go on in this card.
-    if (focused === label && document.activeElement === document.body) (folded() ? find("#unfold") : prompt).focus();
+    if (focused === label && document.activeElement === document.body) (folded() ? unfold : prompt).focus();
   }).catch(console.error);
   // Esc was pressed in another app. It does here what it does with the keyboard in this card.
   listen("asc:escape", ({ payload }) => {
@@ -149,6 +206,8 @@ if (overlay) {
   // Zoom changes the size of the page without changing the size of the card.
   window.addEventListener("resize", () => {
     limit();
+    // The system can restore a narrower window during a move. Retry the requested size.
+    if (folded() && innerWidth + 2 < foldedWidth + 2 * margin()) fitted = "";
     fit();
   });
   document.addEventListener("toggle", (event) => {
