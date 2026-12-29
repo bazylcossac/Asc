@@ -1470,7 +1470,7 @@ mod tests {
             "approvalPolicy": "never",
             "sandbox": Access::Full.sandbox(),
             "developerInstructions": Access::Full.instructions(),
-            "dynamicTools": tools(access)
+            "dynamicTools": tools(Access::Full)
         });
         let thread = client.request(4, "thread/start", thread).await.unwrap();
         let prompt = "Run exactly this command: echo $$ > started; sleep 600; true";
