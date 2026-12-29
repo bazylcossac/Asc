@@ -1124,7 +1124,7 @@ mod tests {
         assert_eq!(kept(), [true, true, true, false]);
 
         let run = RunState::default();
-        assert_eq!(queues.delete_old_threads(&run, &store, 2), Ok(1));
+        assert_eq!(queues.delete_old_threads(&run, &store, 2, &[]), Ok(1));
         assert_eq!(kept(), [false, true, true, false]);
         queues.delete_thread(&run, &store, threads[1]).unwrap();
         assert_eq!(kept(), [false; 4]);

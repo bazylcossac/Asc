@@ -1,7 +1,10 @@
 use crate::{
     access::{Access, Approval, Outcome, Step},
     chat::{note, path_dirs, settle, stream, Connection, Reply, RunState, Turn},
-    files, questions,
+    files,
+    limits::{waits_in_claude, Watch, USED_UP},
+    questions,
+    store::now,
     usage::{strings, text, Limit, Model, Status, Usage},
 };
 use base64::{engine::general_purpose::STANDARD, Engine};
@@ -18,8 +21,8 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdin, Command},
+    io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
+    process::{Child, ChildStdin, ChildStdout, Command},
 };
 use uuid::Uuid;
 
@@ -689,6 +692,25 @@ impl Short {
     }
 }
 
+/// Asks a running Claude Code what is left of the plan.
+async fn remaining(
+    running: &mut Session,
+    lines: &mut Lines<BufReader<ChildStdout>>,
+) -> Option<Vec<Limit>> {
+    running.write(&control("limits", "get_usage")).await.ok()?;
+    let read = async {
+        while let Ok(Some(line)) = lines.next_line().await {
+            let message = serde_json::from_str::<Value>(&line).unwrap_or_default();
+            let response = &message["response"];
+            if message["type"] == "control_response" && response["request_id"] == "limits" {
+                return limits(&response["response"]["rate_limits"]);
+            }
+        }
+        None
+    };
+    tokio::time::timeout(EXIT, read).await.ok()?
+}
+
 pub async fn run_turn(
     app: &AppHandle,
     turn: Turn<'_>,
@@ -756,6 +778,7 @@ pub async fn run_turn(
         session,
         ..Default::default()
     };
+    let mut watch = Watch::default();
     while let Some(line) = lines.next_line().await.map_err(|error| error.to_string())? {
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
             continue;
@@ -771,6 +794,18 @@ pub async fn run_turn(
         });
         app.state::<RunState>()
             .opened(turn.conversation_id, response.session);
+        watch.note(&message);
+        if let Some(limit) = waits_in_claude(&message) {
+            app.state::<RunState>()
+                .limited(turn.conversation_id, Some(limit));
+            return Err(USED_UP.into());
+        }
+        if answer.is_err() && watch.may_be(&message) {
+            let limits = remaining(&mut running, &mut lines).await;
+            let models = [turn.model, response.model.as_deref()].map(Option::unwrap_or_default);
+            let limit = watch.reached(&limits.unwrap_or_default(), &models, now());
+            app.state::<RunState>().limited(turn.conversation_id, limit);
+        }
         if let Some(text) = answer? {
             // The answer is complete. Missing context details must not turn it into an error.
             let context = control("context", "get_context_usage");

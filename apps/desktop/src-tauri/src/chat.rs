@@ -3,6 +3,7 @@ use crate::{
     capture, claude, codex,
     files::{self, Document, Drafts},
     followup::{self, Followups},
+    limits::{Limits, Reached},
     overlay,
     questions::{is_complete, Answered, Answers, Pending, Question},
     queue::{Outgoing, Queues},
@@ -49,6 +50,8 @@ struct Run {
     text: String,
     /// The session of Claude Code, known before the reply ends.
     session: Option<Uuid>,
+    /// The limit that ended the reply.
+    limit: Option<Reached>,
 }
 
 #[derive(Default)]
@@ -113,6 +116,13 @@ impl RunState {
 
     fn is_idle(&self) -> bool {
         self.0.lock().is_ok_and(|runs| runs.active.is_empty())
+    }
+
+    /// Whether a thread that waited for a limit may start. Half of the places stay for the user.
+    pub fn has_room(&self) -> bool {
+        self.0
+            .lock()
+            .is_ok_and(|runs| runs.active.len() < MAX_RUNS / 2)
     }
 
     /// Known once the thread was read, before the model starts.
@@ -184,6 +194,10 @@ impl RunState {
 
     pub fn opened(&self, thread: Uuid, session: Option<Uuid>) {
         self.with(thread, |run| run.session = session);
+    }
+
+    pub fn limited(&self, thread: Uuid, limit: Option<Reached>) {
+        self.with(thread, |run| run.limit = limit);
     }
 
     /// What a reply leaves behind, also when it did not finish.
@@ -271,6 +285,7 @@ impl Run {
             steps: Vec::new(),
             text: String::new(),
             session: None,
+            limit: None,
         };
         (run, receiver)
     }
@@ -670,6 +685,9 @@ pub fn remove(app: &AppHandle, id: Uuid) -> Result<(), String> {
     let deleted =
         app.state::<Queues>()
             .delete_thread(&app.state::<RunState>(), &app.state::<Store>(), id);
+    if deleted.is_ok() {
+        app.state::<Limits>().forget(id);
+    }
     let _ = app.emit("asc:conversations-changed", ());
     deleted
 }
@@ -755,6 +773,22 @@ fn take_turn(
         app.state::<Followups>().stop(conversation_id);
         let result = process_message(&app, conversation_id, message, origin, &mut cancelled).await;
         let stopped = app.state::<RunState>().is_stopped(conversation_id);
+        let limit = app
+            .state::<RunState>()
+            .with(conversation_id, |run| run.limit.take())
+            .flatten()
+            .filter(|_| result.is_err() && !stopped && origin == Origin::App);
+        let waits = app.state::<Limits>().ended(
+            &app.state::<Store>(),
+            conversation_id,
+            limit,
+            stopped,
+            now(),
+        );
+        if waits {
+            // Nothing for the user to look at: Asc tries again by itself.
+            let _ = app.state::<Store>().mark_read(conversation_id);
+        }
         let next = app.state::<Queues>().finish(
             &app.state::<RunState>(),
             &app.state::<Store>(),
@@ -889,6 +923,8 @@ async fn process_message(
             conversation.updated_at = Some(now());
             conversation.snoozed_until = None;
             conversation.unread = false;
+            // A question sent again after a limit takes the place of the failed one.
+            conversation.messages.retain(|item| item.id != Some(id));
             conversation.messages.push(Message {
                 id: Some(id),
                 role: "user".into(),
@@ -909,6 +945,7 @@ async fn process_message(
     }
     app.state::<Drafts>().sent(&files);
     app.state::<Queues>().sent(conversation_id, id);
+    app.state::<Limits>().forget(conversation_id);
     let _ = app.emit("asc:conversations-changed", ());
     let turn = Turn {
         conversation_id,

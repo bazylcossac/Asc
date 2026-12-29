@@ -31,6 +31,8 @@ pub struct Texts {
     quit: &'static str,
     pub signed_in: &'static str,
     pub sign_in_failed: &'static str,
+    /// Asks the model to go on with a reply that a limit interrupted.
+    pub continue_reply: &'static str,
 }
 
 impl Language {
@@ -44,6 +46,7 @@ impl Language {
                 quit: "Quit Asc",
                 signed_in: "You are signed in. Return to Asc Desktop.",
                 sign_in_failed: "Sign-in did not finish. Return to Asc Desktop and try again.",
+                continue_reply: "Continue where you stopped. A usage limit interrupted your reply, so first check what is already done and do not repeat it.",
             },
             Self::De => Texts {
                 capture: "Bereich aufnehmen",
@@ -53,6 +56,7 @@ impl Language {
                 quit: "Asc beenden",
                 signed_in: "Du bist angemeldet. Kehre zu Asc Desktop zurück.",
                 sign_in_failed: "Die Anmeldung wurde nicht abgeschlossen. Kehre zu Asc Desktop zurück und versuche es erneut.",
+                continue_reply: "Mach dort weiter, wo du aufgehört hast. Ein Nutzungslimit hat deine Antwort unterbrochen. Prüfe deshalb zuerst, was schon erledigt ist, und wiederhole es nicht.",
             },
             Self::Es => Texts {
                 capture: "Capturar una zona",
@@ -62,6 +66,7 @@ impl Language {
                 quit: "Salir de Asc",
                 signed_in: "Has iniciado sesión. Vuelve a Asc Desktop.",
                 sign_in_failed: "No se completó el inicio de sesión. Vuelve a Asc Desktop e inténtalo de nuevo.",
+                continue_reply: "Continúa donde te quedaste. Un límite de uso interrumpió tu respuesta, así que comprueba primero lo que ya está hecho y no lo repitas.",
             },
             Self::Fr => Texts {
                 capture: "Capturer une zone",
@@ -71,6 +76,7 @@ impl Language {
                 quit: "Quitter Asc",
                 signed_in: "Connexion réussie. Retournez dans Asc Desktop.",
                 sign_in_failed: "La connexion n’a pas abouti. Retournez dans Asc Desktop et réessayez.",
+                continue_reply: "Reprends là où tu t’es arrêté. Une limite d’utilisation a interrompu ta réponse : vérifie d’abord ce qui est déjà fait et ne le répète pas.",
             },
             Self::Pl => Texts {
                 capture: "Zaznacz fragment ekranu",
@@ -80,6 +86,7 @@ impl Language {
                 quit: "Zakończ Asc",
                 signed_in: "Zalogowano. Wróć do Asc Desktop.",
                 sign_in_failed: "Logowanie nie zostało dokończone. Wróć do Asc Desktop i spróbuj ponownie.",
+                continue_reply: "Kontynuuj od miejsca, w którym przerwano. Limit użycia zatrzymał Twoją odpowiedź, więc najpierw sprawdź, co jest już zrobione, i nie powtarzaj tego.",
             },
             Self::Ja => Texts {
                 capture: "範囲をキャプチャ",
@@ -89,6 +96,7 @@ impl Language {
                 quit: "Asc を終了",
                 signed_in: "サインインしました。Asc Desktop に戻ってください。",
                 sign_in_failed: "サインインが完了しませんでした。Asc Desktop に戻って、もう一度お試しください。",
+                continue_reply: "中断したところから続けてください。使用量の上限で返信が中断されたため、まず完了済みの作業を確認し、同じ作業を繰り返さないでください。",
             },
             Self::Zh => Texts {
                 capture: "截取区域",
@@ -98,6 +106,7 @@ impl Language {
                 quit: "退出 Asc",
                 signed_in: "已登录。请返回 Asc Desktop。",
                 sign_in_failed: "登录未完成。请返回 Asc Desktop 重试。",
+                continue_reply: "请从中断的地方继续。用量上限中断了你的回复，请先检查已经完成的部分，不要重复。",
             },
         }
     }
