@@ -4,13 +4,23 @@ W Asc Desktop możesz zrobić własny motyw, zmienić go, wyeksportować do plik
 
 ## Edytor
 
-- **Create a theme** zaczyna od tła i akcentu, a **Duplicate** od kopii motywu, którego używasz, także wbudowanego.
+- **Create a theme** otwiera pole, w którym opisujesz motyw, a model go tworzy. **Duplicate** zaczyna od kopii motywu, którego używasz, także wbudowanego.
+- Do pola wkleisz do 4 obrazków, na przykład zrzut aplikacji, której kolory Ci się podobają. **Add picture** dodaje je z dysku. Gdy poprosisz o obrazek w tle, Asc zmniejszy go i zapisze w motywie.
+- Potem w tym samym polu opisujesz poprawki, na przykład „ciemniej”. **Undo** wraca do wersji sprzed zmiany.
+- **Import a file** otwiera plik motywu. Skopiowany plik możesz też wkleić do pola.
+- W **Adjust by hand** zmienisz wszystko sam: kolory, krajobraz i CSS.
 - Podgląd obejmuje od razu całe okno. **Cancel** przywraca poprzedni motyw. Jeśli wyjdziesz z edytora inaczej, szkic czeka do następnego otwarcia, ale tylko do zamknięcia aplikacji.
 - Wybierasz trzy kolory: tło, akcent i tekst. Resztę Asc tworzy sam i dba o jej czytelność. Pojedyncze kolory zmienisz w **All colors**, a strzałka obok przywraca kolor tworzony przez Asc.
 - Gdy tekst ma kontrast poniżej 4,5:1, edytor ostrzega, ale pozwala zapisać motyw.
 - **Landscape and app icon** wybiera krajobraz i ikonę jednego z wbudowanych motywów. Bez wyboru krajobraz jest taki jak w Ciemnym lub Jasnym, a ikona zostaje bez zmian.
 
 Prawy przycisk myszy na własnym motywie otwiera menu z edycją, zmianą nazwy, eksportem i usunięciem. Eksport zapisuje plik w Pobranych i pokazuje go w folderze.
+
+## Motyw od modelu
+
+Motyw tworzy Claude Code (model Sonnet) albo Codex (domyślny model). Gdy masz oba, wybierasz przy przycisku. To jedno zapytanie z Twojego planu, bez narzędzi i bez zapisywania wątku. Model dostaje opis, obrazki i obecny szkic. Duże obrazki ze szkicu zastępuje w zapytaniu nazwa, a Asc wstawia je z powrotem.
+
+Odpowiedź przechodzi te same kontrole co plik od obcej osoby. Kolor, którego Asc nie umie odczytać albo przez który tekst byłby nieczytelny, zastępuje kolor tworzony przez Asc. Motyw zapisujesz dopiero przyciskiem **Save**.
 
 ## Gdy motyw coś zasłoni
 
@@ -60,7 +70,7 @@ Kolory w `colors`:
 
 ## Motywy z T3 Code
 
-**Import** czyta też pliki `*.t3-theme.json`. Asc bierze z nich tło, akcent, kolory mające u nas odpowiednik i kolory kodu. Z własnego CSS bierze tylko tło rozmowy, bo reszta dotyczy strony T3 Code. Edytor wymienia wszystko, co pominął.
+**Import** czyta też pliki `*.t3-theme.json`. Asc bierze z nich tło, akcent, kolory mające u nas odpowiednik i kolory kodu. Z własnego CSS bierze tylko tło rozmowy, także z obrazkiem, bo reszta dotyczy strony T3 Code. Edytor pisze, co pominął.
 
 Najkrótszy plik, czyli `name`, `appearance`, `canvas` i `accent`, działa w obu aplikacjach.
 
@@ -95,7 +105,7 @@ Motyw może pochodzić od obcej osoby, a model z dostępem do komputera prosi w 
 
 Gdy przeglądarka systemu nie zna `@scope`, działają tylko kolory, bez CSS.
 
-Kod: `apps/desktop/ui/theme-engine.js` (kolory i CSS), `theme-file.js` (pliki), `theme-editor.js` i `custom-themes.js` (ustawienia) oraz `apps/desktop/src-tauri/src/custom_themes.rs`, który jeszcze raz sprawdza każdy motyw i zapisuje go w `themes.json` w folderze danych aplikacji.
+Kod: `apps/desktop/ui/theme-engine.js` (kolory i CSS), `theme-file.js` (pliki), `theme-editor.js`, `theme-wish.js` i `custom-themes.js` (ustawienia), `apps/desktop/src-tauri/src/theme_maker.rs` (zapytanie do modelu) oraz `apps/desktop/src-tauri/src/custom_themes.rs`, który jeszcze raz sprawdza każdy motyw i zapisuje go w `themes.json` w folderze danych aplikacji.
 
 ## Konto i inne urządzenia
 

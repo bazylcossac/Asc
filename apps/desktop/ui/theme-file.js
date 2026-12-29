@@ -2,7 +2,7 @@
 import { t } from "./i18n.js";
 import { sceneNames } from "./scenery.js";
 
-const { TOKENS, FILLS, CSS_LIMIT, color, over, loads } = globalThis.ascThemes;
+const { TOKENS, FILLS, CSS_LIMIT, color, over, faint, loads } = globalThis.ascThemes;
 export const NAME_LIMIT = 48;
 /** A picture inside the CSS makes a file large. */
 export const FILE_LIMIT = 256 * 1024;
@@ -49,10 +49,13 @@ function fromT3(file) {
   const { colors = {}, css, variants, syntax } = file;
   const theme = { ...file, canvas: colors.canvas ?? file.canvas, accent: colors.accent ?? file.accent, colors: {}, scene: undefined, css: undefined };
   const missing = [];
+  let extra = false;
   for (const [name, value] of Object.entries(colors)) {
     if (Object.hasOwn(T3_COLORS, name)) theme.colors[T3_COLORS[name]] = value;
-    else if (name !== "canvas" && name !== "accent") missing.push(name);
+    else if (name !== "canvas" && name !== "accent") extra = true;
   }
+  // Their names say nothing to the user.
+  if (extra) missing.push(t("colors that only T3 Code has"));
   // T3 Code has two names for quiet text.
   theme.colors.muted ??= colors.mutedForeground;
   if (theme.colors.muted === undefined) delete theme.colors.muted;
@@ -115,5 +118,54 @@ export function readTheme(text, fileName = "") {
     else if (blocked.length) notes.push(t("The custom CSS is left out, because it can load something from outside the theme: {list}.", { list: blocked.join(", ") }));
     else theme.css = source.css;
   }
+  return { theme, notes };
+}
+
+/*
+ * What a model writes. A picture would fill the whole request, so the model only sees and writes
+ * names: "asc:picture-1" for the pictures of the user and "asc:kept-1" for those in the draft.
+ */
+const PICTURE = /url\(\s*(?:"data:image\/(?:\\[^]|[^"\\])*"|'data:image\/(?:\\[^]|[^'\\])*'|data:image\/[^\s"')]*)\s*\)/gi;
+const NAMED = /url\(\s*["']?asc:((?:picture|kept)-\d+)["']?\s*\)/gi;
+/** A short picture, such as a pattern, stays, so the model can change it. */
+const SHORT = 2_000;
+
+/** The draft as the model gets it, and the pictures that `readReply` puts back. */
+export function packTheme({ id, ...theme }) {
+  const kept = {};
+  const css = theme.css?.replace(PICTURE, (picture) => {
+    if (picture.length <= SHORT) return picture;
+    const name = `kept-${Object.keys(kept).length + 1}`;
+    kept[name] = picture;
+    return `url("asc:${name}")`;
+  });
+  return { text: JSON.stringify(css ? { ...theme, css } : theme), kept };
+}
+
+/** The numbers of the user's pictures that a reply puts into the theme, from 1. */
+export const usedPictures = (reply) => [...new Set([...reply.matchAll(/asc:picture-(\d+)/g)].map((found) => Number(found[1])))];
+
+/**
+ * Reads the theme that a model wrote. `pictures` has the `url(…)` of every name. The model can get
+ * a detail wrong, so a color that Asc cannot use or read well is made by Asc instead.
+ */
+export function readReply(reply, pictures = {}) {
+  const failed = () => t("The model did not write a theme. Try again or describe it in another way.");
+  let file;
+  try {
+    file = JSON.parse(reply.slice(reply.indexOf("{"), reply.lastIndexOf("}") + 1));
+  } catch {
+    throw failed();
+  }
+  if (!isObject(file) || !color(file.canvas) || !color(file.accent)) throw failed();
+  const colors = Object.entries(isObject(file.colors) ? file.colors : {}).filter(([token, value]) => TOKENS.includes(token) && color(value));
+  const css = typeof file.css === "string" ? file.css.replace(NAMED, (_, name) => Object.hasOwn(pictures, name) ? pictures[name] : "none") : undefined;
+  const { theme, notes } = readTheme(JSON.stringify({
+    name: String(file.name ?? "").trim().slice(0, NAME_LIMIT).trim() || t("My theme"),
+    appearance: file.appearance, canvas: file.canvas, accent: file.accent, colors: Object.fromEntries(colors), css,
+    ...(sceneNames.includes(file.scene) ? { scene: file.scene } : {}),
+  }), "reply.asc-theme.json");
+  // First the text, then what it lies on.
+  for (const part of [0, 1]) for (const pair of faint(theme)) delete theme.colors[pair[part]];
   return { theme, notes };
 }

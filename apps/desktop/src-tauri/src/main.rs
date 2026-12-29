@@ -36,6 +36,7 @@ mod side;
 mod store;
 mod suggestions;
 mod synced;
+mod theme_maker;
 mod threads;
 mod titles;
 mod updates;
@@ -404,6 +405,7 @@ fn main() {
         .manage(suggestions::Suggesting::default())
         .manage(followup::Followups::default())
         .manage(side::Side::default())
+        .manage(theme_maker::Making::default())
         .manage(dashboard::Pages::default())
         .manage(account::AccountState::default())
         .manage(install::InstallState::default())
@@ -456,6 +458,7 @@ fn main() {
                 placing::closed(window.app_handle(), window.label());
                 if window.label() == "main" {
                     window.state::<side::Side>().close();
+                    window.state::<theme_maker::Making>().stop();
                 }
             }
             tauri::WindowEvent::Focused(true) if window.label() == "main" => {
@@ -530,6 +533,8 @@ fn main() {
             custom_themes::use_custom_theme,
             custom_themes::delete_custom_theme,
             custom_themes::export_custom_theme,
+            theme_maker::make_theme,
+            theme_maker::stop_theme,
             install::install_command,
             install::install_cli,
             account::asc_account,
@@ -578,6 +583,7 @@ fn main() {
         } => api.prevent_exit(),
         tauri::RunEvent::Exit => {
             app.state::<side::Side>().close();
+            app.state::<theme_maker::Making>().stop();
             app.state::<chat::RunState>().stop_before_exit();
         }
         #[cfg(target_os = "macos")]

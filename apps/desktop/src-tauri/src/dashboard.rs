@@ -417,6 +417,9 @@ mod tests {
             "ask_side",
             "stop_side",
             "close_side",
+            // Own themes stay on this computer.
+            "make_theme",
+            "stop_theme",
             // Files are attached and opened only in Asc.
             "take_drop",
             "attach_file",

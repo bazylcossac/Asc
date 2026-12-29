@@ -640,6 +640,18 @@ pub async fn complete(
     answer.await.map(|(text, _)| text)
 }
 
+/// Like `complete`, but for work that the cheapest model does badly. It takes the default model.
+pub async fn compose(
+    workspace: &Path,
+    instructions: &str,
+    prompt: &str,
+    images: &[PathBuf],
+) -> Result<String, String> {
+    let start = Start::New;
+    let mut aside = Aside::with(workspace, &Pick::default(), &start, Some(instructions)).await?;
+    aside.answer(prompt, images, |_| {}).await
+}
+
 /// Starting Codex takes longer than its first words, so one stays ready between screenshots.
 static READY: tokio::sync::Mutex<Option<Client>> = tokio::sync::Mutex::const_new(None);
 /// Counts the uses, so only the timer of the last one closes the program.
@@ -871,6 +883,15 @@ impl Aside {
     /// A branch keeps the developer instructions of its thread, so new ones have to come with
     /// the question.
     pub async fn open(workspace: &Path, pick: &Pick, start: &Start) -> Result<Self, String> {
+        Self::with(workspace, pick, start, None).await
+    }
+
+    async fn with(
+        workspace: &Path,
+        pick: &Pick,
+        start: &Start,
+        instructions: Option<&str>,
+    ) -> Result<Self, String> {
         let mut client = Client::open(workspace, Access::Chat).await?;
         let account = account(&mut client).await?;
         if !matches!(connection(&account), Connection::Connected { .. }) {
@@ -888,6 +909,9 @@ impl Aside {
             // Going on in the session itself would change it.
             Start::New | Start::Resume(_) => "thread/start",
         };
+        if let Some(instructions) = instructions {
+            params["developerInstructions"] = json!(instructions);
+        }
         let opened = client.request(3, method, params).await;
         let opened = opened.map_err(|error| match start.is_branch() {
             true => LOST.into(),

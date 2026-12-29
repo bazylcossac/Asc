@@ -4,7 +4,7 @@
 [data-panel=theme-editor] .panel-head { gap: 8px; }
 .error-text { color: var(--error); }
 .theme-warning { color: var(--warn); }
-:is(.error-text, .theme-warning, .theme-notes):empty { display: none; }
+:is(.error-text, .theme-warning, .theme-notes, .wish-progress):empty { display: none; }
 .theme-notes { display: grid; gap: 4px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 12px; background: var(--panel); color: var(--secondary); overflow-wrap: anywhere; }
 .text-field { width: 240px; max-width: 100%; min-height: 34px; padding: 5px 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--soft); }
 .color-field { display: flex; align-items: center; gap: 8px; }
@@ -23,6 +23,22 @@
 .theme-sample .transcript { width: 100%; padding: 14px 18px; gap: 12px; font-size: 13px; }
 .theme-sample-foot { display: flex; align-items: center; gap: 8px; margin: 0 12px 12px; padding: 7px 7px 7px 14px; border: 1px solid var(--edge); border-radius: 16px; background: var(--panel); }
 .theme-sample-foot .error { background: none; }
+
+.wish { display: grid; gap: 8px; }
+.wish-box { padding: 10px; border: 1px solid var(--edge); border-radius: 18px; background: var(--panel); }
+.wish-box:focus-within { border-color: var(--focus); }
+.wish-field { display: block; width: 100%; min-height: 76px; max-height: 260px; padding: 4px 6px; border: 0; outline: 0; background: none; line-height: 1.5; resize: none; field-sizing: content; }
+.wish-pictures { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 4px 8px; }
+.wish-pictures:empty { display: none; }
+.wish-picture { position: relative; }
+.wish-picture img { display: block; height: 72px; max-width: 160px; border: 1px solid var(--border); border-radius: 10px; object-fit: cover; }
+.wish-picture .icon-button { position: absolute; top: 4px; right: 4px; width: 22px; min-height: 22px; border-radius: 7px; background: var(--panel); color: var(--foreground); }
+.wish-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.wish-actions select { width: auto; min-height: 30px; }
+.by-hand > summary { border: 1px solid var(--border); border-radius: 12px; cursor: pointer; }
+.by-hand[open] > summary { margin-bottom: 18px; }
+.by-hand details:not([open]) > summary .icon { transform: none; }
+.by-hand > .group + .group { margin-top: 18px; }
 
 /* A theme that is hard to read does not get in the way of its own repair. */
 #settings-view[data-theme] { background: var(--background); color: var(--foreground); }

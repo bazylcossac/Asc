@@ -4,6 +4,7 @@ import { t, told } from "./i18n.js";
 import { icon, node } from "./providers.js";
 import { openSettings } from "./settings.js";
 import { NAME_LIMIT } from "./theme-file.js";
+import { wishCard } from "./theme-wish.js";
 
 const { TOKENS, FILLS, CSS_LIMIT, color, over, colors, contrast, faint, loads } = ascThemes;
 const PANEL = "theme-editor";
@@ -179,17 +180,30 @@ function build() {
   const rescue = node("p", "muted small", t("If a theme hides something, press {keys} or use the menu of the Asc icon to switch to Dark.", { keys: navigator.platform.startsWith("Mac") ? "⇧⌘D" : "Ctrl+Shift+D" }));
 
   const example = sample();
-  const section = node("section", "", node("div", "panel-head", back, title, button(t("Cancel"), "button secondary", cancel), save), result, notes, example,
+  const wish = wishCard({
+    // Nothing on the page is worth keeping before the first change.
+    draft: () => open && (open.id || open.isNew || plain(open.theme) !== open.before) ? open.theme : undefined,
+    current: () => structuredClone(open.theme),
+    saved: () => !!open?.id,
+    take(theme, missing) {
+      open.theme = structuredClone(theme);
+      fill(missing);
+    },
+    importFile: (...file) => open.host.importFile(...file),
+  });
+  const byHand = node("details", "by-hand", node("summary", "setting card", node("span", "", node("strong", "", t("Adjust by hand")), node("span", "", t("Colors, landscape and custom CSS."))), node("span", "summary-end", icon("down"))),
     group(t("Theme"), node("div", "card",
-      setting("theme-title", t("Name"), name),
       setting("theme-appearance", t("Dark or light"), appearance),
       setting("theme-scene", t("Landscape and app icon"), scene))),
-    group(t("Colors"), node("div", "card theme-colors", ...base.map(({ row }) => row), more), warning),
-    group(t("Custom CSS"), css, cssWarning, help), rescue);
+    group(t("Colors"), node("div", "card theme-colors", ...base.map(({ row }) => row), more)),
+    group(t("Custom CSS"), css, cssWarning, help));
+  const section = node("section", "", node("div", "panel-head", back, title, button(t("Cancel"), "button secondary", cancel), save), result, wish.card, notes, example,
+    node("div", "group", node("div", "card", setting("theme-title", t("Name"), name)), warning),
+    byHand, rescue);
   section.dataset.panel = PANEL;
   section.hidden = true;
   document.querySelector("#settings-view").append(section);
-  return { title, save, example, result, notes, name, appearance, scene, css, warning, cssWarning, more, rows: [...base, ...all] };
+  return { title, save, example, result, notes, name, appearance, scene, css, warning, cssWarning, more, byHand, wish, rows: [...base, ...all] };
 }
 
 /** Shows the draft in the window and on the page. */
@@ -205,8 +219,17 @@ function update() {
   for (const row of page.rows) row.show();
   const weak = faint(theme).slice(0, 3).map(([text, under, found]) => `${names[text]} / ${names[under]} (${found.toFixed(1)}:1)`);
   page.warning.textContent = weak.length ? t("Hard to read: {list}. Text needs a contrast of at least 4.5:1.", { list: weak.join(", ") }) : "";
+  page.wish.show();
   const blocked = loads(theme.css ?? "");
   page.cssWarning.textContent = blocked.length ? t("A theme cannot load anything from outside, so take this out: {list}. Pictures work as data:image/….", { list: blocked.join(", ") }) : "";
+}
+
+/** Shows a whole theme with a note about what is not in it. */
+function fill(notes = []) {
+  page.notes.replaceChildren(...notes.map((note) => node("p", "", note)));
+  page.name.value = open.theme.name;
+  page.css.value = open.theme.css ?? "";
+  update();
 }
 
 const plain = (theme) => JSON.stringify(theme);
@@ -217,31 +240,30 @@ export function openEditor({ id, theme, notes = [], rename = false, isNew = fals
   const left = !isNew && unsaved && unsaved.id === id ? unsaved.theme : undefined;
   unsaved = undefined;
   const before = isNew ? "" : plain(theme);
-  open = { id, theme: structuredClone(left ?? theme), host, before };
+  open = { id, theme: structuredClone(left ?? theme), host, before, isNew };
   open.theme.colors ??= {};
   page.title.textContent = id ? t("Edit theme") : t("New theme");
   page.result.textContent = "";
-  page.notes.replaceChildren(...notes.map((note) => node("p", "", note)));
-  page.name.value = open.theme.name;
-  page.css.value = open.theme.css ?? "";
-  page.more.open = false;
+  page.byHand.open = page.more.open = false;
   page.save.disabled = false;
-  update();
+  page.wish.clear();
+  fill(notes);
   openSettings(PANEL);
-  if (rename || !id) {
+  if (rename || isNew) {
     page.name.focus({ preventScroll: true });
     page.name.select();
-  }
+  } else page.wish.field.focus({ preventScroll: true });
 }
 
 /** Ends the draft without a word about what shows next. */
 export function stopEditing() {
+  page?.wish.stop();
   open = undefined;
 }
 
 function cancel() {
   const { host } = open;
-  open = undefined;
+  stopEditing();
   host.restore();
   openSettings("appearance");
 }
@@ -260,7 +282,7 @@ async function submit() {
   try {
     const done = await host.save(id, theme);
     if (open !== draft) return;
-    open = undefined;
+    stopEditing();
     done();
     openSettings("appearance");
   } catch (error) {
@@ -274,7 +296,7 @@ function leave() {
   if (!open) return;
   const { id, theme, before, host } = open;
   if (plain(theme) !== before) unsaved = { id, theme };
-  open = undefined;
+  stopEditing();
   host.restore();
 }
 document.addEventListener("settings-closed", leave);

@@ -10,9 +10,14 @@ const cases = JSON.parse(
 );
 const themes = (globalThis as unknown as { ascThemes: Engine }).ascThemes;
 // It takes its checks from theme-engine.js, so it has to load after it.
-const { readTheme } = (await import(
+const { readTheme, packTheme, readReply, usedPictures } = (await import(
   join(desktop, "ui/theme-file.js")
-)) as { readTheme: (text: string, name?: string) => Read };
+)) as {
+  readTheme: (text: string, name?: string) => Read;
+  packTheme: (theme: object) => { text: string; kept: Record<string, string> };
+  readReply: (reply: string, pictures?: Record<string, string>) => Read;
+  usedPictures: (reply: string) => number[];
+};
 
 type Theme = {
   name: string;
@@ -221,7 +226,7 @@ describe("themes of T3 Code", () => {
         css: `.workspace {\n  background:url("data:image/svg+xml,%3Csvg style='a{b}'/%3E") center/cover,#0b0b0c !important\n}`,
       });
       expect(notes).toEqual([
-        "Left out: secondary, terminalCursor, custom CSS except the background of the conversation, the version for the other appearance.",
+        "Left out: colors that only T3 Code has, custom CSS except the background of the conversation, the version for the other appearance.",
       ]);
     }
   });
@@ -242,5 +247,51 @@ describe("themes of T3 Code", () => {
     );
     expect(theme.css).toBeUndefined();
     expect(notes).toHaveLength(1);
+  });
+});
+
+describe("themes that a model writes", () => {
+  const picture = `url("data:image/webp;base64,${"A".repeat(3000)}")`;
+  const svg = `url("data:image/svg+xml,%3Csvg style='a{b}'/%3E")`;
+
+  test("the model gets a name instead of a long picture, and Asc puts it back", () => {
+    const css = `.workspace { background: ${svg}, ${picture} center / cover; }`;
+    const { text, kept } = packTheme({ ...nightfall, colors: {}, id: "secret", css });
+    expect(JSON.parse(text)).toEqual({
+      ...nightfall,
+      colors: {},
+      css: `.workspace { background: ${svg}, url("asc:kept-1") center / cover; }`,
+    });
+    expect(readReply(text, kept).theme.css).toBe(css);
+  });
+
+  test("reads the theme around other words and repairs its details", () => {
+    const reply = `Here it is:\n\`\`\`json\n${JSON.stringify({
+      ...nightfall,
+      name: "N".repeat(90),
+      colors: { foreground: "#1b1c27", panel: "blue", glow: "#ffffff", message: "#292e42" },
+      scene: "volcano",
+      css: ".workspace { background: linear-gradient(#0009, #0009), url('asc:picture-2') center, url(asc:picture-7); }",
+    })}\n\`\`\``;
+    expect(usedPictures(reply)).toEqual([2, 7]);
+    const { theme, notes } = readReply(reply, { "picture-2": picture });
+    expect(theme).toEqual({
+      ...nightfall,
+      name: "N".repeat(48),
+      colors: { message: "#292e42" },
+      css: `.workspace { background: linear-gradient(#0009, #0009), ${picture} center, none; }`,
+    });
+    expect(notes).toEqual([]);
+    expect(themes.faint(theme)).toEqual([]);
+  });
+
+  test("a model cannot bring in an address, and other text is no theme", () => {
+    const css = ".workspace { background: url(https://example.com/a.png); }";
+    const { theme, notes } = readReply(JSON.stringify({ ...nightfall, css }));
+    expect(theme.css).toBeUndefined();
+    expect(notes).toHaveLength(1);
+    for (const reply of ["", "I cannot do that.", "{}", '{"canvas":"red","accent":"#fff"}']) {
+      expect(() => readReply(reply)).toThrow();
+    }
   });
 });

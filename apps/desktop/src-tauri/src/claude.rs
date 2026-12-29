@@ -704,6 +704,17 @@ pub async fn complete(
     short.answer(prompt, &[], |_| {}).await
 }
 
+/// Like `complete`, but for work that the small model does badly.
+pub async fn compose(
+    workspace: &Path,
+    instructions: &str,
+    prompt: &str,
+    images: &[PathBuf],
+) -> Result<String, String> {
+    let mut short = Short::with(workspace, instructions, "sonnet", "medium")?;
+    short.answer(prompt, images, |_| {}).await
+}
+
 /// The Claude Code started for the next screenshot. It answers only once.
 static READY: Mutex<Option<Short>> = Mutex::new(None);
 /// Counts the starts, so a timer closes only its own program.
@@ -776,12 +787,21 @@ pub struct Short {
 
 impl Short {
     fn start(workspace: &Path, instructions: &str) -> Result<Self, String> {
+        Self::with(workspace, instructions, "haiku", "low")
+    }
+
+    fn with(
+        workspace: &Path,
+        instructions: &str,
+        model: &str,
+        effort: &str,
+    ) -> Result<Self, String> {
         let mut command = command(workspace)?;
         command.args(STREAM).args(NO_TOOLS).args(UNSAVED).args([
             "--model",
-            "haiku",
+            model,
             "--effort",
-            "low",
+            effort,
             "--system-prompt",
             instructions,
         ]);

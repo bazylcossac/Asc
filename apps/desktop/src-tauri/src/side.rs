@@ -285,7 +285,7 @@ async fn ask(
 }
 
 /// Only the window of the app has the panel.
-fn require_window(window: &WebviewWindow) -> Result<(), String> {
+pub fn require_window(window: &WebviewWindow) -> Result<(), String> {
     match window.label() {
         "main" => Ok(()),
         _ => Err("Chat window required.".into()),

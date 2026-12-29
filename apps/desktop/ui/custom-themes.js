@@ -112,6 +112,7 @@ const host = {
     return () => take(next);
   },
   restore: () => show(themeOf(library.active)),
+  importFile,
 };
 
 function edit(id, rename = false) {
@@ -158,19 +159,28 @@ const picked = node("input");
 picked.type = "file";
 picked.accept = ".json,application/json";
 picked.hidden = true;
-picked.onchange = async () => {
-  const [file] = picked.files;
-  picked.value = "";
-  if (!file) return;
-  status.textContent = "";
+/** Where a file that is no theme is reported: under the themes, or in the editor. */
+let fail;
+async function read(file) {
   try {
     if (file.size > FILE_LIMIT) throw t("This theme file is too large.");
     const { theme, notes } = readTheme(await file.text(), file.name);
     openEditor({ theme, notes, isNew: true }, host);
   } catch (error) {
-    status.textContent = typeof error === "string" ? error : t("This file is not a theme.");
+    fail(typeof error === "string" ? error : t("This file is not a theme."));
     if (typeof error !== "string") console.error(error);
   }
+}
+/** Without a file the user picks one. */
+function importFile(onError, file) {
+  fail = onError;
+  if (file) void read(file);
+  else picked.click();
+}
+picked.onchange = () => {
+  const [file] = picked.files;
+  picked.value = "";
+  if (file) void read(file);
 };
 
 async function exportTheme(id) {
@@ -233,7 +243,10 @@ function showActions() {
     ...(own ? [button(t("Edit"), () => edit(own.id)), button(t("Export"), () => exportTheme(own.id)), button(t("Delete"), () => askToDelete(own))] : []),
     button(t("Duplicate"), duplicate),
     node("span", "spacer"),
-    button(t("Import"), () => picked.click()),
+    button(t("Import"), () => {
+      status.textContent = "";
+      importFile((error) => { status.textContent = error; });
+    }),
     button(t("Create a theme"), create, "button secondary", "plus"),
   );
 }
