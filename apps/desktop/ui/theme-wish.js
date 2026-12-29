@@ -13,6 +13,12 @@ const SIDE = 1600;
 /** What all pictures of a theme can take, so that the CSS stays under its limit. */
 const ROOM = 90_000;
 
+const read = (file) => new Promise((resolve, reject) => {
+  const reader = new FileReader();
+  reader.onload = () => resolve(reader.result);
+  reader.onerror = reject;
+  reader.readAsDataURL(file);
+});
 const load = (address) => new Promise((resolve, reject) => {
   const image = new Image();
   image.onload = () => resolve(image);
@@ -56,6 +62,8 @@ export function wishCard(page) {
   let pictures = [];
   /** The theme before each change of the model. */
   let before = [];
+  /** A request must not leave without a picture that is still being read. */
+  let reading = 0;
   /** The running request. */
   let running;
 
@@ -111,7 +119,7 @@ export function wishCard(page) {
       : t("Describe your theme, for example: Kylo Ren, almost black with red accents. You can paste screenshots here.");
     make.textContent = running ? t("Stop") : changes ? t("Change theme") : t("Make theme");
     make.className = `button ${running ? "secondary" : "primary"}`;
-    make.disabled = !running && !field.value.trim() && !pictures.length;
+    make.disabled = !running && (reading > 0 || !field.value.trim() && !pictures.length);
     add.disabled = !!running || pictures.length >= MAX_PICTURES;
     importing.hidden = page.saved();
     importing.disabled = undo.disabled = model.disabled = !!running;
@@ -142,22 +150,22 @@ export function wishCard(page) {
 
   async function addPictures(files) {
     result.textContent = "";
+    reading++;
+    show();
     for (const file of files) {
       if (pictures.length >= MAX_PICTURES) {
         result.textContent = t("Add up to {count} pictures.", { count: MAX_PICTURES });
         break;
       }
-      const address = URL.createObjectURL(file);
       try {
         if (file.size > MAX_SIZE) throw 0;
-        const sent = draw(await load(address), SIDE, "image/png");
+        const sent = draw(await load(await read(file)), SIDE, "image/png");
         if (pictures.length < MAX_PICTURES) pictures.push({ image: await load(sent), sent });
       } catch {
         result.textContent = t("Asc could not open this image.");
-      } finally {
-        URL.revokeObjectURL(address);
       }
     }
+    reading--;
     show();
   }
 
