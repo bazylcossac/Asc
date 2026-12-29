@@ -82,6 +82,9 @@ pub struct Start {
     worktree: Option<String>,
     /// The name for a new branch in a worktree of its own.
     branch: Option<String>,
+    /// The folder in the list of threads that has the other thread.
+    #[serde(default, rename = "folderId")]
+    pub folder_id: Option<Uuid>,
 }
 
 impl Project {
@@ -651,6 +654,7 @@ mod tests {
             folder: folder.to_string_lossy().into_owned(),
             worktree: worktree.map(|path| path.to_string_lossy().into_owned()),
             branch: branch.map(str::to_owned),
+            folder_id: None,
         }
     }
 

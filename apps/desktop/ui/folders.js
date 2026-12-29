@@ -55,7 +55,9 @@ export function draftFor(drafts, { folder, path, fresh }, isUnsent) {
 }
 
 /** What Asc gets with the first message. A fresh worktree has its branch from the message. */
-export function startOf({ folder, path, fresh }, text) {
-  if (fresh) return { folder, branch: branchName(text) };
-  return { folder, ...(path !== folder && { worktree: path }) };
+export function startOf({ folder, path, fresh, folderId }, text) {
+  // The folder in the list of threads, where the thread with the button is too.
+  const list = folderId && { folderId };
+  if (fresh) return { folder, branch: branchName(text), ...list };
+  return { folder, ...(path !== folder && { worktree: path }), ...list };
 }

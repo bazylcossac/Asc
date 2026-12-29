@@ -201,11 +201,14 @@ setHistoryUsage((key) => usage[key] || {});
 /** The folder of a new thread that has not begun. A thread that only chats has none. */
 const newFolder = () => !currentThread() && accessOf() !== "chat" && draft().project;
 
-/** The same provider, model and access as in the open thread, in a folder that a button chose. */
+/**
+ * The same provider, model and access as in the open thread, in a folder that a button chose.
+ * The new thread also goes to the same folder in the list.
+ */
 function startWith(project) {
-  const { provider, access } = currentThread();
+  const { provider, access, folderId } = currentThread();
   const { model, effort } = draft();
-  return { provider, model, effort, access, project };
+  return { provider, model, effort, access, project: { ...project, folderId } };
 }
 
 /**
@@ -216,6 +219,8 @@ function startIn(start) {
   const isUnsent = (id) => !reply(id) && !conversations.some((thread) => thread.id === id);
   const id = draftFor(drafts, start.project, isUnsent) || crypto.randomUUID();
   if (!drafts.has(id)) drafts.set(id, emptyDraft({ ...start, picked: Date.now() }));
+  // The button can be in a thread of another folder in the list than the last time.
+  draft(id).project = start.project;
   choose(id);
 }
 

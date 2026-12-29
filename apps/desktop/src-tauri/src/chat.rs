@@ -610,6 +610,7 @@ impl Request {
         }
         let files = drafts.find(&self.files)?;
         files::check(self.provider, &files)?;
+        let folder_id = self.project.as_ref().and_then(|start| start.folder_id);
         let project = self.project.map(|start| Project::begin(root, start));
         Ok(Outgoing {
             id: Uuid::new_v4(),
@@ -623,6 +624,7 @@ impl Request {
             access: self.access,
             replaces: None,
             project: project.transpose()?,
+            folder_id,
         })
     }
 }
@@ -1098,6 +1100,7 @@ async fn process_message(
         access,
         replaces,
         project,
+        folder_id,
     } = message;
     let store = app.state::<Store>();
     let existing = store.view(|data| {
@@ -1189,6 +1192,8 @@ async fn process_message(
             return Ok(());
         }
         store.update(|data| {
+            // The user may have deleted it while the message was written.
+            let folder_id = folder_id.filter(|id| data.has_folder(*id));
             let index = data
                 .conversations
                 .iter()
@@ -1201,6 +1206,7 @@ async fn process_message(
                     provider,
                     access,
                     from_browser: origin == Origin::Browser,
+                    folder_id,
                     ..Default::default()
                 });
             conversation.model = model.clone();
@@ -1419,6 +1425,25 @@ pub fn open_screenshots(window: WebviewWindow) -> Result<(), String> {
 mod tests {
     use super::*;
     use crate::access::Approval;
+
+    #[test]
+    fn a_thread_from_the_git_bar_goes_to_the_same_folder_in_the_list() {
+        let root = tempfile::tempdir().unwrap();
+        let id = Uuid::new_v4();
+        let check = |project: serde_json::Value| {
+            let request =
+                serde_json::json!({"provider": "claude", "text": "Hi", "project": project});
+            let request: Request = serde_json::from_value(request).unwrap();
+            request
+                .check(root.path(), &Drafts::default(), false)
+                .unwrap()
+        };
+        let place = root.path();
+        let sent = check(serde_json::json!({"folder": place, "folderId": id}));
+        assert!(sent.project.is_some());
+        assert_eq!(sent.folder_id, Some(id));
+        assert_eq!(check(serde_json::json!({"folder": place})).folder_id, None);
+    }
 
     #[test]
     fn cancel_does_not_unlock_the_thread_before_cleanup() {

@@ -260,8 +260,12 @@ impl Data {
         Ok(name.to_owned())
     }
 
+    pub fn has_folder(&self, id: Uuid) -> bool {
+        self.folders.iter().any(|item| item.id == id)
+    }
+
     fn move_thread(&mut self, thread: Uuid, folder: Option<Uuid>) -> Result<(), String> {
-        if folder.is_some_and(|id| !self.folders.iter().any(|item| item.id == id)) {
+        if folder.is_some_and(|id| !self.has_folder(id)) {
             return Err("Folder not found.".into());
         }
         self.conversations

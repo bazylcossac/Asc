@@ -44,6 +44,11 @@ describe("a new thread", () => {
     expect(startOf({ ...shop, path: "C:\\w\\shop-1" }, "Fix it")).toEqual({ folder: shop.folder, worktree: "C:\\w\\shop-1" });
     expect(startOf({ ...shop, fresh: true }, "Fix the login")).toEqual({ folder: shop.folder, branch: "fix-the-login" });
   });
+
+  test("goes to the folder in the list that has the other thread", () => {
+    expect(startOf({ ...shop, folderId: "school" }, "Fix it")).toEqual({ folder: shop.folder, folderId: "school" });
+    expect(startOf({ ...shop, fresh: true, folderId: "school" }, "Fix it")).toEqual({ folder: shop.folder, branch: "fix-it", folderId: "school" });
+  });
 });
 
 describe("a branch name", () => {

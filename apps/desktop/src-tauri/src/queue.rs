@@ -55,6 +55,9 @@ pub struct Outgoing {
     /// The folder for a new thread. A saved thread keeps its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<Project>,
+    /// The folder in the list for a new thread. The user can move a saved one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder_id: Option<Uuid>,
 }
 
 #[derive(Clone, Default)]
