@@ -303,7 +303,7 @@ jobs:
   release:
     name: Publish GitHub release
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: [sign, extension, checks]
+    needs: [sign, checks]
     runs-on: ubuntu-22.04
     permissions:
       contents: write
@@ -315,7 +315,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          pattern: asc-*
+          # The Chrome extension is not released yet, so it stays an artifact of the run.
+          pattern: asc-desktop-*
           path: artifacts
       # GitHub replaces the spaces anyway, and the checksums need the final names.
       - name: Collect the packages and their checksums

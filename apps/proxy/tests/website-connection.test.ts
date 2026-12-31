@@ -187,10 +187,10 @@ describe("website extension client", () => {
       "/dashboard/../../evil",
       "/connectx",
     ])
-      expect(safeReturnTo(value)).toBe("/dashboard");
+      expect(safeReturnTo(value)).toBe("/");
     expect(safeReturnTo("/connect?state=example")).toBe(
       "/connect?state=example",
     );
-    expect(safeReturnTo("/dashboard/settings")).toBe("/dashboard/settings");
+    expect(safeReturnTo("/dashboard/settings")).toBe("/");
   });
 });

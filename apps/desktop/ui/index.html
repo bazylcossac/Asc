@@ -457,6 +457,10 @@
                 <button id="asc-sign-in" class="button primary" type="button" hidden>Sign in</button>
                 <button id="asc-sign-out" class="button secondary" type="button" hidden>Sign out</button>
               </div>
+              <div id="asc-delete-row" class="setting" hidden>
+                <span><strong>Delete account</strong><span>Deletes the account and everything saved in it. Threads on your computers stay.</span></span>
+                <button id="asc-delete" class="button danger" type="button">Delete…</button>
+              </div>
             </div>
             <p id="asc-account-result" class="muted small" role="alert"></p>
             <p class="muted small">Your theme, models and chat settings follow your account to other computers. Signing in is optional.</p>
@@ -545,7 +549,7 @@
             <div class="welcome-steps">
               <section data-for="intro">
                 <h2 id="welcome-intro">Sign in to Asc</h2>
-                <p>One account for this app, the website and the browser extension.</p>
+                <p>One account for this app and the website.</p>
                 <button class="button primary" type="button" data-method="google"><svg class="icon" aria-hidden="true"><use href="#i-google"/></svg> Continue with Google</button>
                 <button class="button secondary" type="button" data-method="github" hidden><svg class="icon" aria-hidden="true"><use href="#i-github"/></svg> Continue with GitHub</button>
                 <button id="welcome-skip" class="button quiet" type="button" aria-describedby="welcome-local">Continue without an account</button>
@@ -627,6 +631,19 @@
           <button type="button" class="button primary" id="sign-out-anyway">Sign out</button>
         </div>
       </div>
+    </dialog>
+    <dialog id="remove-account-dialog" aria-labelledby="remove-account-title" aria-describedby="remove-account-note">
+      <form class="rename-form" novalidate>
+        <h2 id="remove-account-title">Delete account?</h2>
+        <p id="remove-account-note" class="muted">Your Asc account and everything saved in it will be deleted, and all your devices will be signed out. Threads and screenshots on your computers stay there. You cannot undo this.</p>
+        <label id="remove-account-label" class="muted small" for="remove-account-word"></label>
+        <input id="remove-account-word" autocomplete="off" autocapitalize="off" spellcheck="false" autofocus>
+        <p id="remove-account-error" class="small" role="alert" hidden></p>
+        <div class="actions">
+          <button type="button" class="button" id="keep-account">Cancel</button>
+          <button type="submit" class="button danger" id="remove-account" disabled>Delete account</button>
+        </div>
+      </form>
     </dialog>
     <dialog id="restart-dialog" aria-labelledby="restart-title" aria-describedby="restart-note">
       <div class="rename-form">

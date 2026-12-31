@@ -542,6 +542,7 @@ fn main() {
             account::asc_sign_in_methods,
             account::cancel_asc_sign_in,
             account::asc_sign_out,
+            account::asc_delete_account,
             questions::answer_question,
             questions::fill_secrets,
             project::pick_folder,

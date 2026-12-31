@@ -194,6 +194,8 @@ Test z prawdziwym pobraniem uruchamiaj z pustym katalogiem jako `HOME`: `cargo t
 
 Przy pierwszym uruchomieniu Asc pokazuje ekran logowania, który można pominąć. Po lewej są metody logowania oraz stan Codexa i Claude Code z przyciskiem instalacji, po prawej animowane sceny z `ui/scenery.js`, z których korzysta też strona. Później ten sam ekran otwiera **Settings → Account and data → Sign in**. Zalogowane konto widać na dole paska bocznego. Rozmowy nie są jeszcze synchronizowane, także po zalogowaniu. GitHub pojawia się tylko wtedy, gdy strona ma ustawione `GITHUB_CLIENT_ID` i `GITHUB_CLIENT_SECRET`. Logowanie otwiera stronę Asc w domyślnej przeglądarce. Po zalogowaniu i zatwierdzeniu połączenia strona wraca do aplikacji przez `http://127.0.0.1:<port>/callback` z jednorazowym kodem. Przepływ jest taki sam jak w rozszerzeniu (`state`, PKCE, `/user/setupConnection`), a tokeny Google zostają na serwerze. Logowanie jest opcjonalne i nie jest potrzebne do czatu. Połączony komputer widać na stronie w **Sessions and devices**, gdzie można go odłączyć.
 
+**Settings → Account and data → Delete account** usuwa konto, sesje, urządzenia i ustawienia zapisane na serwerze (`/user/deleteAccount`) i wylogowuje aplikację. Aby potwierdzić, trzeba wpisać `DELETE`. Wątki i zrzuty zostają na komputerze.
+
 Sesja leży w pliku `account.json` w danych aplikacji, na macOS i Linuksie z prawami tylko dla właściciela. Kod jest w `src-tauri/src/account.rs`.
 
 Logowanie otwiera przeglądarkę tylko na czas wyboru konta i wraca do Asc. [Dashboard na stronie](../website/README.md#dashboard) ma własne logowanie i nie zmienia konta w aplikacji.
@@ -297,7 +299,7 @@ Polecenia uruchamiaj w `apps/desktop` po `bun install`. Budowanie bez `--target`
 
 ## Paczki z GitHuba
 
-Workflow **Asc downloads** dołącza paczki desktopowe do artefaktów w zakładce **Actions**. Wysłanie taga `v*` publikuje komplet po udanych buildach w **Releases** jako najnowsze wydanie. Przed tagiem podnieś wersję w `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` i `src-tauri/tauri.conf.json`. Workflow odrzuci tag niezgodny z wersją. Commit z wersją nazwij `Release Asc <wersja>` i wyślij go razem z tagiem: `git push --atomic origin main v<wersja>`. Taki commit na `main` nie buduje paczek, bo robi to już tag. Asc czyta API GitHuba bez logowania, dlatego widzi wydania tylko z publicznego repozytorium. Ten sam workflow buduje ZIP rozszerzenia Chrome.
+Workflow **Asc downloads** dołącza paczki desktopowe do artefaktów w zakładce **Actions**. Wysłanie taga `v*` publikuje komplet po udanych buildach w **Releases** jako najnowsze wydanie. Przed tagiem podnieś wersję w `src-tauri/Cargo.toml`, `src-tauri/Cargo.lock` i `src-tauri/tauri.conf.json`. Workflow odrzuci tag niezgodny z wersją. Commit z wersją nazwij `Release Asc <wersja>` i wyślij go razem z tagiem: `git push --atomic origin main v<wersja>`. Taki commit na `main` nie buduje paczek, bo robi to już tag. Asc czyta API GitHuba bez logowania, dlatego widzi wydania tylko z publicznego repozytorium. Ten sam workflow buduje ZIP rozszerzenia Chrome, ale tylko jako artefakt. Wydanie go nie zawiera, dopóki rozszerzenie nie jest wydane.
 
 Build z taga podpisuje paczki aktualizacji i dołącza do wydania `latest.json` (tworzy go `latest-json.sh`). Asc przyjmuje tylko paczki z podpisem pasującym do klucza publicznego w `tauri.conf.json` i do ogłoszonej wersji. Klucz prywatny i hasło są w sekretach `TAURI_SIGNING_PRIVATE_KEY` i `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Bez nich build z taga się nie uda, a zwykłe buildy i pull requesty działają bez klucza. Utrata klucza oznacza, że zainstalowane kopie nie przyjmą kolejnych aktualizacji, więc trzymaj jego kopię zapasową poza repozytorium.
 
@@ -320,6 +322,6 @@ Akcje są przypięte do commitów, a nowsze proponuje Dependabot. Wersję Tauri 
 ### Pliki
 
 - Paczki desktopowe mają logowanie do Asc, jeśli w repozytorium są zmienne `ASC_WEB_ORIGIN` i `ASC_PROXY_ORIGIN`.
-- `asc-extension-local.zip` łączy się z lokalnym webem i proxy Asc. Uruchom je przed parowaniem.
+- `asc-extension-local.zip` (artefakt **asc-extension** w **Actions**) łączy się z lokalnym webem i proxy Asc. Uruchom je przed parowaniem.
 - `asc-extension.zip` dla hostowanego Asc wymaga wersji rozszerzenia ze skryptem `build:release` oraz zmiennych repozytorium `ASC_WEB_ORIGIN` i `ASC_PROXY_ORIGIN` z publicznymi originami HTTPS. Website oraz proxy muszą dopuszczać ID zainstalowanego rozszerzenia. ZIP dla lokalnego Asc jest dostępny również w starszym wariancie rozszerzenia.
 - Rozpakuj ZIP, otwórz `chrome://extensions`, włącz tryb dewelopera i wybierz **Załaduj rozpakowane**. Instalacja ze sklepu i automatyczne aktualizacje to osobny kanał dystrybucji.

@@ -2,13 +2,13 @@ import type { Legal } from "./index";
 
 export const privacy: Legal = {
   title: "Polityka prywatności",
-  updated: "Ostatnia zmiana: 28 grudnia 2026",
+  updated: "Ostatnia zmiana: 31 grudnia 2026",
   sections: [
     {
       heading: "Kto prowadzi Asc",
       text: [
         "Administratorem danych Twojego konta Asc jest operator Asc: {operator}.",
-        "Asc to ta strona, Asc Desktop, rozszerzenie przeglądarki i łącznik panelu.",
+        "Asc to ta strona i Asc Desktop.",
       ],
     },
     {
@@ -55,13 +55,13 @@ export const privacy: Legal = {
       heading: "Jak długo",
       text: [
         "Logowanie na stronie wygasa po 7 dniach bez użycia, a połączenie aplikacji po 30 dniach. Zapisy wygasłych logowań są usuwane przy późniejszym sprzątaniu bazy.",
-        "Pozostałe dane konta są przechowywane do jego usunięcia. Zrobisz to w panelu, w Ustawienia → Konto i dane. Rozmowy na Twoim komputerze zostaną.",
+        "Pozostałe dane konta są przechowywane do jego usunięcia. Konto możesz usunąć w Asc Desktop, w Ustawienia → Konto i dane, albo poprosić o to przez kontakt na końcu tej strony. Rozmowy na Twoim komputerze zostaną.",
       ],
     },
     {
       heading: "Pliki cookie",
       text: [
-        "Strona używa plików cookie tylko do utrzymania i ochrony logowania oraz do zapamiętania wybranego języka. Panel przechowuje też w przeglądarce swoje ustawienia i klucz łącznika.",
+        "Strona używa plików cookie tylko do utrzymania i ochrony logowania oraz do zapamiętania wybranego języka.",
       ],
     },
     {
@@ -76,7 +76,7 @@ export const privacy: Legal = {
 
 export const terms: Legal = {
   title: "Warunki korzystania",
-  updated: "Ostatnia zmiana: 27 grudnia 2026",
+  updated: "Ostatnia zmiana: 31 grudnia 2026",
   sections: [
     {
       heading: "Czym jest Asc",
@@ -121,7 +121,7 @@ export const terms: Legal = {
     {
       heading: "Zakończenie i zmiany",
       text: [
-        "Konto możesz w każdej chwili usunąć w panelu, w Ustawienia → Konto i dane. Konto, które narusza te warunki, może zostać zablokowane.",
+        "Możesz w każdej chwili usunąć konto w Asc Desktop, w Ustawienia → Konto i dane. Konto, które narusza te warunki, może zostać zablokowane.",
         "Gdy warunki się zmienią, nowa treść i jej data pojawią się na tej stronie.",
       ],
     },

@@ -1,20 +1,11 @@
 import { expect, test } from "bun:test";
-import { desktopDownload } from "../utils/desktop-download";
-import { RELEASES_PAGE } from "../utils/releases";
+import { GET } from "../app/download/desktop/route";
+import { desktopDownload, RELEASES_PAGE } from "../utils/desktop-download";
 
-const response = (body: unknown, status = 200) =>
-  (async () => Response.json(body, { status })) as unknown as typeof fetch;
+const answer = (location?: string, status = 302) =>
+  (async () => new Response(null, { status, headers: location ? { location } : {} })) as unknown as typeof fetch;
 
-function release(version: string, ...suffixes: string[]) {
-  return {
-    assets: suffixes.map((suffix) => {
-      const name = `Asc.Desktop_${version}_${suffix}`;
-      return { name, browser_download_url: `${RELEASES_PAGE}/download/v${version}/${name}` };
-    }),
-  };
-}
-
-test("each desktop download selects the correct installer, never a signature or updater", async () => {
+test("each desktop download is the installer of the latest release", async () => {
   const files = {
     "Asc-windows-x64.exe": "x64-setup.exe",
     "Asc-macos-arm64.dmg": "aarch64.dmg",
@@ -22,26 +13,54 @@ test("each desktop download selects the correct installer, never a signature or 
     "Asc-linux-x64.AppImage": "amd64.AppImage",
     "Asc-linux-x64.deb": "amd64.deb",
   };
-  const load = response([
-    { ...release("1.2.0", ...Object.values(files)), draft: true },
-    { ...release("1.1.0", ...Object.values(files)), prerelease: true },
-    release("1.0.0", "x64-setup.exe.sig", "amd64.AppImage.sig", "aarch64.app.tar.gz", "x64.app.tar.gz"),
-    release("0.8.0", ...Object.values(files)),
-    release("0.7.0", ...Object.values(files)),
-  ]);
-  for (const [file, suffix] of Object.entries(files)) {
-    expect(await desktopDownload(file, load)).toBe(
-      `${RELEASES_PAGE}/download/v0.8.0/Asc.Desktop_0.8.0_${suffix}`,
-    );
-  }
+  for (const [file, suffix] of Object.entries(files))
+    expect(await desktopDownload(file, answer(`${RELEASES_PAGE}/tag/v0.10.0`))).toEqual({
+      url: `${RELEASES_PAGE}/download/v0.10.0/Asc.Desktop_0.10.0_${suffix}`,
+      found: true,
+    });
 });
 
-test("rejects unknown filenames and falls back to releases if GitHub cannot supply a trusted asset", async () => {
+test("asks GitHub every time, because a kept answer once led to an old version", async () => {
+  let options: RequestInit | undefined;
+  await desktopDownload("Asc-windows-x64.exe", (async (_: string, init: RequestInit) => {
+    options = init;
+    return new Response();
+  }) as unknown as typeof fetch);
+  expect(options).toMatchObject({ cache: "no-store", redirect: "manual" });
+});
+
+test("rejects unknown filenames and falls back to the releases page", async () => {
   const file = "Asc-windows-x64.exe";
-  const wrongOrigin = release("0.8.0", "x64-setup.exe");
-  wrongOrigin.assets[0].browser_download_url = "https://example.org/" + wrongOrigin.assets[0].name;
-  expect(await desktopDownload("../foo.exe", response([]))).toBeNull();
-  for (const load of [response([]), response([wrongOrigin]), response({}, 403), response({})]) {
-    expect(await desktopDownload(file, load)).toBe(RELEASES_PAGE);
+  expect(await desktopDownload("../foo.exe", answer())).toBeNull();
+  expect(await desktopDownload("constructor", answer())).toBeNull();
+  const offline = (async () => {
+    throw new Error("offline");
+  }) as unknown as typeof fetch;
+  for (const load of [
+    offline,
+    answer(undefined, 200),
+    answer(undefined, 429),
+    answer(RELEASES_PAGE),
+    answer("https://example.org/tag/v1.0.0"),
+    answer(`${RELEASES_PAGE}/tag/v1.0.0/../../x`),
+    answer(`${RELEASES_PAGE}/tag/v1.0.0-beta`),
+  ])
+    expect(await desktopDownload(file, load)).toEqual({ url: RELEASES_PAGE, found: false });
+});
+
+test("only a found installer is kept by the CDN", async () => {
+  const before = globalThis.fetch;
+  const get = (file: string) => GET(new Request(`https://asc.example/download/desktop?file=${file}`));
+  try {
+    globalThis.fetch = answer(`${RELEASES_PAGE}/tag/v1.2.3`);
+    const found = await get("Asc-macos-arm64.dmg");
+    expect(found.status).toBe(307);
+    expect(found.headers.get("location")).toEndWith("/v1.2.3/Asc.Desktop_1.2.3_aarch64.dmg");
+    expect(found.headers.get("cache-control")).toBe("public, max-age=0, s-maxage=300");
+    globalThis.fetch = answer();
+    expect((await get("Asc-macos-arm64.dmg")).headers.get("cache-control")).toBe("no-store");
+    expect((await get("other.exe")).status).toBe(404);
+  } finally {
+    globalThis.fetch = before;
   }
 });

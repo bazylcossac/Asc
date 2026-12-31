@@ -2,7 +2,7 @@ import { isExtensionId } from "@asc/contracts";
 import { html } from "@/generated/dashboard";
 import { readTheme } from "@/utils/account-settings";
 import { auth } from "@/utils/auth-server";
-import { extensionStore } from "@/utils/extension-download";
+import { extensionStore } from "@/utils/extension-store";
 
 const redirect = (location: string) =>
   new Response(null, { status: 307, headers: { Location: location } });

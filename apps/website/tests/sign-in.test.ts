@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import nextConfig from "../next.config";
 import { isDesktopSignIn, safeReturnTo } from "../utils/extension-client";
 
 const connect = (redirectUri: string) =>
@@ -22,4 +23,12 @@ test("the way back to the app survives signing in, also when its request is dama
   expect(safeReturnTo(back)).toBe(back);
   // The connect page then asks to start again from the app. It never leads to the dashboard.
   expect(safeReturnTo("/connect?state=broken")).toBe("/connect?state=broken");
+});
+
+test("nothing leads to the hidden dashboard", async () => {
+  for (const returnTo of [null, "/dashboard", "/dashboard/settings", "/other"])
+    expect(safeReturnTo(returnTo)).toBe("/");
+  expect(await nextConfig.redirects!()).toEqual([
+    { source: "/dashboard/:path*", destination: "/", permanent: false },
+  ]);
 });

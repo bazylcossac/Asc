@@ -10,6 +10,13 @@ const signIn = find("#asc-sign-in");
 const signOut = find("#asc-sign-out");
 const signOutDialog = find("#sign-out-dialog");
 const signedIn = find("#signed-in");
+const deleteRow = find("#asc-delete-row");
+const deleteDialog = find("#remove-account-dialog");
+const deleteWord = find("#remove-account-word");
+const deleteError = find("#remove-account-error");
+const deleteButton = find("#remove-account");
+/** Typed to confirm, the same in every language. */
+const WORD = "DELETE";
 let revision = 0;
 
 /** The account at the bottom of the sidebar. The last known one shows before the server answers. */
@@ -25,14 +32,14 @@ function render({ state, email }) {
   line.textContent = {
     checking: t("Checking your account…"),
     unconfigured: t("This build is not connected to an Asc server, so signing in is not available."),
-    signedOut: t("Use the same account as on the website and in the browser extension."),
+    signedOut: t("Use the same account as on the website."),
     connected: t("Signed in as {email}", { email }),
     offline: t("Signed in as {email}. Asc is not reachable right now.", { email }),
     unknown: t("Could not check your account."),
   }[state];
   const known = ["connected", "offline"].includes(state);
   signIn.hidden = !["signedOut", "unknown"].includes(state);
-  signOut.hidden = !known;
+  signOut.hidden = deleteRow.hidden = !known;
   if (["checking", "unknown"].includes(state)) return;
   if (known) localStorage.setItem("accountEmail", email);
   else localStorage.removeItem("accountEmail");
@@ -77,6 +84,33 @@ async function leaveAccount() {
   signOut.disabled = false;
   await refreshAccount();
 }
+
+find("#asc-delete").onclick = () => {
+  find("#remove-account-label").textContent = t("Type {word} to confirm.", { word: WORD });
+  deleteWord.value = "";
+  deleteButton.disabled = true;
+  deleteError.hidden = true;
+  deleteDialog.showModal();
+};
+find("#keep-account").onclick = () => deleteDialog.close();
+deleteWord.oninput = () => { deleteButton.disabled = deleteWord.value.trim() !== WORD; };
+deleteDialog.querySelector("form").onsubmit = async (event) => {
+  event.preventDefault();
+  if (deleteButton.disabled) return;
+  deleteButton.disabled = true;
+  deleteError.hidden = true;
+  result.textContent = "";
+  try {
+    await core.invoke("asc_delete_account");
+    deleteDialog.close();
+    result.textContent = t("Your account is deleted.");
+  } catch (error) {
+    deleteError.textContent = told(error);
+    deleteError.hidden = false;
+    deleteButton.disabled = deleteWord.value.trim() !== WORD;
+  }
+  await refreshAccount();
+};
 signedIn.onclick = () => document.dispatchEvent(new CustomEvent("open-settings", { detail: "account" }));
 render({ state: "checking" });
 // The overlay loads this page too, but only the desktop window shows the account.

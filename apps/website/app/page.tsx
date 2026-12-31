@@ -7,11 +7,16 @@ import meadow from "../../desktop/ui/icons/meadow.png";
 
 export async function generateMetadata() {
   const t = await readTranslator();
+  const title = t("Asc — Ask your screen");
+  const description = t(
+    "Capture part of your screen and ask AI about it with Asc for Windows, macOS and Linux.",
+  );
   return {
-    title: t("Asc — Ask your screen"),
-    description: t(
-      "Capture part of your screen and ask AI about it with Asc for Windows, macOS and Linux.",
-    ),
+    title,
+    description,
+    // The picture is opengraph-image.jpg.
+    openGraph: { type: "website", siteName: "Asc", url: "/", title, description },
+    twitter: { card: "summary_large_image", title, description },
     icons: { icon: meadow.src },
   };
 }

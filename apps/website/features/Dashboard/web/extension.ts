@@ -1,5 +1,5 @@
-import { pieces, t } from "../../../../desktop/ui/i18n.js";
-import { button, node, openPage } from "./dom";
+import { t } from "../../../../desktop/ui/i18n.js";
+import { button, openPage } from "./dom";
 
 export type ExtensionState =
   | "checking"
@@ -11,21 +11,8 @@ export type ExtensionState =
 const store = () =>
   document.querySelector<HTMLMetaElement>("meta[name=asc-extension-store]")?.content ?? "";
 
-export const getExtension = (label?: string) =>
-  store()
-    ? button(label ?? t("Get it in the Chrome Web Store"), "primary", () => openPage(store()))
-    : button(label ?? t("Download the extension"), "primary", () => openPage("/download/extension"));
+/** Until the extension is in the Chrome Web Store, the page does not mention it to people without it. */
+export const isOffered = () => store() !== "";
 
-/** Chrome opens its extensions page only from the address bar, so there is no link to it. */
-export const installSteps = (): HTMLElement[] =>
-  store()
-    ? []
-    : [
-        node(
-          "ol",
-          "install muted",
-          node("li", "", t("Download the file and unzip it into a folder that you will keep.")),
-          node("li", "", ...pieces("Open {address} and turn on Developer mode.", { address: node("code", "", "chrome://extensions") })),
-          node("li", "", t("Click Load unpacked and select the folder. Then reload this page.")),
-        ),
-      ];
+export const getExtension = (label?: string) =>
+  button(label ?? t("Get it in the Chrome Web Store"), "primary", () => openPage(store()));

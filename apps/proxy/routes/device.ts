@@ -53,6 +53,12 @@ export function createDeviceRouter(
     await getAuth().revoke(token);
     return c.json({ connected: false });
   });
+  router.post("/deleteAccount", async (c) => {
+    const token = bearerToken(c.req.header("Authorization"));
+    if (!token) throw new AuthenticationError();
+    await getAuth().remove(token);
+    return c.json({ deleted: true });
+  });
   const userOf = async (header: string | undefined) => {
     const token = bearerToken(header);
     if (!token) throw new AuthenticationError();

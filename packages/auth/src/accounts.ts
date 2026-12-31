@@ -2,7 +2,7 @@ import type { SqlQuery } from "./index.ts";
 
 /**
  * Deletes the account with its sessions, devices and settings. Server-only: userId must come
- * from an authoritative web session.
+ * from an authoritative session.
  */
 export async function deleteAccount(
   query: SqlQuery,

@@ -2,13 +2,13 @@ import type { Legal } from "./index";
 
 export const privacy: Legal = {
   title: "Privacy Policy",
-  updated: "Last changed on December 28, 2026",
+  updated: "Last changed on December 31, 2026",
   sections: [
     {
       heading: "Who runs Asc",
       text: [
         "The operator of Asc decides how the data of your Asc account is used: {operator}.",
-        "Asc consists of this website, Asc Desktop, the browser extension and the connector for the dashboard.",
+        "Asc consists of this website and Asc Desktop.",
       ],
     },
     {
@@ -55,13 +55,13 @@ export const privacy: Legal = {
       heading: "How long it is kept",
       text: [
         "A sign-in on the website expires after 7 days without use, and a connected app after 30 days. Records of expired sign-ins are deleted during later cleanups.",
-        "The rest of the account data stays until you delete the account. You do that in the dashboard, under Settings → Account and data. The conversations on your computer stay.",
+        "The rest of the account data stays until the account is deleted. You can delete it in Asc Desktop, in Settings → Account and data, or ask for it through the contact at the end of this page. The conversations on your computer stay.",
       ],
     },
     {
       heading: "Cookies",
       text: [
-        "The website uses cookies only to keep you signed in, to protect the sign-in and to remember the language you picked. The dashboard also keeps its settings and the key of the connector in your browser.",
+        "The website uses cookies only to keep you signed in, to protect the sign-in and to remember the language you picked.",
       ],
     },
     {
@@ -76,7 +76,7 @@ export const privacy: Legal = {
 
 export const terms: Legal = {
   title: "Terms of Service",
-  updated: "Last changed on December 27, 2026",
+  updated: "Last changed on December 31, 2026",
   sections: [
     {
       heading: "What Asc is",
@@ -121,7 +121,7 @@ export const terms: Legal = {
     {
       heading: "Ending and changes",
       text: [
-        "You can delete your account at any time in the dashboard, under Settings → Account and data. An account that breaks these terms can be blocked.",
+        "You can delete your account at any time in Asc Desktop, in Settings → Account and data. An account that breaks these terms can be blocked.",
         "When these terms change, the new text and its date appear on this page.",
       ],
     },

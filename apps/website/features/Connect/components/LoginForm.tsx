@@ -67,7 +67,7 @@ export default function LoginForm({
       <p className="mt-2 mb-7">
         {desktop
           ? t("You will return to the app when you are done.")
-          : t("Your account for the dashboard and the browser extension.")}
+          : t("Your account for Asc Desktop.")}
       </p>
       {error && (
         <p role="alert" className="mb-4 text-red-300">

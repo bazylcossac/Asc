@@ -13,6 +13,11 @@ const nextConfig: NextConfig = {
   partialPrefetching: true,
   reactStrictMode: false,
   transpilePackages: ["@asc/contracts", "@asc/auth", "@asc/proxy"],
+  // The dashboard is not public yet. This runs before proxy.ts and the page, so nobody reaches
+  // them. The redirect is temporary, because browsers would remember a permanent one.
+  async redirects() {
+    return [{ source: "/dashboard/:path*", destination: "/", permanent: false }];
+  },
   async headers() {
     const strict = (source: string, policy: string) => ({
       source,

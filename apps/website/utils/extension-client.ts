@@ -59,6 +59,7 @@ export const notifyExtensionSignedIn = () =>
     timeoutMs: 5000,
   });
 
+/** Where to go after signing in. The dashboard is hidden, so only a request to connect is kept. */
 export function safeReturnTo(value: string | null): string {
   if (
     !value ||
@@ -66,19 +67,16 @@ export function safeReturnTo(value: string | null): string {
     !value.startsWith("/") ||
     value.startsWith("//")
   )
-    return "/dashboard";
+    return "/";
   let url: URL;
   try {
     url = new URL(value, "https://asc.invalid");
   } catch {
-    return "/dashboard";
+    return "/";
   }
-  return url.origin === "https://asc.invalid" &&
-    (url.pathname === "/connect" ||
-      url.pathname === "/dashboard" ||
-      url.pathname.startsWith("/dashboard/"))
+  return url.origin === "https://asc.invalid" && url.pathname === "/connect"
     ? url.pathname + url.search
-    : "/dashboard";
+    : "/";
 }
 
 /**

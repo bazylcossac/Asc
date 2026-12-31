@@ -98,9 +98,7 @@ function render() {
   });
   account?.showExtension(extensionState);
   account?.showComputer(local && state === "connected");
-  showExtensionNotice(extensionState, () =>
-    document.dispatchEvent(new CustomEvent("open-settings", { detail: "account" })),
-  );
+  showExtensionNotice(extensionState);
 }
 
 const settings = location.pathname.replace(/\/$/, "").endsWith("/settings");

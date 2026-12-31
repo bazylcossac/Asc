@@ -266,6 +266,20 @@ impl Client {
         }
     }
 
+    /// Deletes the account on the server, which also ends its sessions on other computers.
+    async fn delete_account(&self) -> Result<(), String> {
+        let delete = async {
+            let token = self.access_token().await?;
+            self.send("/user/deleteAccount", Some(json!({})), Some(&token))
+                .await
+        };
+        match delete.await {
+            Ok(_) => self.forget(),
+            Err(Failure::Rejected) => Err("Sign in to delete your account.".into()),
+            Err(Failure::Unreachable) => Err("Could not delete the account. Please retry.".into()),
+        }
+    }
+
     async fn sign_in(
         &self,
         access: &tokio::sync::Mutex<()>,
@@ -523,6 +537,15 @@ pub async fn asc_sign_out(window: WebviewWindow) -> Result<(), String> {
     synced::update(window.app_handle(), Synced::forget_changes).map(drop)
 }
 
+#[tauri::command]
+pub async fn asc_delete_account(window: WebviewWindow) -> Result<(), String> {
+    let client = client(&window)?.ok_or("This build is not connected to an Asc server.")?;
+    let state = window.state::<AccountState>();
+    let _access = state.access.lock().await;
+    client.delete_account().await?;
+    synced::update(window.app_handle(), Synced::forget_changes).map(drop)
+}
+
 pub fn signed_in(app: &AppHandle) -> bool {
     matches!(client_of(app), Ok(Some(client)) if client.read().credentials.is_some())
 }
@@ -775,6 +798,25 @@ mod tests {
         assert!(requests[1].starts_with("POST /user/settings "));
         assert!(requests[1].ends_with(r#"{"settings":{"suggestions":false}}"#));
         assert_eq!(requests.len(), 3);
+    }
+
+    #[tokio::test]
+    async fn a_deleted_account_signs_out_and_a_failure_does_not() {
+        let root = tempfile::tempdir().unwrap();
+        let replies = vec![(503, json!({})), (200, json!({"deleted": true}))];
+        let (proxy, requests) = server(replies).await;
+        let client = client_for(proxy, root.path());
+        save(&client, now() + 600_000);
+        let device = client.read().device_id;
+        assert!(client.delete_account().await.is_err());
+        assert!(client.read().credentials.is_some());
+        assert_eq!(client.delete_account().await, Ok(()));
+        assert!(client.read().credentials.is_none());
+        assert_eq!(client.read().device_id, device);
+        for request in requests.await.unwrap() {
+            assert!(request.starts_with("POST /user/deleteAccount "));
+            assert!(request.contains("Bearer access-for-old"));
+        }
     }
 
     #[tokio::test]

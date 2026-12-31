@@ -1,18 +1,15 @@
 import { t } from "../../../../desktop/ui/i18n.js";
 import { button, node } from "./dom";
-import { getExtension, installSteps, type ExtensionState } from "./extension";
+import { getExtension, isOffered, type ExtensionState } from "./extension";
 
 let dismissed = false;
 
 /** Warns about a missing extension above the chat. A closed warning comes back with the next visit. */
-export function showExtensionNotice(state: ExtensionState, openAccount: () => void) {
+export function showExtensionNotice(state: ExtensionState) {
   const notice = document.querySelector<HTMLElement>("#extension-notice");
   if (!notice) return;
-  notice.hidden = dismissed || state !== "missing";
+  notice.hidden = dismissed || state !== "missing" || !isOffered();
   if (notice.hidden || notice.childElementCount) return;
-  const get = getExtension(t("Get the extension"));
-  // Without the store, the steps in the settings tell what to do with the file.
-  if (installSteps().length) get.addEventListener("click", openAccount);
   const close = button("×", "secondary", () => {
     dismissed = true;
     notice.hidden = true;
@@ -27,7 +24,7 @@ export function showExtensionNotice(state: ExtensionState, openAccount: () => vo
       node("strong", "", t("The Asc extension is not installed.")),
       " " + t("You can chat without it, but Asc works best with it. Add it and sign in."),
     ),
-    get,
+    getExtension(t("Get the extension")),
     close,
   );
 }

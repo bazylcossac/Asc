@@ -9,6 +9,7 @@ import {
   isRecord,
 } from "@asc/contracts";
 import type { DeviceCredentials } from "@asc/contracts";
+import { deleteAccount } from "./accounts.ts";
 
 export type SqlQuery = (
   sql: string,
@@ -244,7 +245,12 @@ export function createDeviceAuth(
     );
   }
 
-  return { exchange, authenticate, refresh, revoke };
+  /** Deletes the account that this session belongs to, so every device is signed out. */
+  async function remove(token: string): Promise<void> {
+    await deleteAccount(query, (await authenticate(token)).userId);
+  }
+
+  return { exchange, authenticate, refresh, revoke, remove };
 }
 
 export type DeviceAuth = ReturnType<typeof createDeviceAuth>;

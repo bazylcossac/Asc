@@ -12,12 +12,7 @@ import { NODE_PAGE, nodeDownload } from "../utils/node-download";
 import { computer } from "../features/Dashboard/web/setup";
 import { createSettingsSync, startTheme } from "../features/Dashboard/web/settings";
 import { createTauri } from "../features/Dashboard/web/tauri";
-import {
-  RELEASES_PAGE,
-  extensionDownload,
-  extensionStore,
-  newestPackage,
-} from "../utils/extension-download";
+import { extensionStore } from "../utils/extension-store";
 
 const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -536,37 +531,7 @@ describe("settings of the account", () => {
   });
 });
 
-describe("the download of the extension", () => {
-  const release = (tag: string, ...names: string[]) => ({
-    assets: names.map((name) => ({ name, browser_download_url: `${RELEASES_PAGE}/download/${tag}/${name}` })),
-  });
-  const answer = (body: unknown, status = 200) =>
-    (async () => Response.json(body, { status })) as unknown as typeof fetch;
-
-  test("is the newest package for hosted Asc", () => {
-    const old = release("v2", "asc-extension-local.zip", "asc-extension.zip");
-    expect(
-      newestPackage([
-        { ...release("v4", "asc-extension.zip"), draft: true },
-        release("v3", "asc-extension-local.zip"),
-        old,
-        release("v1", "asc-extension.zip"),
-      ]),
-    ).toBe(`${RELEASES_PAGE}/download/v2/asc-extension.zip`);
-    expect(
-      newestPackage([{ assets: [{ name: "asc-extension.zip", browser_download_url: "https://example.com/x.zip" }] }]),
-    ).toBeUndefined();
-  });
-
-  test("falls back to the page with all files", async () => {
-    const offline = (async () => {
-      throw new Error("offline");
-    }) as unknown as typeof fetch;
-    for (const load of [answer([]), answer({ message: "rate limit" }, 403), answer({}), offline])
-      expect(await extensionDownload(load)).toBe(RELEASES_PAGE);
-    expect(await extensionDownload(answer([release("v1", "asc-extension.zip")]))).toEndWith("/v1/asc-extension.zip");
-  });
-
+describe("the page of the extension", () => {
   test("uses only an address of the Chrome Web Store as the store", () => {
     const page = "https://chromewebstore.google.com/detail/asc/gcmebpjgfidbjbfoonndogehpaojbnmj";
     expect(extensionStore(page)).toBe(page);

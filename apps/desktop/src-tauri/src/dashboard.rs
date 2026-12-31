@@ -399,6 +399,7 @@ mod tests {
             "install_cli",
             "asc_account",
             "asc_sign_out",
+            "asc_delete_account",
             "fill_secrets",
             "set_shortcut",
             "set_autostart",

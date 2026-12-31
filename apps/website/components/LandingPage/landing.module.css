@@ -540,6 +540,8 @@
 .help {
   margin: auto;
   width: min(460px, 92vw);
+  scrollbar-width: thin;
+  scrollbar-color: #ffffff4d transparent;
   background: var(--ink);
   color: var(--paper);
   border: var(--edge);

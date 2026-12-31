@@ -13,7 +13,6 @@
   <a href="https://github.com/bazylcossac/Asc/releases">Download</a> ·
   <a href="#how-it-works">How it works</a> ·
   <a href="#features">Features</a> ·
-  <a href="#chrome-extension">Chrome extension</a> ·
   <a href="#development">Development</a>
 </p>
 
@@ -112,25 +111,16 @@ To check that a file comes from this repository, compare its SHA-256 with `SHA25
 - Threads that work on your computer can use Git when you ask for it: a folder, a worktree, commits, pushes and pull requests, with your own `git` and `gh`. In **Ask every time** you allow each command. In **Auto** and **Full access** the model is told to ask before it pushes, but nothing enforces that.
 - Every reply lists the commands, file changes and other actions behind it. The list stays in the thread on your computer.
 - **Stop** ends the commands that are running, but does not undo changes.
-- Questions sent from the Chrome extension or the dashboard are always **Chat only**.
-
-## Chrome extension
-
-Press <kbd>Alt</kbd>+<kbd>V</kbd>, select part of a web page, and ask about it without leaving the tab. The extension uses an Asc account, or Asc Desktop on the same computer with no Asc account. [More about the extension](apps/extension/README.md)
-
-The dashboard on the Asc website also works as a chat without the extension or Asc Desktop. Copy the command it shows and run it in a terminal once. It then works in the background. You need Node.js and Codex or Claude Code. [How it connects](apps/connector/README.md)
-
-With both installed, the dashboard can show the same threads and ask Codex or Claude Code through the extension and Asc Desktop. This is off until you turn on **Use Asc Desktop in the dashboard** in the extension. [More about the dashboard](apps/website/README.md#dashboard)
 
 ## Development
 
 | Folder | What it is |
 | --- | --- |
 | [`apps/desktop`](apps/desktop/README.md) | Asc Desktop, in Rust with Tauri 2 |
-| [`apps/extension`](apps/extension/README.md) | Chrome extension, in React with Vite |
+| [`apps/extension`](apps/extension/README.md) | Browser extension in development, not released yet, in React with Vite |
 | [`apps/website`](apps/website/README.md) | Website and accounts, in Next.js |
-| [`apps/connector`](apps/connector/README.md) | Connects the dashboard to local CLIs, in Node.js |
-| [`apps/proxy`](apps/proxy/README.md) | API for the extension, in Hono on Bun |
+| [`apps/connector`](apps/connector/README.md) | Connects the web dashboard, not released yet, to local CLIs, in Node.js |
+| [`apps/proxy`](apps/proxy/README.md) | API for the accounts of the apps, in Hono on Bun |
 
 **Asc Desktop** needs Rust, Bun, and the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/).
 

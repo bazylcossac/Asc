@@ -18,7 +18,10 @@ const geistMono = Geist_Mono({
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await readTranslator();
+  // The address of the picture that LinkedIn and others show with a link has to be whole.
+  const origin = process.env.BETTER_AUTH_URL;
   return {
+    metadataBase: origin ? new URL(origin) : undefined,
     title: t("Asc - AI Screen Assistant"),
     description: t(
       "Asc is an AI-powered screen assistant that helps you find information quickly and easily by analyzing your screen content.",

@@ -34,6 +34,8 @@ Słowniki strony są w `lang/`, a kluczem jest angielski tekst. Dashboard używa
 
 ## Dashboard
 
+Dashboard jest na razie ukryty. `redirects` w `next.config.ts` przenosi `/dashboard` i wszystko pod nim na stronę główną, a po zalogowaniu na stronie `safeReturnTo` też prowadzi tam. Aby go przywrócić, usuń to przekierowanie, dopuść `/dashboard` w `safeReturnTo` i dodaj link na stronie głównej. Konto usuwa się teraz w aplikacji, przez `/user/deleteAccount`. Opis jest w [README aplikacji](../desktop/README.md).
+
 `/dashboard` pokazuje interfejs Asc Desktop. Skrypt `scripts/build-dashboard.ts` kopiuje go z `apps/desktop/ui` do `public/dashboard-ui` i podstawia kod przeglądarkowy z `features/Dashboard/web` w miejsce Tauri. Polecenia `dev`, `build` i `typecheck` uruchamiają go same. Po zmianie w `apps/desktop/ui` lub `features/Dashboard/web` przy włączonym `dev` uruchom `bun run dashboard`. Wyniku skryptu nie edytuj.
 
 Strona nie uruchamia programów na komputerze. Do czatu z Codexem i Claude Code prowadzą dwie drogi. Jeśli działają obie, strona używa łącznika.
@@ -62,7 +64,7 @@ Potrzebne są:
 2. Zainstalowane Asc Desktop, uruchomione co najmniej raz.
 3. Włączone w ustawieniach rozszerzenia **Send questions to Asc Desktop** i **Use Asc Desktop in the dashboard**.
 
-Gdy w Chrome lub Edge nie ma wtyczki, nad czatem wisi ostrzeżenie z przyciskiem pobierania. Zamknięte wraca po odświeżeniu strony. Informacja jest też w **Settings → Account and data**. Przycisk prowadzi do `/download/extension`, czyli do `asc-extension.zip` z najnowszego wydania na GitHubie, które ma ten plik. Obok są kroki instalacji. Workflow `asc-builds.yml` dodaje plik, gdy repozytorium ma zmienne `ASC_WEB_ORIGIN` i `ASC_PROXY_ORIGIN`. Po publikacji w Chrome Web Store wpisz adres wtyczki do `ASC_EXTENSION_STORE_URL`. Przycisk otworzy wtedy sklep, a kroki znikną. Po dodaniu wtyczki trzeba odświeżyć stronę.
+Rozszerzenie nie jest jeszcze wydane, więc strona nie wspomina o nim osobom, które go nie mają. Po publikacji w Chrome Web Store wpisz adres wtyczki do `ASC_EXTENSION_STORE_URL`. W Chrome i Edge bez wtyczki nad czatem pojawi się wtedy informacja z przyciskiem do sklepu, a druga w **Settings → Account and data**. Zamknięta wraca po odświeżeniu strony. Po dodaniu wtyczki trzeba odświeżyć stronę.
 
 ### Dane i ustawienia
 

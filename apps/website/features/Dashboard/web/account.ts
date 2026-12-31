@@ -4,7 +4,7 @@ import { locale, t, told } from "../../../../desktop/ui/i18n.js";
 import { signedInRecently } from "@/utils/account-deletion-check";
 import { askToDeleteAccount, askToSignInAgain } from "./delete-account";
 import { button, node } from "./dom";
-import { getExtension, installSteps, type ExtensionState } from "./extension";
+import { getExtension, isOffered, type ExtensionState } from "./extension";
 
 const SESSIONS = "/api/account/sessions";
 
@@ -165,10 +165,10 @@ export function setupAccount(openExtension: () => Promise<unknown>, disconnect: 
 
   const extension = node("div", "card");
   function showExtension(state: ExtensionState) {
+    extension.hidden = state !== "installed" && !isOffered();
     if (state === "missing")
       return extension.replaceChildren(
         row(t("Asc extension"), t("Not in this browser yet. It answers questions about any web page."), getExtension()),
-        ...installSteps(),
       );
     if (state === "unsupported")
       return extension.replaceChildren(

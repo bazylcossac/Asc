@@ -3,7 +3,7 @@
 import Image from "next/image";
 import Link from "next/link";
 import { useRef, useState, type CSSProperties } from "react";
-import { ArrowUpRight, Pause, Play, RefreshCw, X } from "lucide-react";
+import { Pause, Play, RefreshCw, X } from "lucide-react";
 import meadow from "../../../desktop/ui/icons/meadow.png";
 import aurora from "../../../desktop/ui/icons/aurora.png";
 import sunset from "../../../desktop/ui/icons/sunset.png";
@@ -31,8 +31,8 @@ const themes = [
 
 function Help() {
   const { t, rich } = useLanguage();
-  const codex = (
-    <a href="https://developers.openai.com/codex/cli/">Codex CLI</a>
+  const code = (
+    <a href="https://github.com/bazylcossac/Asc">{t("The source code")}</a>
   );
   const dialog = useRef<HTMLDialogElement>(null);
   const [faq, setFaq] = useState(false);
@@ -61,15 +61,21 @@ function Help() {
             <>
               <h3>{t("What do I need?")}</h3>
               <p>
-                {rich(
-                  "Asc Desktop uses Codex. Install the {codex} and sign in with your ChatGPT account before asking a question.",
-                  { codex },
+                {t(
+                  "Asc works with the Codex or Claude Code account you already have. Connect it in the app under Settings → Models and limits. Asc can also install the official CLI there.",
                 )}
               </p>
               <h3>{t("What does Asc send?")}</h3>
               <p>
                 {t(
-                  "When you send a message, Codex sends your text and attached images to OpenAI. Asc stores your conversations on this device.",
+                  "Your messages, screenshots and files go to OpenAI or Anthropic through Codex or Claude Code, under your own account. To suggest questions, Asc also sends a new screenshot as soon as you attach it, and a part of a reply. You can turn this off in the settings. Your conversations are saved on this device.",
+                )}
+              </p>
+              <h3>{t("Why does my system warn me?")}</h3>
+              <p>
+                {rich(
+                  "Asc has no Apple or Microsoft certificate yet. On Windows, choose More info → Run anyway. On macOS, close the warning and choose System Settings → Privacy & Security → Open Anyway. {code} is public.",
+                  { code },
                 )}
               </p>
               <h3>{t("Can I change my app icon?")}</h3>
@@ -83,15 +89,14 @@ function Help() {
             <>
               <h3>{t("1. Open Asc")}</h3>
               <p>
-                {rich(
-                  "Install Asc and sign in to the {codex}. Look for Asc in your system tray or menu bar.",
-                  { codex },
+                {t(
+                  "Install Asc and connect Codex or Claude Code. Look for Asc in your system tray or menu bar.",
                 )}
               </p>
               <h3>{t("2. Select a region")}</h3>
               <p>
                 {t(
-                  "Press Ctrl + Shift + 9 (⌘ + Shift + 9 on Mac) or start a capture from the menu. Drag over the part of your screen you want to ask about.",
+                  "Hold Ctrl (⌘ on Mac) for a second or press Ctrl + Shift + 9 (⌘ + Shift + 9 on Mac). Drag over the part of your screen you want to ask about.",
                 )}
               </p>
               <h3>{t("3. Ask a question")}</h3>
@@ -164,9 +169,6 @@ export default function LandingPage({ downloads }: { downloads: Downloads }) {
         <nav>
           <Help />
           <LanguagePicker className={styles.language} />
-          <Link href="/dashboard" prefetch={false}>
-            {t("Dashboard")} <ArrowUpRight size={16} />
-          </Link>
         </nav>
       </header>
 

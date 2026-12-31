@@ -2,7 +2,7 @@ import { RPC_ERRORS } from "@asc/contracts";
 import { t } from "../../../../desktop/ui/i18n.js";
 import type { BridgeState } from "./bridge";
 import { button, node, openPage } from "./dom";
-import { getExtension, installSteps } from "./extension";
+import { getExtension, isOffered } from "./extension";
 import { savedLink } from "./local";
 import { setupGuide } from "./setup";
 
@@ -59,8 +59,7 @@ function describe(state: BridgeState, { connect, openExtension, paired }: Connec
       return [
         t("Update the Asc extension"),
         t("This version cannot connect to the dashboard yet."),
-        ...installSteps(),
-        getExtension(),
+        ...(isOffered() ? [getExtension()] : []),
         again(),
       ];
     case "DASHBOARD_OFF":

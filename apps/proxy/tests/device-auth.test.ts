@@ -88,6 +88,32 @@ async function grant(userId = "one", deviceId = crypto.randomUUID()) {
 }
 
 describe("database-backed pairing and session lifecycle", () => {
+  test("the app deletes only its own account, with every device and setting", async () => {
+    const [mine, laptop] = [await auth.exchange(await grant()), await auth.exchange(await grant())];
+    const other = await auth.exchange(await grant("two"));
+    await settings.save("one", { theme: "dark" });
+    const router = createDeviceRouter(() => auth, settings);
+    const remove = async (token?: string) =>
+      (await router.request("/deleteAccount", {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: JSON.stringify({ userId: "two" }),
+      })).status;
+    const users = async () =>
+      (await query('SELECT id FROM "user" ORDER BY id', [])).rows.map(({ id }) => id);
+
+    expect(await remove()).toBe(401);
+    expect(await remove("x".repeat(30))).toBe(401);
+    expect(await users()).toEqual(["one", "two"]);
+    expect(await remove(mine.accessToken)).toBe(200);
+    expect(await users()).toEqual(["two"]);
+    for (const table of ["extensionSession", "accountSettings", "extensionPairingGrant"])
+      expect((await query(`SELECT 1 FROM "${table}" WHERE "userId" = 'one'`, [])).rows).toEqual([]);
+    await expect(auth.authenticate(laptop.accessToken)).rejects.toBeInstanceOf(AuthenticationError);
+    expect((await auth.authenticate(other.accessToken)).userId).toBe("two");
+    expect(await remove(mine.accessToken)).toBe(401);
+  });
+
   test("ordinary-tab consent survives a worker restart and exchanges through trusted external RPC", async () => {
     const origin = "https://asc.example";
     const app = new Hono().route("/user", createDeviceRouter(() => auth, settings));
