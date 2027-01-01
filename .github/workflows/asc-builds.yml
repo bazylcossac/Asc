@@ -58,7 +58,7 @@ jobs:
       ASC_PROXY_ORIGIN: ${{ vars.ASC_PROXY_ORIGIN }}
       SIGNED: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -107,7 +107,7 @@ jobs:
             package
           }
           package || again || again
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.SIGNED != 'true'
         with:
           name: asc-desktop-${{ matrix.name }}
@@ -121,7 +121,7 @@ jobs:
             apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/deb/*.deb
             apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage
             apps/desktop/src-tauri/target/${{ matrix.target }}/release/bundle/appimage/*.AppImage.sig
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: env.SIGNED == 'true'
         with:
           name: unsigned-${{ matrix.name }}
@@ -163,7 +163,7 @@ jobs:
       # Not a secret. With another certificate, everyone would have to allow Asc on macOS again.
       MACOS_CERTIFICATE_SHA1: 7F660E2D8A0D9D3CAB2CE652F0D7C4C5FB3287CF
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -177,7 +177,7 @@ jobs:
       # Only the Tauri CLI, with the checksum from bun.lock and without scripts of any package.
       - name: Install the packaging tool
         run: bun install --frozen-lockfile --ignore-scripts --filter @asc/desktop
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: unsigned-${{ matrix.name }}
           path: apps/desktop/src-tauri/target/${{ matrix.target }}/release
@@ -241,7 +241,7 @@ jobs:
           for ending in app.tar.gz app.tar.gz.sig; do
             mv "Asc Desktop.$ending" "Asc Desktop_${version}_$ARCH.$ending"
           done
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: asc-desktop-${{ matrix.name }}
           if-no-files-found: error
@@ -265,7 +265,7 @@ jobs:
       # Public key. Asc Desktop accepts the extension ID that it produces.
       VITE_ASC_EXTENSION_KEY: MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAxng4EFetWccqN6hJryW3UOIScrBXyEF0y1aF6O3N3cFIRmztUj8i1MBseOtuQPTHWPcnT8XHxOXuF05qUnT4MGLELLs4VLDORPHv1/TfUruQGlZpUaC1JrllPZOcdh34lx7a/Xj3xlr4+R4kGovXD6B+OlBSnCevKNvN8as+4qz4b2aEI1D4QVQ6C5GdEqzBhfop80Ha+lfXx/oWoZ7WQH0VANoVyBE2PDZNYJeaYtT7D11JSutZBWGMolYmuCPfSqPv21CVpSlEjz604FGGfkRiFQTXZAZn6q07+YoMORmMPCOAum0yQn9EpENJ8jRGwbhTcB62ENkaiNC8ve280QIDAQAB
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
@@ -289,7 +289,7 @@ jobs:
         run: |
           bun run --filter @asc/extension build:release
           (cd apps/extension/dist && zip -rq ../../../downloads/asc-extension.zip .)
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: asc-extension
           if-no-files-found: error
@@ -310,10 +310,10 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           # The Chrome extension is not released yet, so it stays an artifact of the run.
           pattern: asc-desktop-*
